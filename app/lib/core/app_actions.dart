@@ -379,15 +379,15 @@ class AppActions {
         done = 'voice $choice';
       case 'voice_model' || 'model':
         final norm = lv.replaceAll(' ', '-');
-        final live = kVoiceModels.where((x) => x == norm).firstOrNull;
-        final rt = kRealtimeModels.where((x) => x == norm).firstOrNull;
+        final live = {...c.models.live, ...kVoiceModels}.where((x) => x == norm).firstOrNull;
+        final rt = {...c.models.realtime, ...kRealtimeModels}.where((x) => x == norm).firstOrNull;
         if (live != null) {
           next = s.copyWith(voiceModel: live);
         } else if (rt != null) {
           next = s.copyWith(realtimeModel: rt);
         } else {
           throw AppActionError(
-            'unknown voice model "$v"; choices: ${[...kVoiceModels, ...kRealtimeModels].join(', ')}',
+            'unknown voice model "$v"; choices: ${{...c.models.live, ...kVoiceModels, ...c.models.realtime, ...kRealtimeModels}.join(', ')}',
           );
         }
         done = 'voice model ${live ?? rt}';

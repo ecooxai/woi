@@ -10,6 +10,7 @@ import '../../platform/audio_io.dart';
 import '../../platform/screen_capture.dart' show kScreenshotScales;
 import '../../platform/android/android_accessibility.dart';
 import '../../core/auth/auth.dart';
+import '../../core/models/model_catalog.dart';
 import '../../core/settings/settings.dart';
 import '../../core/images/image_model_catalog.dart';
 import '../../core/lab/model_click_lab.dart';
@@ -20,10 +21,6 @@ import '../login/login_screen.dart';
 import '../widgets/context_meter.dart';
 import '../widgets/empty_state.dart' show KeyCap;
 import '../widgets/usage_meter.dart';
-
-/// Choices for the background models (a custom model id is also accepted).
-const kCompressionModels = ['gpt-6-luna', 'gpt-6.1-sol'];
-const kDelegateModels = ['gpt-6-luna', 'gpt-6.1-sol'];
 
 enum _TestState { idle, testing, ok, failed }
 
@@ -68,6 +65,8 @@ class _SettingsViewState extends State<SettingsView> {
   final _pending = <String, Object?>{};
   late AppSettings _observedSettings;
   CodexAuthInfo? _observedAuth;
+  ModelCatalog? _observedModels;
+  bool _observedChecking = false;
 
   AppController get c => widget.controller;
 
@@ -78,6 +77,10 @@ class _SettingsViewState extends State<SettingsView> {
     _observedAuth = c.codexAuth;
     c.addListener(_onControllerChanged);
     unawaited(_refreshImageModels());
+    // Not during build: the check notifies the controller's listeners.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(c.refreshModels());
+    });
     _attachFind();
   }
 
@@ -100,7 +103,10 @@ class _SettingsViewState extends State<SettingsView> {
   void _onControllerChanged() {
     final settingsChanged = !identical(_observedSettings, c.settings);
     final authChanged = !identical(_observedAuth, c.codexAuth);
-    if (!settingsChanged && !authChanged) return;
+    final modelsChanged = !identical(_observedModels, c.models) || _observedChecking != c.checkingModels;
+    _observedModels = c.models;
+    _observedChecking = c.checkingModels;
+    if (!settingsChanged && !authChanged && !modelsChanged) return;
     final connectionChanged =
         _observedSettings.authMode != c.settings.authMode ||
         (_observedSettings.apiKey != c.settings.apiKey && c.settings.authMode == AuthMode.apiKey);
@@ -123,6 +129,7 @@ class _SettingsViewState extends State<SettingsView> {
     }
     _observedAuth = c.codexAuth;
     if (connectionChanged || authChanged) _resetImageModels();
+    if (connectionChanged) unawaited(c.refreshModels(force: true));
     if (mounted) setState(() {});
   }
 
@@ -329,6 +336,17 @@ class _SettingsViewState extends State<SettingsView> {
         keywords:
             'thinking level effort delegated delegation background reasoning usage guard effective ${_s.delegateModel}',
       ),
+      _Item(
+        'Use newest model versions',
+        '',
+        detail: 'Moves text and audio models to newer versions of the same type.',
+        (w) => _switch(w, _s.useLatestModels, (v) {
+          final next = _s.copyWith(useLatestModels: v);
+          _apply(v ? withLatestModels(next, c.models) : next);
+        }),
+        keywords: 'latest version update upgrade automatic model',
+      ),
+      _Item('Available models', '', (w) => _modelCheckStatus(), keywords: 'refresh check latest models account list'),
     ]),
     _Group('voice', 'Voice & audio', [
       _Item(
@@ -454,7 +472,7 @@ class _SettingsViewState extends State<SettingsView> {
           '',
           (w) => _select<String>(
             id: 'fallback-model',
-            options: {...kRealtimeModels, _s.realtimeModel}.toList(),
+            options: {...c.models.realtime, _s.realtimeModel}.toList(),
             value: _s.realtimeModel,
             monoText: true,
             onChanged: (v) => _apply(_s.copyWith(realtimeModel: v)),
@@ -629,7 +647,7 @@ class _SettingsViewState extends State<SettingsView> {
           children: [
             _modelControl(
               id: 'compression-model',
-              options: kCompressionModels,
+              options: c.models.text,
               value: _s.compressionModel,
               ctl: _compressionModel,
               fallback: 'gpt-6-luna',
@@ -1203,7 +1221,7 @@ class _SettingsViewState extends State<SettingsView> {
             const SizedBox(height: 8),
             _modelControl(
               id: 'delegate-model',
-              options: kDelegateModels,
+              options: c.models.text,
               value: _s.delegateModel,
               ctl: _delegateModel,
               fallback: 'gpt-6-luna',
@@ -1266,11 +1284,14 @@ class _SettingsViewState extends State<SettingsView> {
   );
 
   Widget _audioModels() {
-    const quick = [(AudioModelFamily.realtime, 'gpt-realtime-2.1'), (AudioModelFamily.live, 'gpt-live-1.1')];
+    final quick = [
+      (AudioModelFamily.realtime, newestVersionOf('gpt-realtime-2.1', c.models.realtime)),
+      (AudioModelFamily.live, newestVersionOf('gpt-live-1.1', c.models.live)),
+    ];
     final current = (_s.audioModelFamily, _s.audioModel);
     final more = <(AudioModelFamily, String)>{
-      for (final v in {...kRealtimeModels, _s.realtimeModel}) (AudioModelFamily.realtime, v),
-      for (final v in {...kVoiceModels, _s.voiceModel}) (AudioModelFamily.live, v),
+      for (final v in {...c.models.realtime, _s.realtimeModel}) (AudioModelFamily.realtime, v),
+      for (final v in {...c.models.live, _s.voiceModel}) (AudioModelFamily.live, v),
     }.where((v) => !quick.contains(v)).toList();
     String? unavailable((AudioModelFamily, String) v) =>
         _s.audioModelUnavailableReason(v.$1, liveAvailable: GptLiveHook.isRegistered);
@@ -1398,6 +1419,42 @@ class _SettingsViewState extends State<SettingsView> {
               onChanged: (v) => set(v.trim().isEmpty ? fallback : v.trim(), debounce: true),
             ),
           ),
+      ],
+    );
+  }
+
+  Widget _modelCheckStatus() {
+    final m = c.models;
+    final at = m.checkedAt;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            [
+              if (c.checkingModels)
+                'Checking models…'
+              else if (at != null)
+                [
+                  'Checked at ${TimeOfDay.fromDateTime(at).format(context)}',
+                  if (m.textListed) '${m.text.length} text',
+                  if (m.realtimeListed) '${m.realtime.length} realtime',
+                  if (m.liveListed) '${m.live.length} live',
+                ].join(' · '),
+              if (!c.checkingModels && at != null && !m.liveListed)
+                'Live versions cannot be checked with this login. Known ones are shown.',
+              if (!c.checkingModels && m.notice != null) m.notice!,
+              if (!c.checkingModels && at == null && m.notice == null) 'Not checked yet',
+            ].join('\n'),
+            key: const ValueKey('model-check-status'),
+            style: body(12, color: WoiColors.textDim),
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('refresh-models'),
+          tooltip: 'Refresh models',
+          onPressed: c.checkingModels ? null : () => c.refreshModels(force: true),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+        ),
       ],
     );
   }

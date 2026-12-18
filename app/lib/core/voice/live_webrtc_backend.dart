@@ -500,7 +500,7 @@ class LiveWebRtcBackend extends VoiceBackend
     if (model.isEmpty) {
       throw StateError('Choose a nonempty gpt-live audio model in Settings.');
     }
-    if (kRealtimeModels.contains(model)) {
+    if (kRealtimeModels.contains(model) || model.startsWith('gpt-realtime-')) {
       throw StateError('"$model" is a realtime audio model. Select its realtime option in Settings.');
     }
     if (!kLiveVoices.contains(voice)) {

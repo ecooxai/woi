@@ -1,6 +1,12 @@
 /// Public Responses reasoning choices. Support is model-specific.
 const kTextReasoningEffortChoices = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+/// Levels the account's model list gives for models not documented below.
+final _listedEfforts = <String, List<String>>{};
+void registerListedReasoningEfforts(Map<String, List<String>> efforts) => _listedEfforts
+  ..clear()
+  ..addAll(efforts);
+
 /// Documented capabilities, shared by Settings and text request builders.
 /// Unknown/custom IDs keep their provider defaults rather than receiving an
 /// unverified parameter. The model ID itself is never changed.
@@ -18,7 +24,7 @@ List<String> reasoningEffortChoices(String model) {
     'gpt-5.4' || 'gpt-5.5' => const ['none', 'low', 'medium', 'high', 'xhigh'],
     'gpt-5.1' => const ['none', 'low', 'medium', 'high'],
     'gpt-5' || 'gpt-5-mini' || 'gpt-5-nano' => const ['minimal', 'low', 'medium', 'high'],
-    _ => const [],
+    _ => _listedEfforts[id] ?? const [],
   };
 }
 
@@ -30,6 +36,8 @@ Map<String, Object?>? textReasoning(String model, String? effort) {
   final choices = reasoningEffortChoices(model);
   if (choices.isEmpty) return null;
   if (!choices.contains(effort)) {
+    // A listed-only model ran on provider defaults before its list arrived.
+    if (identical(choices, _listedEfforts[model.trim().toLowerCase()])) return null;
     throw ArgumentError.value(effort, 'thinking level', '$model supports ${choices.join(', ')}');
   }
   return {'effort': effort};

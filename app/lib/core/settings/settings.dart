@@ -166,6 +166,8 @@ class AppSettings {
     this.chatPaneFraction = kDefaultChatPaneFraction,
     this.replyDelayMs = kDefaultReplyDelayMs,
     this.idleStandbySeconds = kDefaultIdleStandbySeconds,
+    this.useLatestModels = true,
+    this.knownModels = const [],
   });
 
   final BackendMode backendMode;
@@ -293,6 +295,13 @@ class AppSettings {
   /// Typed text wakes either mode. 0: stay connected.
   final int idleStandbySeconds;
 
+  /// Move selected models to newer versions of the same family when found.
+  final bool useLatestModels;
+
+  /// Models seen by the last check, to tell a new release from an older
+  /// version the user chose on purpose.
+  final List<String> knownModels;
+
   /// The voice used by the current backend mode.
   String get activeVoice => backendMode == BackendMode.gptLive ? liveVoice : voice;
 
@@ -399,6 +408,8 @@ class AppSettings {
     double? chatPaneFraction,
     int? replyDelayMs,
     int? idleStandbySeconds,
+    bool? useLatestModels,
+    List<String>? knownModels,
   }) => AppSettings(
     backendMode: backendMode ?? this.backendMode,
     apiKey: apiKey ?? this.apiKey,
@@ -444,6 +455,8 @@ class AppSettings {
     chatPaneFraction: chatPaneFraction ?? this.chatPaneFraction,
     replyDelayMs: replyDelayMs ?? this.replyDelayMs,
     idleStandbySeconds: idleStandbySeconds ?? this.idleStandbySeconds,
+    useLatestModels: useLatestModels ?? this.useLatestModels,
+    knownModels: knownModels ?? this.knownModels,
   );
 
   /// Whether a change requires reconnecting the live session.
@@ -503,6 +516,8 @@ class AppSettings {
     'chatPaneFraction': chatPaneFraction,
     'replyDelayMs': replyDelayMs,
     'idleStandbySeconds': idleStandbySeconds,
+    'useLatestModels': useLatestModels,
+    'knownModels': knownModels,
   };
 
   factory AppSettings.fromJson(Map<String, Object?> j) {
@@ -585,6 +600,8 @@ class AppSettings {
       ),
       replyDelayMs: i('replyDelayMs', d.replyDelayMs).clamp(kMinReplyDelayMs, kMaxReplyDelayMs),
       idleStandbySeconds: i('idleStandbySeconds', d.idleStandbySeconds).clamp(0, kMaxIdleStandbySeconds),
+      useLatestModels: b('useLatestModels', d.useLatestModels),
+      knownModels: j['knownModels'] is List ? (j['knownModels'] as List).whereType<String>().toList() : d.knownModels,
     );
   }
 }
