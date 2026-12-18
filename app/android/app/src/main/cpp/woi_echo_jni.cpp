@@ -16,6 +16,14 @@ Java_dev_woi_woi_WoiMediaEchoCanceller_nativeReset(JNIEnv *env, jobject, jlong h
     if (!woi_echo_reset(reinterpret_cast<void *>(handle)))
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "Media AEC reset failed");
 }
+extern "C" JNIEXPORT void JNICALL
+Java_dev_woi_woi_WoiMediaEchoCanceller_nativeOutputEpoch(JNIEnv *, jobject, jlong handle) {
+    woi_echo_output_epoch(reinterpret_cast<void *>(handle));
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_woi_woi_WoiMediaEchoCanceller_nativeAlignment(JNIEnv *, jobject, jlong handle) {
+    return woi_echo_alignment(reinterpret_cast<void *>(handle));
+}
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_dev_woi_woi_WoiMediaEchoCanceller_nativeProcess(JNIEnv *env, jobject, jlong handle,
                                                    jbyteArray capture, jbyteArray reference) {

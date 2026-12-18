@@ -504,7 +504,9 @@ object WoiAudio {
                 if (!paused) {
                     echoSum += r; echoN++
                     if (echoN == 25) {
-                        Log.i(WoiBridge.TAG, "mic rms while playing (2 s): %.4f".format(echoSum / echoN))
+                        val lag = mediaEcho?.alignmentFrames()
+                        Log.i(WoiBridge.TAG, "mic rms while playing (2 s): %.4f".format(echoSum / echoN) +
+                            if (lag == null) "" else ", media AEC echo lag $lag frames")
                         echoSum = 0.0; echoN = 0
                     }
                 } else {

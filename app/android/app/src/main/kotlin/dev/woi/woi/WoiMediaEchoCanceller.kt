@@ -61,7 +61,15 @@ class WoiMediaEchoCanceller : AutoCloseable {
         // Keep the DSP's delayed microphone overlap and learned room response.
         // Resetting native state here would drop 20 ms at every reply boundary.
         referenceCursor.reset()
+        // The cursor reseeds from one jittery timestamp pair, so this epoch's
+        // reference sits tens of ms off the last one. The DSP re-measures it.
+        if (handle != 0L) nativeOutputEpoch(handle)
     }
+
+    /** Measured echo lag behind the supplied reference in frames; -1 not
+     * measured yet, -2 the reference arrives after its echo. Diagnostics. */
+    @Synchronized
+    fun alignmentFrames(): Int = if (handle == 0L) -1 else nativeAlignment(handle)
 
     /** Called after a successful write, with exactly the bytes Android accepted. */
     @Synchronized
@@ -75,6 +83,7 @@ class WoiMediaEchoCanceller : AutoCloseable {
             // Reseed once at that boundary, never for ordinary timestamp jitter.
             referenceCursor.reset()
             epochStartedNanos = now
+            nativeOutputEpoch(handle)
         }
         outputUnderruns = underruns
         val timestampOk = try { track.getTimestamp(outputTimestamp) } catch (_: Exception) { false }
@@ -161,5 +170,7 @@ class WoiMediaEchoCanceller : AutoCloseable {
     private external fun nativeCreate(rate: Int, frame: Int, tail: Int): Long
     private external fun nativeProcess(handle: Long, capture: ByteArray, reference: ByteArray): ByteArray
     private external fun nativeReset(handle: Long)
+    private external fun nativeOutputEpoch(handle: Long)
+    private external fun nativeAlignment(handle: Long): Int
     private external fun nativeDestroy(handle: Long)
 }
