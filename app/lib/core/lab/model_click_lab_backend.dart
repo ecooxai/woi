@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -10,6 +11,8 @@ import '../responses/responses_client.dart'
     show SseParser, kCodexResponsesUrl, kOpenAiResponsesUrl;
 import '../settings/settings.dart';
 import 'model_click_lab.dart';
+
+part 'model_click_lab_live.dart';
 
 const _protocol = 'screenshot-only-v3-tiers';
 const _maxImageBytes = 6 * 1024 * 1024;
@@ -80,6 +83,9 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
     Uri? codexModelsEndpoint,
     Uri? apiModelsEndpoint,
     Uri? realtimeEndpoint,
+    Uri? codexLiveEndpoint,
+    Uri? codexLiveSideband,
+    Uri? apiLiveEndpoint,
     this.trialTimeout = const Duration(seconds: 120),
     this.flexTimeout = const Duration(seconds: 600),
     this.catalogTimeout = const Duration(seconds: 25),
@@ -95,12 +101,23 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
        _apiModels =
            apiModelsEndpoint ?? Uri.parse('https://api.openai.com/v1/models'),
        _realtime =
-           realtimeEndpoint ?? Uri.parse('wss://api.openai.com/v1/realtime');
+           realtimeEndpoint ?? Uri.parse('wss://api.openai.com/v1/realtime'),
+       _codexLive =
+           codexLiveEndpoint ??
+           Uri.parse(
+             'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas',
+           ),
+       _codexLiveSideband =
+           codexLiveSideband ?? Uri.parse('wss://api.openai.com/v1/live'),
+       _apiLive =
+           apiLiveEndpoint ??
+           Uri.parse('https://api.openai.com/v1/live/sessions');
 
   final ModelClickLabCredentials _credentials;
   final AppSettings Function() _settings;
   final Directory evidenceDirectory;
   final Uri _codexResponses, _apiResponses, _codexModels, _apiModels, _realtime;
+  final Uri _codexLive, _codexLiveSideband, _apiLive;
   final Duration trialTimeout, flexTimeout, catalogTimeout;
   AuthMode _mode;
   String? _sessionKey;
@@ -109,6 +126,7 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
   final _closedSignal = Completer<void>();
   final _clients = <HttpClient>{};
   final _sockets = <WebSocket>{};
+  final _lives = <String, _LabLive>{};
   final _secrets = <String>{};
   Map<String, Object?>? _catalog;
   String? _catalogKey;
@@ -317,6 +335,7 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
       for (final id in <String>{
         ...kRealtimeModels,
         ...kVoiceModels,
+        ...kClickLabLiveModels,
         settings.realtimeModel,
         settings.voiceModel,
         settings.delegateModel,
@@ -329,7 +348,8 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
         for (final entry in byId.values) {
           entry['available'] = false;
           // Keep a native capability explanation for GPT-Live even without login.
-          if (entry['transport'] != 'live') {
+          if (entry['transport'] != 'live' ||
+              _liveSeesVideo(entry['id']! as String)) {
             entry['reason'] = _publicConnection(lease)['reason'];
           }
         }
@@ -398,8 +418,8 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
         : 'other';
     var available = true, reason = '';
     if (transport == 'live') {
-      available = false;
-      reason = _liveReason;
+      available = _liveSeesVideo(id);
+      reason = available ? '' : _liveReason;
     } else if (transport == 'audio_only' || transport == 'other') {
       available = false;
       reason =
@@ -432,6 +452,7 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
       'transport': transport,
       'available': available,
       'reason': reason,
+      if (transport == 'live' && available) 'note': _liveVideoNote,
       'source': source,
       'availability': source.contains('catalog') ? 'listed' : 'candidate',
       'input_modalities': modalities is List ? modalities : null,
@@ -481,6 +502,19 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
   }
 
   @override
+  Future<Map<String, Object?>> live(Map<String, Object?> input) async {
+    _ensureOpen();
+    return switch (input['step']) {
+      'start' => _startLive(input),
+      'image' => _offerLiveImage(input),
+      _ => throw const ModelClickLabException(
+        'invalid_live_request',
+        'Unknown GPT-Live test step.',
+      ),
+    };
+  }
+
+  @override
   Future<Map<String, Object?>> trial(Map<String, Object?> input) async {
     final trial = _validate(input);
     final lease = await _lease(trial['connection_revision'] as int?);
@@ -519,7 +553,15 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
         'height': trial['height'],
         'screen': trial['screen'],
         'reasoning_effort': model['reasoning_effort'],
-        'prompt_sha256': sha256.convert(utf8.encode(_instructions)).toString(),
+        'prompt_sha256': sha256
+            .convert(
+              utf8.encode(
+                model['transport'] == 'live'
+                    ? _liveInstructions
+                    : _instructions,
+              ),
+            )
+            .toString(),
         'raw_output': null,
         'endpoint': null,
         'protocol': _protocol,
@@ -551,25 +593,32 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
           );
         }
         final realtime = model['transport'] == 'realtime';
-        final endpoint = realtime
+        final live = model['transport'] == 'live';
+        final endpoint = live
+            ? (lease.mode == AuthMode.codex ? _codexLive : _apiLive)
+            : realtime
             ? _realtime
             : lease.mode == AuthMode.codex
             ? _codexResponses
             : _apiResponses;
         output['endpoint'] = endpoint.toString();
-        if (realtime) {
+        if (realtime || live) {
+          final name = live ? 'GPT-Live' : 'Realtime';
           output['requested_service_tier'] = null;
           if (tier != 'normal') {
-            throw const ModelClickLabException(
+            throw ModelClickLabException(
               'tier_unsupported_transport',
-              'Realtime does not expose service_tier. Select Normal or a Responses model; no substitute was used.',
+              '$name does not expose service_tier. Select Normal or a Responses model; no substitute was used.',
               status: 422,
             );
           }
-          output['tier_note'] = 'Realtime does not expose a service tier; no service_tier was sent.';
+          output['tier_note'] =
+              '$name does not expose a service tier; no service_tier was sent.';
         }
         output['image_detail'] = model['image_detail'];
-        final result = realtime
+        final result = live
+            ? await _liveTrial(trial, timing, timeout, output)
+            : realtime
             ? await _realtimeTrial(trial, model, credentials, timing, timeout)
             : await _responsesTrial(
                 trial,
@@ -1260,6 +1309,9 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
     _catalog = null;
     _statuses.clear();
     _closedSignal.complete();
+    for (final live in _lives.values.toList()) {
+      _endLive(live);
+    }
     for (final client in _clients.toList()) {
       client.close(force: true);
     }
@@ -1312,11 +1364,13 @@ Map<String, Object?> _validate(Map<String, Object?> input) {
     'request_id',
     'speed_tier',
     'connection_revision',
+    'live_id',
+    'live_video',
   };
   if (input.keys.any((key) => !allowed.contains(key))) {
     throw const ModelClickLabException(
       'unexpected_fields',
-      'Trial accepts only model, instruction, screenshot, dimensions, screen, request_id, speed_tier, and connection_revision. No target data or history.',
+      'Trial accepts only model, instruction, screenshot, dimensions, screen, request_id, speed_tier, connection_revision, and the GPT-Live test fields. No target data or history.',
     );
   }
   final model = input['model'],
@@ -1354,6 +1408,19 @@ Map<String, Object?> _validate(Map<String, Object?> input) {
     throw const ModelClickLabException(
       'invalid_connection_revision',
       'Connection revision must be a nonnegative integer.',
+    );
+  }
+  final liveId = input['live_id'], video = input['live_video'];
+  const videoFields = {'frames_sent', 'width', 'height'};
+  if ((liveId != null || video != null) && !_liveSeesVideo(model) ||
+      liveId != null && (liveId is! String || !_liveId.hasMatch(liveId)) ||
+      video != null &&
+          (video is! Map ||
+              video.keys.any((key) => !videoFields.contains(key)) ||
+              video.values.any((v) => v != null && (v is! int || v < 0)))) {
+    throw const ModelClickLabException(
+      'invalid_live_request',
+      'Invalid GPT-Live test details.',
     );
   }
   final width = input['width'], height = input['height'];

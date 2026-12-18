@@ -17,6 +17,9 @@ abstract class ModelClickLabBackend {
   Future<Map<String, Object?>> configureConnection(Map<String, Object?> input);
   Future<Map<String, Object?>> models({bool refresh = false});
   Future<Map<String, Object?>> trial(Map<String, Object?> input);
+
+  /// Prepares the WebRTC session a GPT-Live trial runs on.
+  Future<Map<String, Object?>> live(Map<String, Object?> input);
   Future<Map<String, Object?>> saveResult(Map<String, Object?> input);
   Future<void> close();
 }
@@ -379,6 +382,7 @@ class ModelClickLab {
         if (!const {
           '/api/connection',
           '/api/trial',
+          '/api/live',
           '/api/result',
         }.contains(path)) {
           throw const ModelClickLabException(
@@ -397,6 +401,8 @@ class ModelClickLab {
             200,
             await backend.configureConnection(input),
           );
+        } else if (path == '/api/live') {
+          _send(request.response, 200, await backend.live(input));
         } else if (path == '/api/result') {
           requestId = _validId(input);
           _send(request.response, 200, await backend.saveResult(input));

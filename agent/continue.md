@@ -1,31 +1,29 @@
-# WOI continuation: model checks and newest versions (2026-12-18)
+# WOI continuation: GPT-Live 1.2 in Model Click Lab (2026-12-18)
+
+Previous state: `agent/archive/continue-model-checks-20261218.md`.
 
 ## Done
-- main 364c893: merged the Android media AEC reference alignment.
-- Branch claude-opus-5-5/root-model-catalog-20261218: `app/lib/core/models/model_catalog.dart`.
-  Models are checked after launch, on Codex login refresh, whenever Settings opens or its tab is selected
-  (reused for one minute) and from "Available models" in Settings.
-- "Use newest model versions" (on by default) moves a model to a newer version of the same type. An older
-  version chosen by hand stays. luna never becomes sol; mini never becomes full size.
+- Model Click Lab can test `gpt-live-1.2` (`app/lib/core/lab/model_click_lab_live.dart`, page code in
+  `app/assets/model_click_lab/app.js`). The page opens a WebRTC call with silent audio, offers the screenshot
+  as an image, and if that is rejected sends the same pixels as an unchanging H.264 video.
+- Each result records image or still video, the image error, frames sent and the encoded size.
+- `gpt-live-1.2` is listed in the lab only. `kVoiceModels` is unchanged, so no voice setting moves to it.
 
-## What each login can check (observed 2026-12-18)
-- Codex login, text: the Codex model list.
-- Codex login, realtime: no list (HTTP 403), so each known id and the next few versions are opened briefly
-  without audio. The server names the model or answers `model_not_found`.
-- Codex login, gpt-live: works, but cannot be checked. The endpoint starts a session for any name
-  (`gpt-live-99`, `not-live-model`). The built-in list is used; update `kVoiceModels` by hand.
-- API key: /v1/models for all kinds (tested with sample data only).
-- `qa/audio_model_probe.py` repeats these checks.
+## Observed with the Codex login (2026-12-18)
+- Image: rejected, "Missing required parameter: 'content[0].text'".
+- Still video: sent at full size (1280x480, 1920x1080, 2560x1440), but the model says "No picture" every time.
+- This login starts a session for any live model name, so it cannot confirm that 1.2 itself answers.
+- The public endpoint `/v1/live/sessions` refuses this login (403). It needs an API key. That path is only
+  tested against a fake server.
+- Repeat: `qa/click_lab_live_trial.py` (lab in headless Chromium), `qa/live_image_probe.py` (protocol only).
 
 ## Validation
-- Analyzer clean. New tests: 9 pass. Live lookup: 3.3 s, 9 text and 6 realtime models.
-- Full suite in 3 shards, 511 s, peak load 34 on 8 threads (over five minutes: the machine was overloaded).
-  9 failures: 2 passed when rerun (agents_panel, context_document); 7 also fail on unmodified main:
-  voice_control (2), edit_cancellation (3), home_layout (2).
-- No APK build and no phone test.
+- Analyzer clean; 31 lab tests pass (8 new), 16 s. Three live trials, 0 clicks produced (no picture seen).
+- Full suite not rerun. No APK build and no phone test.
 
 ## Outstanding
-- Fix the 7 failing tests above. main is not pushed and no APK is published.
+- Run a 1.2 trial with an API key entered in the lab; that is the first real vision result.
+- Fix the 7 failing tests listed in the previous state. main is not pushed and no APK is published.
 - Not merged, superseded by newer code in main: woi-audio-ui-checkpoint-20261107,
   woi-click-accuracy-lab-20261107, woi-click-lab-speed-tiers-20261107.
 - `../woi-live` is the worktree of the running desktop app (`qa/live_restart.sh`); keep it.
