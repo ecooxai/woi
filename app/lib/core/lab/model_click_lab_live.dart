@@ -1,12 +1,14 @@
 part of 'model_click_lab_backend.dart';
 
-/// GPT-Live models with documented video input. They are listed in this lab
-/// only; Woi's own voice model selection is not changed by this list.
-const kClickLabLiveModels = ['gpt-live-1.2'];
-
 const _liveVideoNote =
     'GPT-Live sight test: the screenshot is offered as an image first. If that '
     'is rejected, the same pixels are sent as a still video. No other model is used.';
+
+/// On the Codex login GPT-Live gets no picture itself. Its own session passes
+/// the screenshot to a Responses model, as the public API does with video.
+const _codexLiveNote =
+    'GPT-Live screen test on the Codex login: GPT-Live hears the request and hands it '
+    'to $kLiveScreenModel inside the same session, which sees the screenshot and clicks.';
 const _liveInstructions =
     'You are a visual coordinate locator in a controlled button test. Speak English. '
     'You receive one still screenshot, as an image or as a video that never changes. '
@@ -15,7 +17,9 @@ const _liveInstructions =
     'the pointer without clicking, say only: move x NUMBER, y NUMBER. Say the numbers as '
     'digits. They are absolute screenshot pixels, origin top-left, for the center of the '
     'requested button. If you receive no picture or video, say only: no picture.';
-final _liveModel = RegExp(r'^gpt-live-(\d+)\.(\d+)$');
+const _codexLiveInstructions =
+    'Speak English. The user asks for one click or pointer move on their screen. '
+    'Your backend sees the screen and does it: always delegate the request to it at once.';
 final _liveId = RegExp(r'^[A-Za-z0-9_-]{1,200}$');
 final _livePoint = RegExp(
   r'\b(click|move)\b[^0-9-]{0,30}?\bx\b\s*[:=]?\s*(-?\d[\d,]*)[^0-9-]{0,12}?\by\b\s*[:=]?\s*(-?\d[\d,]*)',
@@ -26,13 +30,6 @@ final _liveBlind = RegExp(
   caseSensitive: false,
 );
 
-bool _liveSeesVideo(String id) {
-  final version = _liveModel.firstMatch(id);
-  if (version == null) return false;
-  final major = int.parse(version[1]!), minor = int.parse(version[2]!);
-  return major > 1 || major == 1 && minor >= 2;
-}
-
 class _LabLive {
   _LabLive(this.id, this.model, this.mode, this.revision);
   final String id, model;
@@ -42,7 +39,6 @@ class _LabLive {
   final ended = Completer<void>();
   final changes = StreamController<void>.broadcast();
   final errors = <String>[];
-  final turns = <String>[];
   final fragments = StringBuffer();
   HttpClient? client;
   WebSocket? socket;
@@ -50,39 +46,46 @@ class _LabLive {
   Object? usage;
   String? imageResult, imageError;
   int acknowledged = 0, received = 0, delegations = 0;
+
+  /// Tool calls made by the session's own Responses model (Codex login).
+  final calls = <Map<String, Object?>>[];
+  String? reply, resolvedModel;
   bool inUse = false;
 
   bool get codex => mode == AuthMode.codex;
-  String get transcript => [...turns, fragments.toString()].join(' ').trim();
+  String get transcript => fragments.toString().trim();
 
   void send(Map<String, Object?> event) => socket!.add(jsonEncode(event));
 
-  /// The Codex login and the public API name the same actions differently.
-  Map<String, Object?> say(String text) => codex
+  Map<String, Object?> say(String text) => {
+    'type': 'session.instructions.append',
+    'delegation_id': null,
+    'content': text,
+  };
+
+  Map<String, Object?> picture(Map<String, Object?> trial) => codex
       ? {
-          'type': 'session.context.append',
-          'content': [
-            {'type': 'input_text', 'text': text},
-          ],
+          'type': 'response.item.create',
+          'item': {
+            'type': 'message',
+            'role': 'user',
+            'content': [
+              {
+                'type': 'input_text',
+                'text':
+                    'Current screen, ${trial['width']} x ${trial['height']} pixels.',
+              },
+              {'type': 'input_image', 'image_url': trial['screenshot']},
+            ],
+          },
         }
       : {
-          'type': 'session.instructions.append',
+          'type': 'session.thinking.append',
           'delegation_id': null,
-          'content': text,
+          'content': [
+            {'type': 'input_image', 'image_url': trial['screenshot']},
+          ],
         };
-
-  Map<String, Object?> picture(Object? screenshot) {
-    final content = [
-      {'type': 'input_image', 'image_url': screenshot},
-    ];
-    return codex
-        ? {'type': 'session.context.append', 'content': content}
-        : {
-            'type': 'session.thinking.append',
-            'delegation_id': null,
-            'content': content,
-          };
-  }
 
   void fail(String message) {
     if (!ended.isCompleted) {
@@ -120,7 +123,7 @@ extension _LiveClickLab on AppModelClickLabBackend {
           (k) => !{'step', 'model', 'sdp', 'connection_revision'}.contains(k),
         ) ||
         model is! String ||
-        !_liveSeesVideo(model) ||
+        !liveModelSeesVideo(model) ||
         sdp is! String ||
         !sdp.startsWith('v=0') ||
         sdp.length > 64 * 1024 ||
@@ -160,15 +163,20 @@ extension _LiveClickLab on AppModelClickLabBackend {
         );
       }
       final client = live.client = _client();
-      final headers = credentials.headers(live: true);
+      final headers = credentials.headers();
       final session = {
         'model': model,
-        'instructions': _liveInstructions,
-        if (live.codex)
-          'audio': {
-            'output': {'voice': _settings().liveVoice},
-          },
-        'delegation': {'type': 'client'},
+        'instructions': live.codex ? _codexLiveInstructions : _liveInstructions,
+        'delegation': live.codex
+            ? {
+                'type': 'responses',
+                'responses': {
+                  'model': kLiveScreenModel,
+                  'instructions': _instructions,
+                  'tools': [_actionTool],
+                },
+              }
+            : {'type': 'client'},
       };
       final (answer, sideband) = await _bounded(
         () async {
@@ -180,14 +188,10 @@ extension _LiveClickLab on AppModelClickLabBackend {
           request.headers.contentType = ContentType.json;
           request.add(
             utf8.encode(
-              jsonEncode(
-                live.codex
-                    ? {'sdp': sdp, 'session': session}
-                    : {
-                        'session': session,
-                        'transport': {'type': 'webrtc', 'sdp': sdp},
-                      },
-              ),
+              jsonEncode({
+                'session': session,
+                'transport': {'type': 'webrtc', 'sdp': sdp},
+              }),
             ),
           );
           final response = await request.close();
@@ -198,17 +202,9 @@ extension _LiveClickLab on AppModelClickLabBackend {
           if (response.statusCode < 200 || response.statusCode >= 300) {
             throw _apiError(response.statusCode, text);
           }
-          Object? answer, id;
-          if (live.codex) {
-            answer = text;
-            id = Uri.tryParse(
-              response.headers.value(HttpHeaders.locationHeader) ?? '',
-            )?.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
-          } else {
-            final body = _object(jsonDecode(text));
-            answer = _maybeObject(body['transport'])['sdp'];
-            id = _maybeObject(body['session'])['id'];
-          }
+          final body = _object(jsonDecode(text));
+          final answer = _maybeObject(body['transport'])['sdp'];
+          final id = _maybeObject(body['session'])['id'];
           if (answer is! String ||
               !answer.trimLeft().startsWith('v=') ||
               id is! String ||
@@ -225,13 +221,7 @@ extension _LiveClickLab on AppModelClickLabBackend {
                 );
           return (
             answer,
-            base.replace(
-              pathSegments: [
-                ...base.pathSegments,
-                id,
-                if (!live.codex) 'attach',
-              ],
-            ),
+            base.replace(pathSegments: [...base.pathSegments, id, 'attach']),
           );
         }(),
         const Duration(seconds: 25),
@@ -311,47 +301,62 @@ extension _LiveClickLab on AppModelClickLabBackend {
       case 'error':
         final error = _maybeObject(event['error']);
         live.errors.add(_safe(error['message'] ?? error));
-      case 'session.context.appended' || 'session.thinking.appended':
+      case 'session.thinking.appended':
         live.acknowledged++;
       case 'session.usage.updated' || 'session.closed':
         live.usage = event['usage'] ?? live.usage;
         if (event['type'] == 'session.closed') {
           live.fail('GPT-Live ended the session.');
         }
-      case 'turn.done':
-        final turn = _maybeObject(event['turn']);
-        final said = turn['transcript'];
-        if (turn['role'] == 'assistant' && said is String) live.turns.add(said);
       case 'session.output_transcript.delta':
         live.fragments.write(event['delta'] ?? '');
-      case 'delegation.created' || 'session.delegation.created':
+      case 'response.event':
+        _observeLiveResponse(live, _maybeObject(event['event']));
+      case 'session.delegation.created' when live.codex:
+        live.delegations++;
+      case 'session.delegation.created':
         // Nobody else may answer: hand the question back to the model itself.
-        final id =
-            _maybeObject(event['item'])['id'] ??
-            _maybeObject(event['delegation'])['id'];
+        final id = _maybeObject(event['delegation'])['id'];
         if (id is! String || ++live.delegations > 3) break;
         const reply =
             'No helper can see the screenshot. Answer now from your own view: '
             'click or move, then x and y in digits, or say: no picture.';
-        live.send(
-          live.codex
-              ? {
-                  'type': 'delegation.context.append',
-                  'delegation_item_id': id,
-                  'content': [
-                    {'type': 'input_text', 'text': reply},
-                  ],
-                }
-              : {
-                  'type': 'session.instructions.append',
-                  'delegation_id': id,
-                  'content': reply,
-                },
-        );
+        live.send({
+          'type': 'session.instructions.append',
+          'delegation_id': id,
+          'content': reply,
+        });
       default:
         return;
     }
     if (!live.changes.isClosed) live.changes.add(null);
+  }
+
+  void _observeLiveResponse(_LabLive live, Map<String, Object?> event) {
+    final response = _maybeObject(event['response']);
+    live.resolvedModel = response['model'] as String? ?? live.resolvedModel;
+    switch (event['type']) {
+      case 'response.output_item.done':
+        final item = _maybeObject(event['item']);
+        if (item['type'] == 'function_call') {
+          live.calls.add({
+            'name': item['name'],
+            'arguments': item['arguments'],
+          });
+        } else if (item['type'] == 'message') {
+          live.reply = [
+            for (final part in item['content'] as List? ?? const [])
+              _maybeObject(part)['text'] ?? '',
+          ].join();
+        }
+      case 'response.failed' || 'response.incomplete':
+        live.errors.add(
+          _safe(
+            _maybeObject(response['error'])['message'] ??
+                'The screen model did not finish.',
+          ),
+        );
+    }
   }
 
   _LabLive _findLive(Map<String, Object?> trial) {
@@ -395,10 +400,11 @@ extension _LiveClickLab on AppModelClickLabBackend {
     try {
       await _liveReady(live);
       final errors = live.errors.length, accepted = live.acknowledged;
-      live.send(live.picture(trial['screenshot']));
+      live.send(live.picture(trial));
       await live.until(
         () => live.errors.length > errors || live.acknowledged > accepted,
-        const Duration(seconds: 5),
+        // A queued item is never confirmed; only a refusal is reported.
+        Duration(milliseconds: live.codex ? 800 : 5000),
       );
       if (live.ended.isCompleted) {
         throw _liveError('live_closed', live.errors.last);
@@ -407,7 +413,7 @@ extension _LiveClickLab on AppModelClickLabBackend {
       live.imageError = rejected ? live.errors.last : null;
       live.imageResult = rejected
           ? 'rejected'
-          : live.acknowledged > accepted
+          : live.codex || live.acknowledged > accepted
           ? 'accepted'
           : 'unanswered';
       return {
@@ -442,10 +448,14 @@ extension _LiveClickLab on AppModelClickLabBackend {
     });
     final question = jsonEncode(
       live.say(
-        'The ${asImage ? 'image' : 'video'} now shows the screenshot, '
-        '${trial['width']} x ${trial['height']} pixels. '
-        'User instruction: ${trial['instruction']}\n'
-        'Answer now with the action, x and y in digits.',
+        live.codex
+            ? 'Speak English. The user is looking at the screen your backend has. '
+                  'The user says: ${trial['instruction']}\n'
+                  'Do it now through your backend.'
+            : 'The ${asImage ? 'image' : 'video'} now shows the screenshot, '
+                  '${trial['width']} x ${trial['height']} pixels. '
+                  'User instruction: ${trial['instruction']}\n'
+                  'Answer now with the action, x and y in digits.',
       ),
     );
     timing.start(
@@ -465,9 +475,12 @@ extension _LiveClickLab on AppModelClickLabBackend {
       return await _bounded(
         () async {
           await _liveReady(live);
-          live.turns.clear();
           live.fragments.clear();
           final errors = live.errors.length;
+          if (live.codex) {
+            output['screen_model'] = kLiveScreenModel;
+            return _liveCall(live, question, timing, output);
+          }
           live.socket!.add(question);
           timing.enqueued();
           bool answered() =>
@@ -485,7 +498,6 @@ extension _LiveClickLab on AppModelClickLabBackend {
           var seen = '';
           while (answered() && seen != live.transcript) {
             seen = live.transcript;
-            if (live.fragments.isEmpty) break;
             await Future<void>.delayed(const Duration(milliseconds: 900));
           }
           final said = _clip(_safe(live.transcript), 600);
@@ -495,8 +507,8 @@ extension _LiveClickLab on AppModelClickLabBackend {
             if (_liveBlind.hasMatch(live.transcript)) {
               throw _liveError(
                 'video_not_visible',
-                'GPT-Live answered, but says it sees no picture: "$said".'
-                    '${live.codex ? ' The Codex login has not been seen passing video to the model; try an API key.' : ''}',
+                'GPT-Live answered, but says it sees no picture: "$said".',
+
                 422,
               );
             }
@@ -541,6 +553,56 @@ extension _LiveClickLab on AppModelClickLabBackend {
     } finally {
       _endLive(live);
     }
+  }
+
+  /// Waits for the click the session makes itself.
+  Future<Map<String, Object?>> _liveCall(
+    _LabLive live,
+    String question,
+    _ProviderTiming timing,
+    Map<String, Object?> output,
+  ) async {
+    final errors = live.errors.length;
+    live.socket!.add(question);
+    timing.enqueued();
+    bool settled() =>
+        live.calls.isNotEmpty ||
+        live.reply != null ||
+        live.errors.length > errors;
+    // GPT-Live now and then lets the first request pass without acting on it.
+    await live.until(
+      () => live.delegations > 0 || settled(),
+      const Duration(seconds: 6),
+    );
+    if (live.delegations == 0 && !settled() && !live.ended.isCompleted) {
+      output['asked_twice'] = true;
+      live.socket!.add(question);
+    }
+    await live.until(settled, const Duration(seconds: 24));
+    final said = _clip(_safe(live.reply ?? live.transcript), 600);
+    output['raw_output'] = {'text': said, 'calls': live.calls};
+    if (live.calls.isEmpty) {
+      if (live.errors.length > errors) {
+        throw _liveError('provider_error', live.errors.last);
+      }
+      throw said.isEmpty
+          ? _liveError('no_answer', 'GPT-Live did not answer in time.', 504)
+          : _liveError(
+              'invalid_output',
+              'GPT-Live answered without clicking: "$said".',
+              422,
+            );
+    }
+    timing.firstOutput ??= timing.elapsed;
+    timing.firstOutputSource ??= 'tool_call';
+    timing.finish('completed');
+    return {
+      'calls': [...live.calls],
+      'text': said,
+      'usage': live.usage,
+      'resolved_model': live.resolvedModel,
+      'provider_status': 'completed',
+    };
   }
 
   void _endLive(_LabLive live) {

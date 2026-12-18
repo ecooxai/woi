@@ -16,10 +16,7 @@ import 'live_rtc_transport.dart';
 /// source so all speaker audio is cancelled; native AEC is then disabled
 /// to avoid cascading filters. The transport still owns capture/playback.
 class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
-  FlutterLiveRtcTransport({
-    this.options = const LiveRtcOptions(),
-    this.captureDeviceProvider,
-  });
+  FlutterLiveRtcTransport({this.options = const LiveRtcOptions(), this.captureDeviceProvider});
 
   // AudioSwitch and the ADM belong to the process, not an individual peer.
   // A cancelled initializer must finish yielding before another transport can
@@ -126,16 +123,13 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
       if (_captureSuspended) return null;
       final devices = await navigator.mediaDevices.enumerateDevices();
       for (final d in devices) {
-        if (d.kind == 'audioinput' &&
-            (d.deviceId == lease.deviceName || d.label == lease.deviceLabel)) {
+        if (d.kind == 'audioinput' && (d.deviceId == lease.deviceName || d.label == lease.deviceLabel)) {
           return d.deviceId;
         }
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    throw StateError(
-      'Echo-cancelled microphone ${lease.deviceLabel} is not available to WebRTC',
-    );
+    throw StateError('Echo-cancelled microphone ${lease.deviceLabel} is not available to WebRTC');
   }
 
   Future<void> _configureAndroidAudio() {
@@ -147,31 +141,21 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
       // Configure before enumerateDevices/createPeerConnection can implicitly
       // initialize the plugin with hardware AEC and the phone route.
       await WebRTC.initialize(
-        options: {
-          'androidUseHardwareAudioProcessing': false,
-          'androidAudioConfiguration': config.toMap(),
-        },
+        options: {'androidUseHardwareAudioProcessing': false, 'androidAudioConfiguration': config.toMap()},
       );
       if (_closed) throw StateError('WebRTC transport is closed');
       // This block has already selected Android; invoke the same supported
       // plugin method directly so native channel tests exercise the real call.
-      await WebRTC.invokeMethod<void, Object?>('setAndroidAudioConfiguration', {
-        'configuration': config.toMap(),
-      });
+      await WebRTC.invokeMethod<void, Object?>('setAndroidAudioConfiguration', {'configuration': config.toMap()});
       if (_closed) throw StateError('WebRTC transport is closed');
       // The ADM survives reconnects. AudioSwitch changes only routing/focus;
       // update its next AudioTrack attributes too, after the old peer closed.
-      await AndroidBridge.instance.call<Object>('liveAudioConfigure', {
-        'route': options.androidAudioRoute,
-      });
+      await AndroidBridge.instance.call<Object>('liveAudioConfigure', {'route': options.androidAudioRoute});
       if (_closed) throw StateError('WebRTC transport is closed');
     });
     // A cancellation/failure rejects this caller but cannot poison the queue
     // for the next transport. Observe it immediately to avoid unhandled errors.
-    _androidAudioConfig = next.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
+    _androidAudioConfig = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
   }
 
@@ -179,20 +163,14 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       await _configureAndroidAudio();
     }
-    final outputId = await _findDevice(
-      'audiooutput',
-      options.outputDeviceMatch,
-    );
+    final outputId = await _findDevice('audiooutput', options.outputDeviceMatch);
     debugPrint('webrtc output: $outputId');
     _outputId = outputId;
     if (outputId != null) await Helper.selectAudioOutput(outputId);
 
     // No STUN/TURN: the server is a public ICE endpoint and host candidates
     // suffice; any ICE server adds ~6 s of gathering (§3.1, §6.4).
-    final pc = await createPeerConnection({
-      'iceServers': <Object>[],
-      'sdpSemantics': 'unified-plan',
-    });
+    final pc = await createPeerConnection({'iceServers': <Object>[], 'sdpSemantics': 'unified-plan'});
     if (_closed) {
       await pc.close();
       await pc.dispose();
@@ -205,19 +183,13 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
         unawaited(_closeControlEvents());
       }
       final out = _outputId;
-      if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected &&
-          out != null) {
+      if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected && out != null) {
         // libwebrtc's pulse ADM ignores the playout device until playout is
         // initialized (first remote audio); select it again now.
-        unawaited(
-          Helper.selectAudioOutput(out)
-              .catchError((Object e) => debugPrint('webrtc output: $e')),
-        );
+        unawaited(Helper.selectAudioOutput(out).catchError((Object e) => debugPrint('webrtc output: $e')));
       }
       if (!_states.isClosed) {
-        _states.add(
-          s.name.replaceFirst('RTCPeerConnectionState', '').toLowerCase(),
-        );
+        _states.add(s.name.replaceFirst('RTCPeerConnectionState', '').toLowerCase());
       }
     };
     pc.onTrack = (e) {
@@ -232,8 +204,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
           for (final ms in const [300, 1500]) {
             Timer(Duration(milliseconds: ms), () {
               if (_pc == null) return;
-              Helper.selectAudioOutput(out)
-                  .catchError((Object e) => debugPrint('webrtc output: $e'));
+              Helper.selectAudioOutput(out).catchError((Object e) => debugPrint('webrtc output: $e'));
             });
           }
         }
@@ -272,9 +243,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
     _dc!.onMessage = (message) {
       if (_closed || _controlEvents.isClosed) return;
       try {
-        _controlEvents.add(
-          message.isBinary ? utf8.decode(message.binary) : message.text,
-        );
+        _controlEvents.add(message.isBinary ? utf8.decode(message.binary) : message.text);
       } catch (error, stack) {
         _controlEvents.addError(error, stack);
       }
@@ -282,8 +251,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
 
     final gathered = Completer<void>();
     pc.onIceGatheringState = (s) {
-      if (s == RTCIceGatheringState.RTCIceGatheringStateComplete &&
-          !gathered.isCompleted) {
+      if (s == RTCIceGatheringState.RTCIceGatheringStateComplete && !gathered.isCompleted) {
         gathered.complete();
       }
     };
@@ -291,12 +259,8 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
       'mandatory': {'OfferToReceiveAudio': true, 'OfferToReceiveVideo': false},
     });
     await pc.setLocalDescription(offer);
-    if (pc.iceGatheringState !=
-        RTCIceGatheringState.RTCIceGatheringStateComplete) {
-      await gathered.future.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () {},
-      );
+    if (pc.iceGatheringState != RTCIceGatheringState.RTCIceGatheringStateComplete) {
+      await gathered.future.timeout(const Duration(seconds: 2), onTimeout: () {});
     }
     final local = await pc.getLocalDescription();
     final sdp = local?.sdp ?? offer.sdp;
@@ -337,8 +301,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
     _detachTimer?.cancel();
     _detachTimer = null;
     if (suspended) {
-      for (final track
-          in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+      for (final track in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
         track.enabled = false;
       }
     }
@@ -358,10 +321,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
     final next = _micOp.then((_) => operation());
     // Keep the queue usable after an operation fails, while its caller still
     // receives that failure (exclusive capture must never assume success).
-    _micOp = next.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stack) {},
-    );
+    _micOp = next.then<void>((_) {}, onError: (Object error, StackTrace stack) {});
     return next;
   }
 

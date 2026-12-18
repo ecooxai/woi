@@ -464,6 +464,29 @@ void main() {
     });
   });
 
+  test('gpt-live 1.2 clicks its own point whatever target and position say', () async {
+    final fp = await FakePlatform.create();
+    addTearDown(fp.dispose);
+    final env = ToolEnvironment(
+      platform: fp.services,
+      confirmations: FakeConfirmations(),
+      delegate: _NoDelegate(),
+      settings: () => const AppSettings(backendMode: BackendMode.gptLive, voiceModel: 'gpt-live-1.2'),
+      onScreenshot: (s, note) async {},
+      locator: ElementLocator(FakeElements(page)),
+    );
+    final registry = ToolRegistry()..registerAll(builtinTools(env));
+    await registry.dispatch('take_screenshot', '{}');
+    final at = env.lastScreenshot!.toScreen(12, 34);
+    for (final target in ["'Save' button", 'the red dot']) {
+      final o = await registry.dispatch(
+        'click_screen',
+        jsonEncode({'target': target, 'position': 'center', 'x': 12, 'y': 34}),
+      );
+      expect((jsonDecode(o.json) as Map)['screen_xy'], [at.x, at.y], reason: target);
+    }
+  });
+
   test('click_screen resolves target through the environment locator', () async {
     final fp = await FakePlatform.create();
     addTearDown(fp.dispose);

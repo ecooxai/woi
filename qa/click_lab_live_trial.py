@@ -25,18 +25,18 @@ async def evaluate(page, text):
     return (reply.get("result", reply) if "value" not in reply else reply).get("value")
 
 
-async def trial(url, model, size, folder):
+async def trial(url, model, size, folder, seed):
     result = None
     try:
-        async with b.Browser(folder / size) as page:
-            result = await run(page, url, model, size)
+        async with b.Browser(folder / f"{seed}") as page:
+            result = await run(page, url, model, size, seed)
     except OSError:  # Chromium may still be writing its profile at cleanup.
         if result is None:
             raise
     return result
 
 
-async def run(page, url, model, size):
+async def run(page, url, model, size, seed):
     await page.cdp.command("Page.navigate", {"url": url})
     ready = "!!window.ClickLab&&ClickLab.getState().models.length>0&&!ClickLab.getState().loadingModels"
     for _ in range(150):
@@ -45,20 +45,21 @@ async def run(page, url, model, size):
         await asyncio.sleep(0.2)
     width, height = size.split("x")
     return await evaluate(page, f"""(async()=>{{
-      ClickLab.setLayout({{seed:7,width:{width},height:{height}}});ClickLab.selectModel({json.dumps(model)});
-      const t=ClickLab.getLayout().targets[2];
+      ClickLab.setLayout({{seed:{seed},width:{width},height:{height}}});ClickLab.selectModel({json.dumps(model)});
+      const a=ClickLab.getLayout().targets,t=a[{seed}%a.length];
       const r=await ClickLab.runTrial({{instruction:`Click the ${{t.label}} button.`,expectedTargetId:t.id}});
       const p=r.response||{{}};
       return {{size:{json.dumps(size)},outcome:r.outcome,hit:r.hit,error_code:r.error_code,error:r.error,
         button:{{x:t.x,y:t.y,w:t.w,h:t.h}},answer:p.raw_output,point:[p.x,p.y],input_mode:p.input_mode,
         image_input:p.image_input,image_input_error:p.image_input_error,video:p.video,usage:p.usage,
-        setup_ms:Math.round(r.live_setup_ms),answer_ms:p.latency_ms,
+        setup_ms:Math.round(r.live_setup_ms),answer_ms:p.latency_ms,asked_twice:p.asked_twice,
         status:document.getElementById('status')?.textContent}};}})()""")
 
 
 async def main():
     args = sys.argv[1:]
     model = next((a for a in args if "x" not in a), "gpt-live-1.2")
+    first = int(os.environ.get("SEED", 7))  # another board and button per trial
     sizes = [a for a in args if "x" in a] or ["1280x480", "1920x1080"]
     with tempfile.TemporaryDirectory(prefix="woi-lab-trial-") as tmp:
         url = Path(tmp) / "url"
@@ -75,7 +76,7 @@ async def main():
                 await asyncio.sleep(0.2)
             address = url.read_text()
             results = await asyncio.gather(
-                *(trial(address, model, s, Path(tmp)) for s in sizes), return_exceptions=True)
+                *(trial(address, model, s, Path(tmp), first + i) for i, s in enumerate(sizes)), return_exceptions=True)
             for result in results:
                 print(json.dumps(result, indent=1, default=repr))
         finally:

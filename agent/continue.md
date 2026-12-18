@@ -1,29 +1,31 @@
-# WOI continuation: GPT-Live 1.2 in Model Click Lab (2026-12-18)
+# WOI continuation: GPT-Live 1.2 in the app (2026-12-18)
 
-Previous state: `agent/archive/continue-model-checks-20261218.md`.
+Previous state: `agent/archive/continue-live-12-lab-20261218.md`.
 
 ## Done
-- Model Click Lab can test `gpt-live-1.2` (`app/lib/core/lab/model_click_lab_live.dart`, page code in
-  `app/assets/model_click_lab/app.js`). The page opens a WebRTC call with silent audio, offers the screenshot
-  as an image, and if that is rejected sends the same pixels as an unchanging H.264 video.
-- Each result records image or still video, the image error, frames sent and the encoded size.
-- `gpt-live-1.2` is listed in the lab only. `kVoiceModels` is unchanged, so no voice setting moves to it.
+- `gpt-live-1.2` can be selected in Settings > audio model with the Codex login. The default stays 1.1.
+- 1.2 uses `POST chatgpt.com/backend-api/codex/live/sessions` and the `/v1/live/sessions/{id}/attach` sideband
+  (`app/lib/core/voice/live_api_protocol.dart`). 1.1 and older keep the previous Codex call.
+- Pictures: the session's own Responses model (`kLiveScreenModel`, gpt-6-astra) gets the screenshot as an image,
+  picks the pixel and calls the app tools. GPT-Live hears and speaks. Its own video input is blind on a Codex
+  login: still video was sent correctly and never seen. The Codex source has no live video code to copy.
+- With 1.2, Luna pointer control is off (switch locked, saved choice kept) and `click_screen` uses the live
+  session's x/y unchanged: no locator, and a filled-in `position` cannot move it.
+- A click without a recent picture takes a screenshot first. A failed input stops later ones.
+- Settings are saved through one temporary file per save, which fixes a rename race.
+- The Model Click Lab uses the same route.
 
-## Observed with the Codex login (2026-12-18)
-- Image: rejected, "Missing required parameter: 'content[0].text'".
-- Still video: sent at full size (1280x480, 1920x1080, 2560x1440), but the model says "No picture" every time.
-- This login starts a session for any live model name, so it cannot confirm that 1.2 itself answers.
-- The public endpoint `/v1/live/sessions` refuses this login (403). It needs an API key. That path is only
-  tested against a fake server.
-- Repeat: `qa/click_lab_live_trial.py` (lab in headless Chromium), `qa/live_image_probe.py` (protocol only).
-
-## Validation
-- Analyzer clean; 31 lab tests pass (8 new), 16 s. Three live trials, 0 clicks produced (no picture seen).
-- Full suite not rerun. No APK build and no phone test.
+## Observed
+- Real service through the app's backend (`app/tool/live_app_trial_test.dart`, helper `qa/live_rtc_helper.py`,
+  synthetic speech, drawn 1280x720 screen, tool calls recorded and not performed): 6 of 6 trials chose a point
+  inside the button (3 spoken, 3 typed), at 930,410 or 931,411; the centre is 930,410.
+  Tool call about 2-3 s after typed text. An earlier run of the spoken trial also chose 930,410.
+- Lab on the Codex login: 9 of 9 after a fix that asks again when the first ask gets no reply.
+- Full suite in parts: 181 s, maximum load 13.4, at least 19.4 GB RAM free. 9 failures: 8 already fail on main,
+  and the agents panel "Load older" test timed out under load (3 of 3 passes alone).
 
 ## Outstanding
-- Run a 1.2 trial with an API key entered in the lab; that is the first real vision result.
-- Fix the 7 failing tests listed in the previous state. main is not pushed and no APK is published.
-- Not merged, superseded by newer code in main: woi-audio-ui-checkpoint-20261107,
-  woi-click-accuracy-lab-20261107, woi-click-lab-speed-tiers-20261107.
+- Not tested: a click on the real desktop or a phone by voice with 1.2.
+- The 8 failing tests: edit_cancellation (3), voice_control (2), home_layout (2), context_document (1).
+- main is not pushed and no APK is published.
 - `../woi-live` is the worktree of the running desktop app (`qa/live_restart.sh`); keep it.

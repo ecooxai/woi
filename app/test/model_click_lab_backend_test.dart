@@ -236,21 +236,26 @@ void main() {
       expect([result['x'], result['y']], [11, 12]);
     });
 
-    test('Codex login uses its own call and answers a delegation', () async {
-      await backend.configureConnection({'auth_mode': 'codex'});
-      provider.liveDelegates = true;
-      final result = await run(video: still);
-      expect(result['error'], isNull);
-      expect([result['x'], result['y']], [8, 9]);
-      expect(provider.liveBodies.single['sdp'], startsWith('v=0'));
-      expect(provider.livePaths, ['/sideband/provider-call']);
-      expect(provider.liveEvents.map((e) => e['type']), [
-        'session.context.append',
-        'session.context.append',
-        'delegation.context.append',
-        'session.close',
-      ]);
-    });
+    test(
+      'Codex login shows the image to the session, which clicks by itself',
+      () async {
+        await backend.configureConnection({'auth_mode': 'codex'});
+        final result = await run();
+        expect((result['offered'] as Map)['image'], 'accepted');
+        expect(result['error'], isNull);
+        expect(result['input_mode'], 'image');
+        expect(result['screen_model'], kLiveScreenModel);
+        expect([result['x'], result['y']], [8, 9]);
+        final session = provider.liveBodies.single['session']! as Map;
+        expect((session['delegation'] as Map)['type'], 'responses');
+        expect(provider.livePaths, ['/sideband/provider-call/attach']);
+        expect(provider.liveEvents.map((e) => e['type']), [
+          'response.item.create',
+          'session.instructions.append',
+          'session.close',
+        ]);
+      },
+    );
 
     test('a connection change ends an open test', () async {
       final id = (await start())['live_id'];
@@ -571,7 +576,7 @@ class _Provider {
   final liveBodies = <Map<String, Object?>>[];
   final livePaths = <String>[];
   final liveEvents = <Map<String, Object?>>[];
-  var liveImage = false, liveDelegates = false;
+  var liveImage = false;
   var liveSays = ['Click x 8, ', 'y 9.'];
 
   Future<void> _live(WebSocket socket, bool codex) async {
@@ -579,8 +584,13 @@ class _Provider {
     void speak() {
       if (codex) {
         emit({
-          'type': 'turn.done',
-          'turn': {'role': 'assistant', 'transcript': liveSays.join()},
+          'type': 'session.delegation.created',
+          'delegation': {'id': 'item-1', 'target': 'responses'},
+        });
+        emit({
+          'type': 'response.event',
+          'delegation_id': 'item-1',
+          'event': {'type': 'response.output_item.done', 'item': action},
         });
         return;
       }
@@ -598,6 +608,7 @@ class _Provider {
       final event = Map<String, Object?>.from(jsonDecode(raw as String) as Map);
       liveEvents.add(event);
       if (event['type'] == 'session.close') break;
+      if (event['type'] == 'response.item.create') continue;
       if (event['type'] == 'delegation.context.append') {
         speak();
       } else if (jsonEncode(event).contains('input_image')) {
@@ -609,11 +620,6 @@ class _Provider {
                   'error': {'message': 'Invalid content'},
                 },
         );
-      } else if (liveDelegates) {
-        emit({
-          'type': 'delegation.created',
-          'item': {'id': 'item-1'},
-        });
       } else {
         speak();
       }
@@ -702,17 +708,12 @@ class _Provider {
           ),
         );
         request.response.statusCode = 201;
-        if (request.uri.path == '/codex-live') {
-          request.response.headers.set('location', '/v1/live/provider-call');
-          request.response.write('v=0\r\n');
-        } else {
-          request.response.write(
-            jsonEncode({
-              'session': {'id': 'provider-call'},
-              'transport': {'type': 'webrtc', 'sdp': 'v=0\r\n'},
-            }),
-          );
-        }
+        request.response.write(
+          jsonEncode({
+            'session': {'id': 'provider-call'},
+            'transport': {'type': 'webrtc', 'sdp': 'v=0\r\n'},
+          }),
+        );
         await request.response.close();
       } else if (request.uri.path.contains('provider-call')) {
         livePaths.add(request.uri.path);
