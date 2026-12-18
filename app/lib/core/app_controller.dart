@@ -51,6 +51,7 @@ import 'media/audio_describer.dart';
 import 'media/held_audio_recorder.dart';
 import 'media/media_context.dart';
 import 'models/message.dart';
+import 'models/model_catalog.dart';
 import 'notes/note.dart';
 import 'notes/note_controller.dart';
 import 'notes/note_store.dart';
@@ -58,6 +59,7 @@ import 'notes/pinned_note.dart';
 import 'audio/stop_word_spotter.dart';
 import 'pipeline/turn_pipeline.dart';
 import 'responses/responses_client.dart';
+import 'responses/reasoning.dart';
 import 'settings/settings.dart';
 import 'search/web_search.dart';
 import 'storage/history_store.dart';
@@ -174,6 +176,7 @@ class AppController extends ChangeNotifier {
     CodexUsage? usage,
     ResponsesClient? pointerClient,
     this._toolAgentClientFactory,
+    this._modelCatalogLoader,
   }) : _pointerClientOverride = pointerClient,
        _usageOverride = usage,
        _backendOverride = backendFactory,
@@ -189,6 +192,7 @@ class AppController extends ChangeNotifier {
   final CodexUsage? _usageOverride;
   final ResponsesClient? _pointerClientOverride;
   final ResponsesClient Function()? _toolAgentClientFactory;
+  final ModelCatalogLoader? _modelCatalogLoader;
 
   /// Durable actual worker runs, shared by the assistant panel and full app.
   late final AgentRunStore agents = AgentRunStore(path: '${platform.paths.dataDir}/agent_runs');
@@ -719,6 +723,7 @@ class AppController extends ChangeNotifier {
       // Without credentials the voice session cannot connect: wait for the
       // login screen.
       if (!_needsLogin) await _startPipeline();
+      unawaited(refreshModels());
     } catch (e, st) {
       initError = e;
       debugPrint('init failed: $e\n$st');
@@ -970,6 +975,78 @@ class AppController extends ChangeNotifier {
     codexAuth = await CodexAuthInfo.load(path: authManager.path);
     _syncUsagePolling();
     notifyListeners();
+    unawaited(refreshModels(force: true));
+  }
+
+  ModelCatalog _models = const ModelCatalog();
+
+  /// Voice, realtime and text models offered in Settings.
+  ModelCatalog get models => _models;
+  Future<void>? _modelsCheck;
+  bool _modelsCheckAgain = false;
+  bool get checkingModels => _modelsCheck != null;
+
+  /// Asks the account which models it has (launch, Codex refresh, Settings
+  /// opened) and, with [AppSettings.useLatestModels], moves to newer versions.
+  /// Unless [force]d, a check within the last minute is reused; a forced call
+  /// during a check runs one more, as the login may have changed.
+  Future<void> refreshModels({bool force = false}) {
+    final at = _models.checkedAt;
+    if (!force && at != null && DateTime.now().difference(at) < const Duration(minutes: 1)) return Future.value();
+    if (_modelsCheck != null) {
+      _modelsCheckAgain |= force;
+      return _modelsCheck!;
+    }
+    final check = _checkModels().whenComplete(() {
+      _modelsCheck = null;
+      if (_modelsClosed) return;
+      notifyListeners();
+      if (_modelsCheckAgain) {
+        _modelsCheckAgain = false;
+        unawaited(refreshModels(force: true));
+      }
+    });
+    _modelsCheck = check;
+    notifyListeners();
+    return check;
+  }
+
+  bool _modelsClosed = false;
+
+  Future<void> _checkModels() async {
+    final load = _modelCatalogLoader ?? (Platform.environment.containsKey('FLUTTER_TEST') ? null : fetchModelCatalog);
+    if (load == null) return;
+    final mode = _settings.authMode;
+    Credentials? creds;
+    try {
+      creds = await credentials();
+      final next = creds == null
+          ? const ModelCatalog(notice: 'Sign in or add an API key to check your models.')
+          : await load(creds);
+      if (_modelsClosed) return;
+      if (_settings.authMode != mode) {
+        _modelsCheckAgain = true;
+        return;
+      }
+      _models = next;
+      registerListedReasoningEfforts(next.efforts);
+      if (creds != null) await _applyLatestModels();
+    } catch (e) {
+      if (_modelsClosed) return;
+      // Keep the last good list; only say that this check failed.
+      _models = _models.copyWith(
+        notice: 'Could not check models: ${redactSecrets('$e', [if (creds != null) creds.bearerToken])}',
+      );
+    }
+  }
+
+  Future<void> _applyLatestModels() async {
+    final known = _settings.knownModels.isEmpty ? const ModelCatalog().all : _settings.knownModels;
+    final seen = ({...known, ..._models.all}.toList())..sort();
+    final next = (_settings.useLatestModels ? withLatestModels(_settings, _models, known: known) : _settings).copyWith(
+      knownModels: seen,
+    );
+    if (jsonEncode(next.toJson()) != jsonEncode(_settings.toJson())) await updateSettings(next);
   }
 
   Future<List<ConversationSummary>> listConversations() => history.list();
@@ -1358,6 +1435,7 @@ class AppController extends ChangeNotifier {
   void compactNow() => contextManager.maybeCompress(force: true);
 
   Future<void> shutdown() async {
+    _modelsClosed = true;
     _interruptTools();
     await _toolAgents.shutdown();
     await _modelClickLab?.close();
