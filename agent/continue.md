@@ -14,6 +14,9 @@ Previous state: `agent/archive/continue-live-12-lab-20261218.md`.
 - A click without a recent picture takes a screenshot first. A failed input stops later ones.
 - Settings are saved through one temporary file per save, which fixes a rename race.
 - The Model Click Lab uses the same route.
+- Installed for this user with `app/linux/packaging/install_user.sh` (release folder in `~/.local/opt/woi-releases`,
+  `~/.local/bin/woi`, menu entry `dev.woi.woi.desktop`, icon). The running app on :0 is that copy.
+- Built: Linux release (102 s) and arm64 APK (402 s, both at once, maximum load 9.9). The APK is not tested on a phone.
 
 ## Observed
 - Real service through the app's backend (`app/tool/live_app_trial_test.dart`, helper `qa/live_rtc_helper.py`,
