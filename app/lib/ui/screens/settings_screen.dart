@@ -372,11 +372,11 @@ class _SettingsViewState extends State<SettingsView> {
       ),
       _Item(
         'Luna pointer agent',
-        '',
+        _s.liveModelClicks ? 'Off with ${_s.voiceModel}: it clicks by itself.' : '',
         (w) => _switch(
           w,
-          _s.useLunaPointer,
-          (v) => _apply(_s.copyWith(useLunaPointer: v)),
+          _s.lunaPointerActive,
+          _s.liveModelClicks ? null : (v) => _apply(_s.copyWith(useLunaPointer: v)),
           key: const ValueKey('use-luna-pointer-switch'),
         ),
         keywords: 'pointer mouse click move luna agent control',
@@ -960,7 +960,7 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
-  Widget _switch(bool wide, bool value, ValueChanged<bool> onChanged, {Key? key}) => _SwitchBox(
+  Widget _switch(bool wide, bool value, ValueChanged<bool>? onChanged, {Key? key}) => _SwitchBox(
     child: Switch(key: key, value: value, onChanged: onChanged),
   );
 

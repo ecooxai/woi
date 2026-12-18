@@ -54,7 +54,22 @@ enum BackendMode {
 enum AudioModelFamily { realtime, live }
 
 /// gpt-live models (WebRTC path, research/REALTIME_API.md §3).
-const kVoiceModels = ['gpt-live-1.1', 'gpt-live-1', 'gpt-live-1-codex'];
+const kVoiceModels = ['gpt-live-1.2', 'gpt-live-1.1', 'gpt-live-1', 'gpt-live-1-codex'];
+
+final _numberedLive = RegExp(r'^gpt-live-(\d+)\.(\d+)$');
+
+/// gpt-live takes pictures from 1.2 on and chooses click coordinates itself
+/// (with the Codex login through [kLiveScreenModel] in the same session).
+bool liveModelSeesVideo(String model) {
+  final v = _numberedLive.firstMatch(model.trim());
+  if (v == null) return false;
+  final major = int.parse(v[1]!), minor = int.parse(v[2]!);
+  return major > 1 || major == 1 && minor >= 2;
+}
+
+/// The model that sees the screen and calls tools inside a GPT-Live session on
+/// the Codex login, where GPT-Live itself is sent no picture.
+const kLiveScreenModel = 'gpt-6-astra';
 
 /// Models that work on wss://api.openai.com/v1/realtime (§2.1).
 const kRealtimeModels = [
@@ -207,6 +222,13 @@ class AppSettings {
 
   /// Route pointer clicks and movement through a dedicated gpt-6-luna agent.
   final bool useLunaPointer;
+
+  /// The selected voice model sees the screen and gives click coordinates.
+  bool get liveModelClicks => backendMode == BackendMode.gptLive && liveModelSeesVideo(voiceModel);
+
+  /// [useLunaPointer] as it applies now; the saved choice returns with
+  /// another voice model.
+  bool get lunaPointerActive => useLunaPointer && !liveModelClicks;
   final int screenshotDelayMs;
   final bool autoScreenshot;
 
@@ -622,15 +644,24 @@ class SettingsStore {
     }
   }
 
+  int _saves = 0, _saved = 0;
+
+  /// Saves may overlap: each has its own temporary file and the newest wins.
   Future<void> save(AppSettings s) async {
+    final number = ++_saves;
     final f = File(path);
     await f.parent.create(recursive: true);
-    final tmp = File('$path.tmp');
+    final tmp = File('$path.$number.tmp');
     await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(s.toJson()), flush: true);
     if (Platform.isLinux || Platform.isMacOS) {
       await Process.run('chmod', ['600', tmp.path]);
     }
-    await tmp.rename(path);
+    if (number < _saved) {
+      await tmp.delete();
+      return;
+    }
+    _saved = number;
+    tmp.renameSync(path);
   }
 }
 

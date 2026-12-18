@@ -164,6 +164,17 @@ the camera, starting/stopping screen sharing, and checking capture status go to 
 permission_pending/starting result as pending; only active confirms that capture has started.
 ''';
 
+/// gpt-live 1.2 and later: a model inside the same session gets the pictures,
+/// chooses the click point and calls the app's tools itself.
+const kLiveVideoInstructions = '''
+Your backend sees the user's screen, camera frames and images open in Woi's viewer, and it can click, type and use
+every app tool. Delegate at once, every time, for: clicking, pointing or typing; questions about what is on the
+screen, in the camera or in an image, video or audio; opening/closing/switching the camera or screen sharing; files,
+notes, commands and settings. Never say that you cannot see or click, and never describe a picture from memory.
+Say the result only after the backend reports it, in one short sentence, and say plainly when something failed.
+Report a permission_pending/starting result as pending; only active confirms that capture has started.
+''';
+
 /// Owns the long-lived services and exposes app-level actions to the UI.
 class AppController extends ChangeNotifier {
   AppController({
@@ -207,7 +218,7 @@ class AppController extends ChangeNotifier {
         () => ResponsesClient(credentials: credentials, reuseConnections: true, timeout: const Duration(seconds: 60)),
     conversationId: () => _ready ? pipeline.conversation.id : '',
     sessionIdentity: () => _ready ? '${identityHashCode(pipeline.backend)}' : '',
-    pointerEnabled: () => _settings.useLunaPointer,
+    pointerEnabled: () => _settings.lunaPointerActive,
   );
 
   /// Codex login (~/.codex/auth.json) with refresh-near-expiry.
@@ -273,6 +284,9 @@ class AppController extends ChangeNotifier {
           ],
           environment: environmentNote,
           cancellationEpoch: () => _delegateCancellationEpoch,
+          // A live model that clicks itself is the only one that picks points.
+          alsoExcluded: () =>
+              _settings.liveModelClicks ? const {'control_pointer', 'click_screen', 'move_pointer'} : const {},
           reasoningEffortProvider: () => _settings.textReasoningEffort,
         ),
     _guard,
@@ -302,7 +316,7 @@ class AppController extends ChangeNotifier {
     capture: () =>
         platform.screen.capture(scale: _settings.screenshotScale, jpegQuality: _settings.screenshotJpegQuality),
     input: platform.input,
-    enabled: () => _settings.useLunaPointer,
+    enabled: () => _settings.lunaPointerActive,
     onScreenshot: (shot, callId) async {
       toolEnv.lastScreenshot = shot;
       if (_ready) {
@@ -642,7 +656,7 @@ class AppController extends ChangeNotifier {
         ..registerAll([if (platform.showKeyboard != null) showKeyboardTool(platform.showKeyboard!)])
         ..register(
           pointerControlTool(
-            enabled: () => _settings.useLunaPointer,
+            enabled: () => _settings.lunaPointerActive,
             control: (action, request, callId) =>
                 pointerDelegate.control(action: action, request: request, callId: callId),
           ),
@@ -827,7 +841,7 @@ class AppController extends ChangeNotifier {
   /// Instructions used by the next live session, without loading credentials.
   String get contextInstructions => [
     kAssistantInstructions,
-    if (_settings.useLunaPointer)
+    if (_settings.lunaPointerActive)
       'Use control_pointer for every requested click or pointer movement. Pass the action and a clear '
           'self-contained target request. Its dedicated gpt-6-luna agent gets a fresh screenshot. '
           'Never perform pointer control with shell commands or another general agent. Stop means cancel.',
@@ -842,7 +856,8 @@ class AppController extends ChangeNotifier {
         'with action edit and its source_message_id (or omit that ID to edit the latest artwork). '
         'Omit size to use Settings. Never claim a queued image has finished, and never repeat the call for one request.',
     kCameraMediaInstructions,
-    if (activeBackendMode == BackendMode.gptLive) kLiveCameraMediaInstructions,
+    if (activeBackendMode == BackendMode.gptLive)
+      liveModelSeesVideo(activeVoiceModel) ? kLiveVideoInstructions : kLiveCameraMediaInstructions,
     environmentNote(),
   ].join('\n');
 
@@ -912,7 +927,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> updateSettings(AppSettings next) async {
     final prev = _settings;
-    if (prev.useLunaPointer && !next.useLunaPointer) _interruptPointerControl();
+    if (prev.lunaPointerActive && !next.lunaPointerActive) _interruptPointerControl();
     _settings = next;
     contextManager
       ..threshold = next.compressionThreshold

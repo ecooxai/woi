@@ -395,7 +395,7 @@
     }catch(error){close();throw error;}
   }
   function liveInputText(response){
-    if(response?.input_mode==='image')return 'sent as an image';
+    if(response?.input_mode==='image')return response.screen_model?`sent as an image; clicked by ${response.screen_model} in the GPT-Live session`:'sent as an image';
     if(response?.input_mode!=='still_video')return '';
     const v=response.video||{};
     return `image ${response.image_input==='rejected'?'rejected':'not confirmed'}; sent as a still video${v.width?`, ${v.width} × ${v.height} px`:''}`;

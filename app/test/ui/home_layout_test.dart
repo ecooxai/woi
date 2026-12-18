@@ -1011,7 +1011,7 @@ void main() {
       await pumpSettings(t, env, const Size(1000, 1000));
       expect(find.byKey(const ValueKey('codex-login-status')), findsNothing);
       expect(find.byKey(const ValueKey('setting-api-key')), findsOneWidget);
-      final live = find.byKey(const ValueKey('radio-audio-model-gpt-live-1.1'));
+      final live = find.byKey(const ValueKey('radio-audio-model-gpt-live-1.2'));
       await _showInSettings(t, live);
       expect(t.widget<InkWell>(live).onTap, isNull);
       expect(find.text('API uses realtime audio models. gpt-live requires Codex login.'), findsWidgets);
@@ -1037,8 +1037,14 @@ void main() {
       expect(env.c.settings.voice, 'echo');
       await choose(t, 'voice', 'Cove');
       expect(env.c.settings.liveVoice, 'cove');
-      expect(env.c.settings.voiceModel, 'gpt-live-1.1');
+      expect(env.c.settings.voiceModel, 'gpt-live-1.2');
       expect(env.c.settings.backendMode, BackendMode.gptLive);
+      // 1.2 clicks by itself: the Luna switch is off and locked, its saved choice kept.
+      final luna = find.byKey(const ValueKey('use-luna-pointer-switch'));
+      await _showInSettings(t, luna);
+      expect(t.widget<Switch>(luna).value, isFalse);
+      expect(t.widget<Switch>(luna).onChanged, isNull);
+      expect(env.c.settings.useLunaPointer, isTrue);
       await _tapInSettings(t, find.byKey(const ValueKey('radio-audio-model-gpt-realtime-2.1')));
       await _tapInSettings(t, find.byKey(const ValueKey('radio-voice-marin')));
       expect(env.c.settings.backendMode, BackendMode.direct);

@@ -87,6 +87,7 @@ class ResponsesDelegate implements DelegateBackend {
     this.reasoningEffort = 'medium',
     this.reasoningEffortProvider,
     this.excludedTools = const {'delegate_task'},
+    this.alsoExcluded,
     this.onStep,
     this.environment,
     this.cancellationEpoch,
@@ -104,6 +105,9 @@ class ResponsesDelegate implements DelegateBackend {
   final String? reasoningEffort;
   final String? Function()? reasoningEffortProvider;
   final Set<String> excludedTools;
+
+  /// More tools to leave out, read when a task starts.
+  final Set<String> Function()? alsoExcluded;
 
   /// Progress callback (tool name, args) for UI/tests.
   final void Function(String tool, String args)? onStep;
@@ -142,6 +146,7 @@ class ResponsesDelegate implements DelegateBackend {
       toolResults: List.unmodifiable(toolResults),
     );
     final registry = tools();
+    final excludedTools = {...this.excludedTools, ...?alsoExcluded?.call()};
     final specs = [
       for (final s in registry.specs)
         if (!excludedTools.contains(s.name)) s.toJson(),

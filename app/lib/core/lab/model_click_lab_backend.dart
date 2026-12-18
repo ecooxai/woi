@@ -104,11 +104,10 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
            realtimeEndpoint ?? Uri.parse('wss://api.openai.com/v1/realtime'),
        _codexLive =
            codexLiveEndpoint ??
-           Uri.parse(
-             'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas',
-           ),
+           Uri.parse('https://chatgpt.com/backend-api/codex/live/sessions'),
        _codexLiveSideband =
-           codexLiveSideband ?? Uri.parse('wss://api.openai.com/v1/live'),
+           codexLiveSideband ??
+           Uri.parse('wss://api.openai.com/v1/live/sessions'),
        _apiLive =
            apiLiveEndpoint ??
            Uri.parse('https://api.openai.com/v1/live/sessions');
@@ -335,7 +334,6 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
       for (final id in <String>{
         ...kRealtimeModels,
         ...kVoiceModels,
-        ...kClickLabLiveModels,
         settings.realtimeModel,
         settings.voiceModel,
         settings.delegateModel,
@@ -349,7 +347,7 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
           entry['available'] = false;
           // Keep a native capability explanation for GPT-Live even without login.
           if (entry['transport'] != 'live' ||
-              _liveSeesVideo(entry['id']! as String)) {
+              liveModelSeesVideo(entry['id']! as String)) {
             entry['reason'] = _publicConnection(lease)['reason'];
           }
         }
@@ -371,6 +369,9 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
           if (_statuses.containsKey('$cacheKey:${row['id']}:$tier'))
             tier: _statuses['$cacheKey:${row['id']}:$tier'],
       };
+      if (lease.mode == AuthMode.codex && row['note'] == _liveVideoNote) {
+        row['note'] = _codexLiveNote;
+      }
       row.addAll(
         _statuses['$cacheKey:${row['id']}:normal'] ?? <String, Object?>{},
       );
@@ -418,7 +419,7 @@ class AppModelClickLabBackend implements ModelClickLabBackend {
         : 'other';
     var available = true, reason = '';
     if (transport == 'live') {
-      available = _liveSeesVideo(id);
+      available = liveModelSeesVideo(id);
       reason = available ? '' : _liveReason;
     } else if (transport == 'audio_only' || transport == 'other') {
       available = false;
@@ -1412,7 +1413,7 @@ Map<String, Object?> _validate(Map<String, Object?> input) {
   }
   final liveId = input['live_id'], video = input['live_video'];
   const videoFields = {'frames_sent', 'width', 'height'};
-  if ((liveId != null || video != null) && !_liveSeesVideo(model) ||
+  if ((liveId != null || video != null) && !liveModelSeesVideo(model) ||
       liveId != null && (liveId is! String || !_liveId.hasMatch(liveId)) ||
       video != null &&
           (video is! Map ||

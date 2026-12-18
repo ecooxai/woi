@@ -473,6 +473,7 @@ class AppActions {
         final on = _onOff(lv, 'use_luna_pointer');
         next = s.copyWith(useLunaPointer: on);
         done = on ? 'gpt-6-luna pointer control enabled' : 'gpt-6-luna pointer control disabled';
+        if (on && s.liveModelClicks) done = '$done; not used while ${s.voiceModel} clicks by itself';
       case 'web_search' || 'web_search_enabled':
         final on = _onOff(lv, 'web_search');
         next = s.copyWith(webSearchEnabled: on);

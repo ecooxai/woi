@@ -59,6 +59,24 @@ abstract class DelegationModel {
   void close() {}
 }
 
+/// A delegation that a model inside the live session already works on. The app
+/// runs its tool calls; every call must get an output.
+abstract class SessionDelegation {
+  String get id;
+
+  /// The running response. [onToolCall] fires as each call is complete.
+  Future<DelegationModelTurn> nextTurn(void Function(DelegationToolCall call) onToolCall);
+
+  /// Whether the session was given [image].
+  bool hasSeen(DelegationImage image);
+
+  /// Sends the tool results by call ID (then [pictures]) and continues.
+  void reply(Map<String, String> outputs, {List<(DelegationImage, String)> pictures});
+
+  /// Answers open and later calls as cancelled.
+  void abandon();
+}
+
 /// [DelegationModel] over the shared [ResponsesClient] with a kept-alive
 /// connection (no TLS handshake per delegation) and early tool execution.
 class ResponsesDelegationModel implements DelegationModel {
@@ -780,6 +798,7 @@ class DelegationExecutor {
     String? id,
     List<DelegationImage> attachedImages = const [],
     bool writtenImageAnswer = false,
+    SessionDelegation? session,
   }) async {
     final sw = Stopwatch()..start();
     final report = DelegationReport(id: id ?? 'dlg_${++_seq}', request: request)
@@ -787,14 +806,19 @@ class DelegationExecutor {
       .._cancellationEpoch = _cancellationEpoch;
     _activeExecutions.add(report);
     try {
-      await _run(
-        request,
-        report,
-        sw,
-        attachedImages: List<DelegationImage>.unmodifiable(attachedImages),
-        writtenImageAnswer: writtenImageAnswer && attachedImages.isNotEmpty,
-      );
+      if (session != null) {
+        await _runSession(report, sw, session);
+      } else {
+        await _run(
+          request,
+          report,
+          sw,
+          attachedImages: List<DelegationImage>.unmodifiable(attachedImages),
+          writtenImageAnswer: writtenImageAnswer && attachedImages.isNotEmpty,
+        );
+      }
     } catch (e) {
+      session?.abandon();
       report.error = e;
       report.resultText = 'Failed: ${_clip('$e', 300)}';
       if (report.tools.isNotEmpty) {
@@ -1110,6 +1134,124 @@ class DelegationExecutor {
       }
     }
     await capture;
+    report.resultText = _summarize(report, texts);
+  }
+
+  static const _pointTools = {'click_screen', 'move_pointer'};
+  static const _sessionSteps = 12;
+  static const _sessionTurnTimeout = Duration(minutes: 2);
+
+  /// Instructions for the model that works inside a live session.
+  static String sessionInstructions({String? environment, String? pinnedNote, String? memory}) => [
+    instructions,
+    'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. '
+        'To click or move the pointer, find the center of the element in that picture and pass it as x and y. '
+        'Without a screen picture, or after the screen has changed, call take_screenshot first. '
+        'Never guess a point.',
+    if (environment != null && environment.trim().isNotEmpty) environment.trim(),
+    if (memory != null && memory.trim().isNotEmpty) 'Conversation memory (background only):\n${memory.trim()}',
+    if (pinnedNote != null) pinnedNoteBlock(pinnedNote),
+  ].join('\n');
+
+  /// Runs the tool calls of a response the live session started by itself.
+  /// No shortcut may act here: the session's model carries out the same
+  /// request, and a second actor would do it twice.
+  Future<void> _runSession(DelegationReport report, Stopwatch sw, SessionDelegation session) async {
+    _observePlanner(report);
+    final canLook = tools.any((t) => t.name == 'take_screenshot');
+    final texts = <String>[];
+    final seen = <String>{};
+    String? stopped;
+    for (var step = 0; ; step++) {
+      _checkActive(report);
+      report.steps = step + 1;
+      if (step >= _sessionSteps) stopped ??= 'Step limit reached. Report what was and was not done.';
+      if (step >= _sessionSteps + 3) throw StateError('The request needed too many steps.');
+      final outputs = <String, String>{};
+      final pictures = <(DelegationImage, String)>[];
+      var chain = Future<void>.value();
+      var accepting = true;
+      var lookAgain = false;
+      Object? failure;
+
+      String refuse(String why) => jsonEncode({'ok': false, 'error': why});
+      void show(DelegationImage? shot) {
+        if (shot == null || pictures.any((p) => identical(p.$1, shot))) return;
+        pictures.add((shot, 'Fresh screenshot.'));
+        report.usedScreenshot = true;
+      }
+
+      Future<String> run(DelegationToolCall call) async {
+        final isInput = _inputTools.contains(call.name) || _pointTools.contains(call.name);
+        if (stopped != null) return refuse(stopped!);
+        if (isInput && lookAgain) return refuse('Not done: look at the fresh screenshot first.');
+        if (canLook && _pointTools.contains(call.name)) {
+          // A point only fits the picture it was read from.
+          var shot = latestScreenshot?.call();
+          final old = shot == null || _now().difference(shot.capturedAt) > freshScreenshotAfter;
+          if (old || !session.hasSeen(shot)) {
+            if (old) {
+              await _exec(report, sw, 'take_screenshot', '{}', 'shot_${call.callId}');
+              if (!report.tools.last.ok) {
+                stopped = 'No current screenshot is available, so nothing was clicked.';
+                return refuse(stopped!);
+              }
+              shot = latestScreenshot?.call();
+            }
+            lookAgain = true;
+            show(shot);
+            return refuse('Not done: the screen picture was outdated. Choose the point again in the fresh screenshot.');
+          }
+        }
+        await _exec(report, sw, call.name, call.arguments, call.callId);
+        final result = report.tools.last;
+        if (isInput && !result.ok) {
+          stopped = 'Not done: an earlier input step failed. Do not retry; report the failure.';
+        }
+        if (call.name == 'take_screenshot' && result.ok) show(latestScreenshot?.call());
+        if (call.name == 'inspect_media') {
+          for (final image in _freshContextImages()) {
+            if (!session.hasSeen(image)) pictures.add((image, 'The media image.'));
+          }
+        }
+        return result.resultJson ?? refuse('no result');
+      }
+
+      void enqueue(DelegationToolCall call) {
+        if (!accepting || !seen.add(call.callId)) return;
+        report.firstToolCall ??= sw.elapsed;
+        chain = chain.then((_) async {
+          if (failure != null) return;
+          try {
+            _checkActive(report);
+            outputs[call.callId] = await run(call);
+          } catch (error) {
+            failure = error;
+          }
+        });
+      }
+
+      final DelegationModelTurn turn;
+      try {
+        turn = await Future.any<DelegationModelTurn>([
+          session.nextTurn(enqueue).timeout(_sessionTurnTimeout),
+          report._cancelSignal.future.then<DelegationModelTurn>((_) => throw StateError('Delegation cancelled.')),
+        ]);
+      } finally {
+        accepting = false;
+        await chain;
+      }
+      _checkActive(report);
+      if (failure != null) throw failure!;
+      report.firstModelEvent ??= turn.firstEvent;
+      if (turn.text.isNotEmpty) texts.add(turn.text);
+      if (turn.calls.isEmpty) {
+        report.answerText = turn.text;
+        break;
+      }
+      report.toolsDone = sw.elapsed;
+      session.reply(outputs, pictures: pictures);
+    }
     report.resultText = _summarize(report, texts);
   }
 

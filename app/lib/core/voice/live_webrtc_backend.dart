@@ -14,10 +14,12 @@ import '../media/media_context.dart' show isMediaQuestion, isScreenQuestion, med
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
-import '../settings/settings.dart' show kLiveVoices, kRealtimeModels, kVoiceModels;
+import '../settings/settings.dart'
+    show kLiveScreenModel, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
 import 'context_sync.dart';
 import 'delegation_executor.dart';
+import 'live_api_protocol.dart';
 import 'live_context_delivery.dart';
 import 'live_rtc_transport.dart';
 import 'pinned_context.dart';
@@ -65,7 +67,8 @@ class LiveCall {
   final String answerSdp;
 }
 
-/// POSTs the SDP offer; returns the call id (from `Location`) and SDP answer.
+/// POSTs the SDP offer; returns the call id and SDP answer. `live/sessions`
+/// replies with JSON, `realtime/calls` with bare SDP and a `Location`.
 typedef LiveCallCreator = Future<LiveCall> Function(Uri uri, Map<String, String> headers, Map<String, Object?> body);
 
 class LiveCallException implements Exception {
@@ -87,6 +90,14 @@ Future<LiveCall> createLiveCallHttp(Uri uri, Map<String, String> headers, Map<St
     final text = await utf8.decodeStream(res);
     if (res.statusCode != 201 && res.statusCode != 200) {
       throw LiveCallException(redactSecrets(text.length > 300 ? text.substring(0, 300) : text), status: res.statusCode);
+    }
+    if (text.trimLeft().startsWith('{')) {
+      final reply = jsonDecode(text);
+      if (reply case {'session': {'id': final String id}, 'transport': {'sdp': final String sdp}}
+          when RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(id) && sdp.trimLeft().startsWith('v=')) {
+        return LiveCall(callId: id, answerSdp: sdp);
+      }
+      throw LiveCallException('unexpected reply', status: res.statusCode);
     }
     final loc = res.headers.value('location') ?? '';
     final id = loc.split('/').where((s) => s.isNotEmpty).lastOrNull;
@@ -126,6 +137,10 @@ class LiveConnectTimings {
 ///   [ToolCall], answered with [sendToolResult]) so confirmations and the
 ///   transcript UI work as usual; the result goes back with
 ///   `delegation.context.append` and the voice model speaks it.
+/// * gpt-live 1.2 and later use the public API's `live/sessions` protocol
+///   ([LiveApiSocket]) with the same login: a Responses model inside the
+///   session gets the pictures, chooses click points and calls the app's
+///   tools, which the same [DelegationExecutor] runs.
 class LiveWebRtcBackend extends VoiceBackend
     implements ManagedAudioBackend, LiveContextSync, PinnedNoteSync, ContextImageSink {
   LiveWebRtcBackend({
@@ -138,6 +153,8 @@ class LiveWebRtcBackend extends VoiceBackend
     this.delegationObserver,
     this.callsUrl = 'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas',
     this.sidebandBase = 'wss://api.openai.com/v1/live',
+    this.sessionsUrl = 'https://chatgpt.com/backend-api/codex/live/sessions',
+    this.sessionsSidebandBase = 'wss://api.openai.com/v1/live/sessions',
     this.sessionStartTimeout = const Duration(seconds: 15),
     this.delegationFastModel = 'gpt-6-luna',
     this.delegationReasoningEffort = 'medium',
@@ -171,6 +188,8 @@ class LiveWebRtcBackend extends VoiceBackend
   final DelegationObserver? delegationObserver;
   final String callsUrl;
   final String sidebandBase;
+  final String sessionsUrl;
+  final String sessionsSidebandBase;
   final Duration sessionStartTimeout;
   final String delegationFastModel;
 
@@ -258,7 +277,41 @@ class LiveWebRtcBackend extends VoiceBackend
     } else {
       _contextImages[slot] = image;
       if (slot.startsWith('attachment:')) _pendingAttachmentImages[slot] = image;
+      _offerPictures();
     }
+  }
+
+  DateTime? _picturesOfferedAt;
+
+  /// Gives the model inside an API session the newest pictures it has not
+  /// seen. Each one costs tokens in every later request, so between spoken
+  /// requests at most one batch per [_pictureInterval] is sent.
+  static const _pictureInterval = Duration(seconds: 10);
+  static const _pictureMaxAge = Duration(minutes: 1);
+
+  void _offerPictures({bool speaking = false}) {
+    final api = _session?.api;
+    if (api == null || _closed || _discardRetiredReplies) return;
+    // A running delegation gets its own fresh pictures with the tool results.
+    if (api.delegating) return;
+    final now = DateTime.now();
+    final last = _picturesOfferedAt;
+    if (!speaking && !_userSpeaking && last != null && now.difference(last) < _pictureInterval) return;
+    bool fresh(DelegationImage i) => i.persistent || now.difference(i.capturedAt) <= _pictureMaxAge;
+    var sent = false;
+    void offer(DelegationImage image, String text) {
+      if (!fresh(image) || api.hasSeen(image)) return;
+      api.offerPicture(image, text);
+      sent = true;
+    }
+
+    for (final MapEntry(:key, :value) in _contextImages.entries) {
+      // Composer attachments go with their typed request, not the next spoken one.
+      if (!key.startsWith('attachment:')) offer(value, 'Newest $key picture. Not the screen.');
+    }
+    final shot = _latestImage;
+    if (shot != null) offer(shot, 'Current screen.');
+    if (sent) _picturesOfferedAt = now;
   }
 
   final Map<String, Completer<String>> _pendingTools = {};
@@ -405,13 +458,14 @@ class LiveWebRtcBackend extends VoiceBackend
     s.rtc.setMicEnabled(_inputEnabled);
     debugPrint('gpt-live connected: ${s.model} voice=${s.voice} call=${s.callId} $timings via ${s.rtc.description}');
 
+    final api = liveModelSeesVideo(config.model);
     final dm =
         delegationModelFactory?.call(creds) ?? ResponsesDelegationModel(credentialsProvider ?? () async => creds);
     _delegationModel = dm;
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUp());
     _executor = DelegationExecutor(
       model: dm,
-      tools: config.tools,
+      tools: api ? _sessionTools(config) : config.tools,
       runTool: toolRunner ?? _runToolViaPipeline,
       observer: delegationObserver,
       latestScreenshot: () => _latestImage,
@@ -419,12 +473,20 @@ class LiveWebRtcBackend extends VoiceBackend
       contextNote: _delegationNote,
       environment: () => config.environment,
       pinnedNote: () => _pinnedNote,
-      fastModel: delegationFastModel,
+      fastModel: api ? kLiveScreenModel : delegationFastModel,
       reasoningEffort: delegationReasoningEffort,
       reasoningEffortProvider: delegationReasoningEffortProvider,
       speculativeCapture: !config.phone,
     );
+    _offerPictures();
   }
+
+  /// The model inside the session clicks by itself; the separate pointer
+  /// agent is not offered to it.
+  static List<ToolSpec> _sessionTools(SessionConfig config) => [
+    for (final t in config.tools)
+      if (t.name != 'control_pointer') t,
+  ];
 
   /// gpt-live instructions are immutable: the note reaches the voice model
   /// at startup and on every compaction swap, and every delegation gets the
@@ -460,7 +522,10 @@ class LiveWebRtcBackend extends VoiceBackend
       session.started.complete();
     }
     if (!identical(_session, session)) return;
-    if (session.controlSource != null) {
+    if (session.usesApi) {
+      // The sideband carries every event; the data channel only repeats them.
+      if (rtcControl) return;
+    } else if (session.controlSource != null) {
       final media = event['type'] == 'session.input_audio.append' || event['type'] == 'session.output_audio.delta';
       // Never merge uncorrelated receipts or duplicate transcripts across
       // transports. This choice is fixed for the whole native session.
@@ -508,9 +573,10 @@ class LiveWebRtcBackend extends VoiceBackend
     }
     // Forward explicit custom model IDs. The provider can reject them visibly;
     // silently using another model would misrepresent the user's selection.
-    final headers = creds.headers(live: true);
+    final usesApi = liveModelSeesVideo(model);
+    final headers = creds.headers(live: !usesApi);
     if (_closed) throw StateError('Live backend is closed');
-    final s = _LiveSession(transportFactory(), model, voice);
+    final s = _LiveSession(transportFactory(), model, voice, usesApi: usesApi);
     _sessions.add(s);
     s.onClosed = () => _sessions.remove(s);
     if (activate) {
@@ -542,15 +608,29 @@ class LiveWebRtcBackend extends VoiceBackend
       if (_closed || s.closed || s.connectionLost) throw LiveCallException('live session closed while preparing offer');
       if (timed) timings.offer = sw.elapsed;
       sw = Stopwatch()..start();
-      final call = await _createCall(Uri.parse(callsUrl), headers, {
-        'sdp': offer,
+      final note = _pinnedNote;
+      final call = await _createCall(Uri.parse(usesApi ? sessionsUrl : callsUrl), headers, {
+        if (usesApi) 'transport': {'type': 'webrtc', 'sdp': offer} else 'sdp': offer,
         'session': {
           'model': model,
           'instructions': instructions,
           'audio': {
             'output': {'voice': voice},
           },
-          'delegation': {'type': 'client'},
+          'delegation': usesApi
+              ? {
+                  'type': 'responses',
+                  'responses': {
+                    'model': kLiveScreenModel,
+                    'instructions': DelegationExecutor.sessionInstructions(
+                      environment: config.environment,
+                      pinnedNote: note,
+                      memory: _delegationNote(),
+                    ),
+                    'tools': [for (final t in _sessionTools(config)) t.toJson()],
+                  },
+                }
+              : {'type': 'client'},
         },
       });
       if (timed) timings.callCreate = sw.elapsed;
@@ -562,7 +642,11 @@ class LiveWebRtcBackend extends VoiceBackend
       sw = Stopwatch()..start();
       final RealtimeSocket ws;
       try {
-        ws = await _connectSideband(Uri.parse('$sidebandBase/${call.callId}'), headers);
+        final socket = await _connectSideband(
+          Uri.parse(usesApi ? '$sessionsSidebandBase/${call.callId}/attach' : '$sidebandBase/${call.callId}'),
+          headers,
+        );
+        ws = usesApi ? (s.api = LiveApiSocket(socket)..startNote = note) : socket;
       } catch (e) {
         throw LiveCallException(
           'sideband rejected: ${redactSecrets('$e')} (an invalid session config kills the call silently)',
@@ -919,6 +1003,8 @@ class LiveWebRtcBackend extends VoiceBackend
       ..setMicEnabled(_inputEnabled);
     debugPrint('gpt-live: compacted context, switched call ${old?.callId} -> ${next.callId}');
     if (old != null) unawaited(old.close());
+    _picturesOfferedAt = null;
+    _offerPictures();
   }
 
   // -------------------------------------------------------------- sideband
@@ -986,7 +1072,10 @@ class LiveWebRtcBackend extends VoiceBackend
           _emit(UserTranscriptDone(text, itemId: key));
         } else if (turn['role'] == 'assistant') {
           final reply = _pendingReply;
-          if (reply != null && reply.canAssociate && reply.turnId == '${turn['id'] ?? ''}' && text.isNotEmpty) {
+          // API sessions can answer before they acknowledge the text.
+          final answered =
+              reply != null && (reply.session.usesApi || (reply.canAssociate && reply.turnId == '${turn['id'] ?? ''}'));
+          if (answered && text.isNotEmpty) {
             _retirePendingReply();
             if (_pendingApply != null) _scheduleApply(Duration.zero);
           }
@@ -1128,6 +1217,8 @@ class LiveWebRtcBackend extends VoiceBackend
     if (key != _dropKey) _dropUntil = null;
     final dm = _delegationModel;
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUpIfIdle());
+    _offerPictures(speaking: true);
+    _session?.api?.offerNote(_pinnedNote);
     _emit(SpeechStarted(itemId: key));
     return key;
   }
@@ -1170,8 +1261,13 @@ class LiveWebRtcBackend extends VoiceBackend
     // Sideband duplicates must not execute the same tool request twice.
     if (!session.delegationIds.add(id)) return;
     _noteActivity();
+    final own = session.api?.delegation(id);
     if (_dropping || _discardRetiredReplies) {
       debugPrint('gpt-live: declined delegation "$text" (user said stop)');
+      if (session.usesApi) {
+        own?.abandon();
+        return;
+      }
       unawaited(
         session.contextDelivery!
             .append(
@@ -1201,7 +1297,7 @@ class LiveWebRtcBackend extends VoiceBackend
     unawaited(() async {
       final DelegationReport report;
       try {
-        report = await ex.execute(text, id: id);
+        report = await ex.execute(text, id: id, session: own);
       } finally {
         _runningActions--;
       }
@@ -1212,6 +1308,14 @@ class LiveWebRtcBackend extends VoiceBackend
       _awaitingSpeech[id] = (report, sw);
       if (typedGeneration != _typedInputGeneration) {
         _reportDelegation(id);
+        return;
+      }
+      if (own != null) {
+        // GPT-Live already has this result and speaks it by itself.
+        report.appended = sw.elapsed;
+        debugPrint('live session delegation "$text": ${report.timingSummary()}');
+        _settleLater();
+        Timer(const Duration(seconds: 12), () => _reportDelegation(id));
         return;
       }
       final pendingReply = _beginPendingReply(session, unambiguous: unambiguous);
@@ -1380,6 +1484,12 @@ class LiveWebRtcBackend extends VoiceBackend
       }
       final now = DateTime.now();
       if (now.isBefore(reply.deadline!) && (reply.completeBy == null || now.isBefore(reply.completeBy!))) return;
+      if (reply.session.usesApi) {
+        // Its turns are rebuilt from transcripts, so silence proves nothing.
+        _retirePendingReply();
+        _emit(const ResponseDone());
+        return;
+      }
       _retirePendingReply(requireFresh: true);
       _emit(
         BackendError(
@@ -1574,6 +1684,7 @@ class LiveWebRtcBackend extends VoiceBackend
   String? sendImage(Uint8List png, {String? note}) {
     // gpt-live context is text only; images are kept for delegations.
     _latestImage = DelegationImage(png: png, capturedAt: DateTime.now(), note: note);
+    _offerPictures();
     return null;
   }
 
@@ -1817,12 +1928,16 @@ class _LiveContextApply {
 
 /// One gpt-live call: WebRTC media plus its sideband socket.
 class _LiveSession {
-  _LiveSession(this.rtc, this.model, this.voice)
+  _LiveSession(this.rtc, this.model, this.voice, {this.usesApi = false})
     : controlSource = rtc is LiveRtcEventSource ? rtc as LiveRtcEventSource : null;
   final LiveRtcEventSource? controlSource;
   final LiveRtcTransport rtc;
   final String model;
   final String voice;
+
+  /// Uses the `live/sessions` protocol ([api] once its sideband is open).
+  final bool usesApi;
+  LiveApiSocket? api;
   RealtimeSocket? ws;
   LiveContextDeliveryQueue? contextDelivery;
   final delegationIds = <String>{};

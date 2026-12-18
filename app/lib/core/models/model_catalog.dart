@@ -148,6 +148,8 @@ String newestVersionOf(String model, Iterable<String> ids) {
 ///
 /// Only a selection that was the newest version already [known] moves, so a
 /// deliberately chosen older version stays. [known] null moves every selection.
+/// The voice model moves only to one the account lists: a Codex login lists
+/// none, and the built-in names are not proof that a newer one works there.
 AppSettings withLatestModels(AppSettings s, ModelCatalog catalog, {Iterable<String>? known}) {
   String move(String model, List<String> ids) =>
       known != null && newestVersionOf(model, known) != model ? model : newestVersionOf(model, ids);
@@ -157,7 +159,7 @@ AppSettings withLatestModels(AppSettings s, ModelCatalog catalog, {Iterable<Stri
     delegateModel: text,
     compressionModel: move(s.compressionModel, catalog.text),
     realtimeModel: move(s.realtimeModel, catalog.realtime),
-    voiceModel: move(s.voiceModel, catalog.live),
+    voiceModel: catalog.liveListed ? move(s.voiceModel, catalog.live) : s.voiceModel,
     textReasoningEffort: text == s.delegateModel || efforts.isEmpty || efforts.contains(s.textReasoningEffort)
         ? s.textReasoningEffort
         : efforts.contains('medium')
