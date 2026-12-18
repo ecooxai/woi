@@ -61,6 +61,9 @@ void main() {
       apiResponsesEndpoint: provider.uri('/responses'),
       codexResponsesEndpoint: provider.uri('/responses'),
       realtimeEndpoint: provider.uri('/realtime').replace(scheme: 'ws'),
+      codexLiveEndpoint: provider.uri('/codex-live'),
+      codexLiveSideband: provider.uri('/sideband').replace(scheme: 'ws'),
+      apiLiveEndpoint: provider.uri('/sessions'),
       trialTimeout: const Duration(seconds: 3),
       flexTimeout: const Duration(seconds: 4),
       catalogTimeout: const Duration(seconds: 2),
@@ -146,6 +149,121 @@ void main() {
       expect((result['timing'] as Map)['status'], 'not_started');
     },
   );
+
+  group('GPT-Live 1.2', () {
+    const model = 'gpt-live-1.2';
+    Future<Map<String, Object?>> start() =>
+        backend.live({'step': 'start', 'model': model, 'sdp': 'v=0\r\n'});
+    Future<Map<String, Object?>> run({Map<String, Object?>? video}) async {
+      final call = await start();
+      final id = call['live_id'];
+      expect(jsonEncode(call), isNot(contains('provider-call')));
+      expect(jsonEncode(call), isNot(contains(_secret)));
+      final offered = await backend.live({
+        ...trial(model: model),
+        'step': 'image',
+        'live_id': id,
+      });
+      return {
+        'offered': offered,
+        ...await backend.trial({
+          ...trial(model: model),
+          'live_id': id,
+          'live_video': ?video,
+        }),
+      };
+    }
+
+    const still = {'frames_sent': 12, 'width': 16, 'height': 16};
+
+    test('is testable while older GPT-Live models stay disabled', () async {
+      final models = (await backend.models())['models'] as List;
+      Map find(String id) => models.singleWhere((m) => m['id'] == id) as Map;
+      expect(find(model)['available'], true);
+      expect(find(model)['transport'], 'live');
+      expect(find('gpt-live-1.1')['available'], false);
+      await expectLater(
+        backend.live({'step': 'start', 'model': 'gpt-live-1.1', 'sdp': 'v=0'}),
+        throwsA(isA<ModelClickLabException>()),
+      );
+    });
+
+    test('uses the image when the provider accepts it', () async {
+      provider.liveImage = true;
+      final result = await run();
+      expect(result['error'], isNull);
+      expect(result['input_mode'], 'image');
+      expect([result['action'], result['x'], result['y']], ['click', 8, 9]);
+      expect(provider.liveBodies.single['transport'], isA<Map>());
+      expect(provider.livePaths, ['/sessions/provider-call/attach']);
+      expect(provider.liveEvents.map((e) => e['type']), [
+        'session.thinking.append',
+        'session.instructions.append',
+        'session.close',
+      ]);
+    });
+
+    test('falls back to the still video when the image is rejected', () async {
+      final result = await run(video: still);
+      expect((result['offered'] as Map)['image'], 'rejected');
+      expect(result['error'], isNull);
+      expect(result['input_mode'], 'still_video');
+      expect(result['image_input_error'], contains('content'));
+      expect(result['video'], still);
+      expect([result['x'], result['y']], [8, 9]);
+      expect(provider.responseBodies, isEmpty);
+    });
+
+    test('does not ask when no video frame was sent', () async {
+      final result = await run();
+      expect(result['error_code'], 'video_not_sent');
+      expect(provider.liveEvents.map((e) => e['type']), [
+        'session.thinking.append',
+        'session.close',
+      ]);
+    });
+
+    test('reports a model that sees no picture instead of a point', () async {
+      provider.liveSays = ['No picture.'];
+      final result = await run(video: still);
+      expect(result['error_code'], 'video_not_visible');
+      expect(result['x'], isNull);
+    });
+
+    test('waits for the rest of a coordinate', () async {
+      provider.liveSays = ['Click x 1', '1, y 1', '2.'];
+      final result = await run(video: still);
+      expect([result['x'], result['y']], [11, 12]);
+    });
+
+    test('Codex login uses its own call and answers a delegation', () async {
+      await backend.configureConnection({'auth_mode': 'codex'});
+      provider.liveDelegates = true;
+      final result = await run(video: still);
+      expect(result['error'], isNull);
+      expect([result['x'], result['y']], [8, 9]);
+      expect(provider.liveBodies.single['sdp'], startsWith('v=0'));
+      expect(provider.livePaths, ['/sideband/provider-call']);
+      expect(provider.liveEvents.map((e) => e['type']), [
+        'session.context.append',
+        'session.context.append',
+        'delegation.context.append',
+        'session.close',
+      ]);
+    });
+
+    test('a connection change ends an open test', () async {
+      final id = (await start())['live_id'];
+      await backend.configureConnection({'auth_mode': 'codex'});
+      final result = await backend.trial({
+        ...trial(model: model),
+        'live_id': id,
+        'live_video': still,
+      });
+      expect(result['error'], isNotNull);
+      expect(result['x'], isNull);
+    });
+  });
 
   test(
     'unsupported Realtime speed tier is recorded without a provider request',
@@ -450,6 +568,59 @@ class _Provider {
   int? rejectStatus;
   String? rejectMessage;
   Map<String, Object?> action = {..._action};
+  final liveBodies = <Map<String, Object?>>[];
+  final livePaths = <String>[];
+  final liveEvents = <Map<String, Object?>>[];
+  var liveImage = false, liveDelegates = false;
+  var liveSays = ['Click x 8, ', 'y 9.'];
+
+  Future<void> _live(WebSocket socket, bool codex) async {
+    void emit(Map<String, Object?> event) => socket.add(jsonEncode(event));
+    void speak() {
+      if (codex) {
+        emit({
+          'type': 'turn.done',
+          'turn': {'role': 'assistant', 'transcript': liveSays.join()},
+        });
+        return;
+      }
+      for (final (i, part) in liveSays.indexed) {
+        Timer(
+          Duration(milliseconds: 100 * i),
+          () =>
+              emit({'type': 'session.output_transcript.delta', 'delta': part}),
+        );
+      }
+    }
+
+    emit({'type': 'session.started'});
+    await for (final raw in socket) {
+      final event = Map<String, Object?>.from(jsonDecode(raw as String) as Map);
+      liveEvents.add(event);
+      if (event['type'] == 'session.close') break;
+      if (event['type'] == 'delegation.context.append') {
+        speak();
+      } else if (jsonEncode(event).contains('input_image')) {
+        emit(
+          liveImage
+              ? {'type': 'session.thinking.appended'}
+              : {
+                  'type': 'error',
+                  'error': {'message': 'Invalid content'},
+                },
+        );
+      } else if (liveDelegates) {
+        emit({
+          'type': 'delegation.created',
+          'item': {'id': 'item-1'},
+        });
+      } else {
+        speak();
+      }
+    }
+    await socket.close();
+  }
+
   Uri uri(String path) => Uri.parse('http://127.0.0.1:${server.port}$path');
   static Future<_Provider> start() async {
     final value = _Provider(
@@ -521,6 +692,33 @@ class _Provider {
             );
           }
         });
+      } else if (const {
+        '/codex-live',
+        '/sessions',
+      }.contains(request.uri.path)) {
+        liveBodies.add(
+          Map<String, Object?>.from(
+            jsonDecode(await utf8.decodeStream(request)) as Map,
+          ),
+        );
+        request.response.statusCode = 201;
+        if (request.uri.path == '/codex-live') {
+          request.response.headers.set('location', '/v1/live/provider-call');
+          request.response.write('v=0\r\n');
+        } else {
+          request.response.write(
+            jsonEncode({
+              'session': {'id': 'provider-call'},
+              'transport': {'type': 'webrtc', 'sdp': 'v=0\r\n'},
+            }),
+          );
+        }
+        await request.response.close();
+      } else if (request.uri.path.contains('provider-call')) {
+        livePaths.add(request.uri.path);
+        final socket = await WebSocketTransformer.upgrade(request);
+        sockets.add(socket);
+        unawaited(_live(socket, request.uri.path.startsWith('/sideband')));
       } else if (request.uri.path == '/responses') {
         final bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
         bodyBytes.add(bytes.length);

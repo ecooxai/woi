@@ -43,6 +43,12 @@ class _Backend implements ModelClickLabBackend {
         {'request_id': input['request_id'], 'ok': true};
   }
 
+  @override
+  Future<Map<String, Object?>> live(Map<String, Object?> input) async {
+    calls.add('live:${input['step']}');
+    return {'live_id': 'local'};
+  }
+
   Future<void> waitForTrials(int count) async {
     if (trials.length >= count) return;
     await entered.stream

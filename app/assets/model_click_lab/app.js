@@ -339,6 +339,67 @@
     $('batch').disabled=locked||authUnavailable||!state.models.some(m=>m.available);
     $('stop').hidden=!state.batching;$('stop').disabled=state.stop;
   }
+  async function postLive(body){
+    const http=await labFetch('/api/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});
+    const data=await http.json().catch(()=>({error:`HTTP ${http.status}`}));
+    if(!http.ok||data.error){
+      const error=new Error(typeof data.error==='string'?data.error:data.error?.message||data.message||`HTTP ${http.status}`);
+      error.code=data.error_code||data.error?.code||data.code;throw error;
+    }
+    return data;
+  }
+  async function waitUntil(test,limit){
+    const end=performance.now()+limit;
+    for(;;){const value=await test();if(value||performance.now()>=end)return value;await new Promise(done=>setTimeout(done,50));}
+  }
+  // GPT-Live needs a WebRTC call. The screenshot is offered as an image first;
+  // if that is not accepted, the same pixels become a video that never changes.
+  async function openLive(model,payload){
+    const began=performance.now(),audio=new AudioContext(),peer=new RTCPeerConnection();let timer=null,track=null;
+    const close=()=>{clearInterval(timer);track?.stop();peer.close();audio.close().catch(()=>{});};
+    try{
+      // The model expects a running audio track; this one carries silence, never the microphone.
+      const silence=audio.createMediaStreamDestination(),quiet=audio.createConstantSource();
+      quiet.offset.value=0;quiet.connect(silence);quiet.start();audio.resume().catch(()=>{});
+      peer.addTrack(silence.stream.getAudioTracks()[0],silence.stream);peer.createDataChannel('oai-events');
+      const video=peer.addTransceiver('video',{direction:'sendonly'}),codecs=RTCRtpSender.getCapabilities('video')?.codecs||[];
+      const h264=codecs.filter(c=>/h264/i.test(c.mimeType));
+      if(!h264.length)throw new Error('This browser cannot send H.264 video. Open the lab in Chrome or Chromium.');
+      // Higher H.264 levels first, so large screenshots keep their resolution.
+      const level=c=>parseInt(/profile-level-id=[0-9a-f]{4}([0-9a-f]{2})/i.exec(c.sdpFmtpLine||'')?.[1]||'0',16);
+      h264.sort((a,b)=>level(b)-level(a));video.setCodecPreferences([...h264,...codecs.filter(c=>/rtx/i.test(c.mimeType))]);
+      await peer.setLocalDescription(await peer.createOffer());
+      await waitUntil(()=>peer.iceGatheringState==='complete',1000);
+      const revision=payload.connection_revision===undefined?{}:{connection_revision:payload.connection_revision};
+      const call=await postLive({step:'start',model,sdp:peer.localDescription.sdp,...revision});
+      await peer.setRemoteDescription({type:'answer',sdp:call.sdp});
+      if(!await waitUntil(()=>peer.connectionState==='connected'||peer.connectionState==='failed',15000)||peer.connectionState!=='connected')throw new Error('The GPT-Live media connection did not open.');
+      const offered=await postLive({...payload,step:'image',live_id:call.live_id});
+      const fields={live_id:call.live_id};
+      if(offered.image!=='accepted'){
+        setStatus(`${model} did not accept an image. Sending it as a still video…`,'busy');
+        const still=document.createElement('canvas');still.width=payload.width;still.height=payload.height;
+        const picture=new Image();picture.src=payload.screenshot;await picture.decode();
+        const pen=still.getContext('2d',{alpha:false}),draw=()=>pen.drawImage(picture,0,0);draw();
+        track=still.captureStream(10).getVideoTracks()[0];track.contentHint='detail';
+        const parameters=video.sender.getParameters();parameters.degradationPreference='maintain-resolution';
+        for(const encoding of parameters.encodings||[]){encoding.scaleResolutionDownBy=1;encoding.maxBitrate=8000000;}
+        await video.sender.setParameters(parameters).catch(()=>{});
+        await video.sender.replaceTrack(track);timer=setInterval(draw,100);
+        const stats=async()=>{let found=null;(await video.sender.getStats()).forEach(v=>{if(v.type==='outbound-rtp')found=v;});return found;};
+        await waitUntil(async()=>(await stats())?.framesSent>=20,8000);
+        const sent=await stats();
+        fields.live_video={frames_sent:sent?.framesSent||0,width:sent?.frameWidth||0,height:sent?.frameHeight||0};
+      }
+      return {close,fields,setup_ms:performance.now()-began};
+    }catch(error){close();throw error;}
+  }
+  function liveInputText(response){
+    if(response?.input_mode==='image')return 'sent as an image';
+    if(response?.input_mode!=='still_video')return '';
+    const v=response.video||{};
+    return `image ${response.image_input==='rejected'?'rejected':'not confirmed'}; sent as a still video${v.width?`, ${v.width} × ${v.height} px`:''}`;
+  }
   async function runTrial(options={}){
     if(state.inFlight)throw new Error('A trial is already running.');
     if(state.switching||state.loadingModels)throw new Error('Wait for the connection and model catalog to finish updating.');
@@ -360,8 +421,11 @@
       state.requestTimeline=requestMeasurements({request_id:requestId,model,request_image_bytes:imageBytes,pending:true});renderRequestTimeline();
       setStatus(`Testing ${model} · ${backendLabel(settings.auth_mode)} · ${tierLabel(settings.speed_tier)} with a fresh request…`,'busy');let response={};
       const requestOptions={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'};
-      let started=null;
+      let started=null,live=null;
       try{
+        if(settings.speed_tier==='normal'&&state.models.find(m=>m.id===model)?.transport==='live'){
+          live=await openLive(model,payload);requestOptions.body=JSON.stringify({...payload,...live.fields});
+        }
         started=performance.now();
         const http=await labFetch('/api/trial',requestOptions);
         const raw=await http.text();try{response=JSON.parse(raw);}catch{throw new Error(`Server returned ${http.status}: ${raw.slice(0,200)||http.statusText}`);}
@@ -370,7 +434,8 @@
         if(!response.error&&(response.request_id!==requestId||(response.model!==undefined&&response.model!==model)||(response.auth_mode!==undefined&&response.auth_mode!==settings.auth_mode)||(response.speed_tier!==undefined&&response.speed_tier!==settings.speed_tier))){
           response={...response,error:'The response does not match this trial; no action was executed.',error_code:'response_mismatch'};
         }
-      }catch(error){response={error:error.message,error_code:'request_error'};}
+      }catch(error){response={error:error.message,error_code:error.code||'request_error'};}
+      finally{live?.close();}
       const elapsed=started===null?null:performance.now()-started,prediction=normalizePrediction(response);
       const apiLatency=typeof response.latency_ms==='number'&&Number.isFinite(response.latency_ms)?response.latency_ms:null;
       const result={request_id:requestId,at:new Date().toISOString(),model,instruction,capture_id:snapshot.id,
@@ -381,7 +446,7 @@
         snapshot,expected_target:expected.target,expected_action:expected.action,latency_ms:apiLatency,api_latency_ms:apiLatency,wall_ms:elapsed,response_wall_ms:elapsed,
         request_sent_perf_ms:started,request_sent_at:started===null?null:new Date(performance.timeOrigin+started).toISOString(),timing_clock_origin_ms:performance.timeOrigin,
         send_to_click_ms:null,click_dispatched_at:null,click_dispatched_perf_ms:null,run:options.localRun?copy(options.localRun):null,
-        usage:response.usage??null,prediction,response,execution:null,outcome:'error',hit:null,coordinate_hit:null,action_match:null,center_error_px:null};
+        live_setup_ms:live?.setup_ms??null,usage:response.usage??null,prediction,response,execution:null,outcome:'error',hit:null,coordinate_hit:null,action_match:null,center_error_px:null};
       if(prediction.error){result.error=prediction.error;result.error_code=response.error_code||'invalid_response';}
       else{
         let execution;
@@ -413,7 +478,8 @@
       const message=result.outcome==='hit'?`${model} hit ${expected.target.label}${prediction.action==='move'?' with a pointer move; zero clicks':''}.`:
         result.outcome==='miss'?`${model} missed ${expected.target.label}${result.action_match===false?' (wrong action)':''}.`:
         result.outcome==='unscored'?`${model} returned a point. Select an expected button to score the next trial.`:`${model}: ${result.error}`;
-      setStatus(message,result.outcome==='error'?'error':'');return copyResult(result);
+      const sentAs=liveInputText(response);
+      setStatus(sentAs?`${message} (${sentAs})`:message,result.outcome==='error'?'error':'');return copyResult(result);
     }catch(error){
       setStatus(`The local test could not finish: ${error.message||String(error)}`,'error');throw error;
     }finally{
@@ -598,7 +664,7 @@
     }
     const latest=state.results.at(-1);if(latest){const tier=tierEvidence(latest);$('response-tier-detail').textContent=`${backendLabel(resultBackend(latest))} · ${tierLabel(resultTier(latest))} selected · requested: ${tier.requested||'not recorded'} · provider reported: ${tier.actual||'not reported'} · ${tier.status.replaceAll('_',' ')}${tier.note?' · '+tier.note:''}`;$('response-timing-detail').textContent=timingDescription(latest);$('raw-response').textContent=JSON.stringify(copyResult(latest),null,2);$('response-image-detail').textContent=`Image detail: ${latest.response.image_detail||'not reported'} · policy: ${latest.response.image_detail_policy||'not reported'} · protocol: ${latest.response.protocol||'not reported'}`;}
   }
-  function showCapture(result){$('capture-title').textContent='Exact image sent';$('capture-description').textContent=`${result.model} · ${backendLabel(resultBackend(result))} · ${tierLabel(resultTier(result))} · ${result.snapshot.width} × ${result.snapshot.height} px · “${result.instruction}”`;$('capture-image').src=result.snapshot.screenshot;$('capture-dialog').showModal();}
+  function showCapture(result){const sentAs=liveInputText(result.response);$('capture-title').textContent=sentAs?`Screenshot · ${sentAs}`:'Exact image sent';$('capture-description').textContent=`${result.model} · ${backendLabel(resultBackend(result))} · ${tierLabel(resultTier(result))} · ${result.snapshot.width} × ${result.snapshot.height} px · “${result.instruction}”`;$('capture-image').src=result.snapshot.screenshot;$('capture-dialog').showModal();}
   function modelKind(m){const kind=String(m.kind||m.category||m.type||'');return /realtime|audio|live|voice/i.test(`${kind} ${m.id}`)?'audio':'text';}
   function normalizeModel(value){const m=typeof value==='string'?{id:value}:value;return {...m,id:String(m.id||m.model||m.name||''),available:m.available!==false&&m.supported!==false&&m.disabled!==true};}
   function renderModels(){
