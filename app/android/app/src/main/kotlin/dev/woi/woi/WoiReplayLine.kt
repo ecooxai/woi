@@ -15,9 +15,12 @@ import kotlin.math.sqrt
  *
  * The delay shrinks in pauses, also the one before the first word: quiet beyond
  * [QUIET_RUN] frames is skipped, except the [PREROLL] frames before sound.
+ * Speech goes out faster at the same pitch ([splice]).
  * When the delay is gone, the line switches itself off.
+ *
+ * [faster] = false: speech keeps its own speed (tests compare samples).
  */
-class WoiReplayLine {
+class WoiReplayLine(private val faster: Boolean = true) {
     private class Segment(val data: ShortArray, val rate: Int) {
         /** Next sample to play (fractional while converting rates). */
         var pos = 0.0
@@ -77,6 +80,10 @@ class WoiReplayLine {
     /** Loudest 10 ms that came in. */
     private var peak = 0f
     private var quietRun = 0
+    private var sinceSplice = 0
+    /** Samples the jumps so far were too short. */
+    private var owed = 0
+    private var ahead = FloatArray(0)
 
     @Volatile var active = false
         private set
@@ -105,6 +112,8 @@ class WoiReplayLine {
         floor = Float.MAX_VALUE
         peak = 0f
         quietRun = 0
+        sinceSplice = 0
+        owed = 0
     }
 
     /** Queues 24 kHz mono PCM16 LE. Returns the ms of live audio waiting in
@@ -166,12 +175,12 @@ class WoiReplayLine {
 
     /** The next frame to send; null when there is none. */
     private fun next(): FloatArray? {
-        while (lookSize < LOOK && pull()) { /* fill the look-ahead */ }
+        while (lookSize < LOOK && pull(faster)) { /* fill the look-ahead */ }
         if (quietRun >= QUIET_RUN) {
             var budget = MAX_DROPS
             while (budget-- > 0 && lookSize == LOOK && lookLoud == 0) {
                 dropHead()
-                if (!pull()) break
+                if (!pull(false)) break
             }
             // At the live edge the look-ahead itself is the delay: give it up
             // one frame per call, only while all of it is quiet.
@@ -197,18 +206,18 @@ class WoiReplayLine {
         lookSize--
     }
 
-    /** Moves one 10 ms frame from [main] into the look-ahead, at [rate]. */
-    private fun pull(): Boolean {
+    /** Moves one 10 ms frame from [main] into the look-ahead, at [rate];
+     *  with [fast], every second one jumps ahead. */
+    private fun pull(fast: Boolean): Boolean {
         if (main.units < FRAME) return false
         val slot = (lookStart + lookSize) % LOOK
         val frame = look[slot]
         var energy = 0.0
-        for (i in frame.indices) {
-            val v = sample()
-            frame[i] = v
-            energy += v * v
+        if (!fast || ++sinceSplice < SPLICE_EVERY || !splice(frame)) {
+            for (i in frame.indices) frame[i] = sample()
+            main.units -= FRAME
         }
-        main.units -= FRAME
+        for (v in frame) energy += v * v
         val rms = sqrt(energy / frame.size).toFloat()
         floor = minOf(rms, if (floor == Float.MAX_VALUE) rms else maxOf(floor, 1f) * FLOOR_RISE)
         // Near the room's noise, or far below the loudest speech so far: a
@@ -220,6 +229,90 @@ class WoiReplayLine {
         if (!quiet) lookLoud++
         lookSize++
         return true
+    }
+
+    /**
+     * Fills [out] with a fade from the head of [main] into the audio a few ms
+     * later, where the waveform is most alike: time passes, the pitch stays.
+     * False, with nothing done, when too little is queued.
+     */
+    private fun splice(out: FloatArray): Boolean {
+        val n = out.size
+        val range = (rate.toLong() * JUMP_RANGE_US / 1_000_000).toInt()
+        val aim = (rate.toLong() * JUMP_US / 1_000_000).toInt() + owed
+        val low = maxOf(rate / 500, aim - range)
+        val high = maxOf(low, aim + range)
+        val need = high + n
+        val reserve = if (handedOver) RESERVE else RESERVE_UNJOINED
+        if (main.units < need * UNITS / rate + reserve * FRAME) return false
+        if (ahead.size < need) ahead = FloatArray(need + rate / 100)
+        peek(Cursor(), ahead, need)
+        // Coarse at about 8 kHz, then exact around the best match.
+        val coarse = maxOf(1, rate / 8000)
+        var best = bestJump(low, high, coarse, n)
+        if (coarse > 1) best = bestJump(maxOf(low, best - coarse + 1), minOf(high, best + coarse - 1), 1, n)
+        for (i in 0 until n) {
+            val t = (i + 1f) / (n + 1)
+            out[i] = ahead[i] + (ahead[i + best] - ahead[i]) * t
+        }
+        repeat(n + best) { sample() }
+        main.units = (main.units - (n + best) * UNITS / rate).coerceAtLeast(0)
+        owed = aim - best // keeps the average speed
+        sinceSplice = 0
+        return true
+    }
+
+    /** The jump whose audio correlates best with the next [n] samples. */
+    private fun bestJump(from: Int, to: Int, stride: Int, n: Int): Int {
+        var best = from
+        var bestScore = -2f
+        for (d in from..to step stride) {
+            var ab = 0f
+            var aa = 1f
+            var bb = 1f
+            for (i in 0 until n step stride) {
+                val a = ahead[i]
+                val b = ahead[i + d]
+                ab += a * b
+                aa += a * a
+                bb += b * b
+            }
+            val score = ab / sqrt(aa * bb)
+            if (score > bestScore) {
+                bestScore = score
+                best = d
+            }
+        }
+        return best
+    }
+
+    /** A reading position in [main] that takes nothing out. */
+    private inner class Cursor {
+        var segment = 0
+        var pos = main.segments.firstOrNull()?.pos ?: 0.0
+    }
+
+    /** Like [sample] for [n] samples from [at] on; silence past the end. */
+    private fun peek(at: Cursor, out: FloatArray, n: Int) {
+        for (k in 0 until n) {
+            var s = main.segments.getOrNull(at.segment)
+            while (s != null && at.pos >= s.data.size) {
+                val over = (at.pos - s.data.size) / s.rate
+                s = main.segments.getOrNull(++at.segment)
+                if (s != null) at.pos = s.pos + over * s.rate
+            }
+            if (s == null) {
+                out[k] = 0f
+                continue
+            }
+            val i = at.pos.toInt()
+            val f = (at.pos - i).toFloat()
+            val a = s.data[i].toFloat()
+            val b = if (f == 0f) a else if (i + 1 < s.data.size) s.data[i + 1].toFloat()
+            else main.segments.getOrNull(at.segment + 1)?.let { it.data[it.pos.toInt().coerceAtMost(it.data.size - 1)].toFloat() } ?: a
+            out[k] = a + (b - a) * f
+            at.pos += s.rate.toDouble() / rate
+        }
     }
 
     /** Linear interpolation across segment borders. */
@@ -279,6 +372,15 @@ class WoiReplayLine {
         private const val UNITS = 96000L
         private const val FRAME = UNITS / 100
         private const val MAX = 60 * UNITS
+        /** Every second frame jumps ahead by about 14 ms: 1.7 times real time. */
+        private const val SPLICE_EVERY = 2
+        private const val JUMP_US = 14_000
+        /** Either way; a period of 77 Hz. */
+        private const val JUMP_RANGE_US = 6_500
+        /** Frames a jump leaves queued: before the handover the rest still has
+         *  to arrive in chunks, and running dry would put a hole into a word. */
+        private const val RESERVE = 1
+        private const val RESERVE_UNJOINED = 70
         private const val QUIET_RUN = 21
         private const val PREROLL = 25
         private const val LOOK = PREROLL + 1
