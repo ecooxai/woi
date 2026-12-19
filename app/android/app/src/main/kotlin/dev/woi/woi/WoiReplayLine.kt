@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  * converted when played, so live frames at the call's own rate are exact and
  * the rate need not be known when [push] is called.
  *
- * The delay shrinks in pauses: after [UNTOUCHED] frames, quiet beyond
+ * The delay shrinks in pauses, also the one before the first word: quiet beyond
  * [QUIET_RUN] frames is skipped, except the [PREROLL] frames before sound.
  * When the delay is gone, the line switches itself off.
  */
@@ -74,7 +74,8 @@ class WoiReplayLine {
     private var lookLoud = 0
 
     private var floor = Float.MAX_VALUE
-    private var sent = 0
+    /** Loudest 10 ms that came in. */
+    private var peak = 0f
     private var quietRun = 0
 
     @Volatile var active = false
@@ -102,7 +103,7 @@ class WoiReplayLine {
         lookSize = 0
         lookLoud = 0
         floor = Float.MAX_VALUE
-        sent = 0
+        peak = 0f
         quietRun = 0
     }
 
@@ -111,8 +112,12 @@ class WoiReplayLine {
     fun push(pcm: ByteArray): Int {
         val samples = ShortArray(pcm.size / 2)
         ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+        val step = PUSH_RATE / 100
+        var loudest = 0f
+        for (start in 0..samples.size - step step step) loudest = maxOf(loudest, rms(samples, start, step))
         synchronized(lock) {
             if (!active) return -1
+            peak = maxOf(peak, loudest)
             main.add(Segment(samples, PUSH_RATE))
             cap()
             return (tail.units * 1000 / UNITS).toInt()
@@ -147,6 +152,7 @@ class WoiReplayLine {
             if (n * 100 != rate) changeRate(n * 100)
             val live = ShortArray(n)
             for (i in 0 until n) live[i] = toShort(io.get(i))
+            peak = maxOf(peak, rms(live, 0, n))
             (if (handedOver) main else tail).add(Segment(live, rate))
             cap()
             val out = if (hold) null else next()
@@ -161,7 +167,7 @@ class WoiReplayLine {
     /** The next frame to send; null when there is none. */
     private fun next(): FloatArray? {
         while (lookSize < LOOK && pull()) { /* fill the look-ahead */ }
-        if (sent >= UNTOUCHED && quietRun >= QUIET_RUN) {
+        if (quietRun >= QUIET_RUN) {
             var budget = MAX_DROPS
             while (budget-- > 0 && lookSize == LOOK && lookLoud == 0) {
                 dropHead()
@@ -175,7 +181,6 @@ class WoiReplayLine {
         val out = look[lookStart]
         val quiet = lookQuiet[lookStart]
         dropHead()
-        if (sent < UNTOUCHED) sent++
         quietRun = if (quiet) minOf(quietRun + 1, QUIET_RUN) else 0
         if (handedOver && quiet && lookLoud == 0 && lookSize * FRAME + main.units <= 2 * FRAME) {
             // Caught up: what is skipped here is at most 20 ms of quiet. [out]
@@ -206,7 +211,9 @@ class WoiReplayLine {
         main.units -= FRAME
         val rms = sqrt(energy / frame.size).toFloat()
         floor = minOf(rms, if (floor == Float.MAX_VALUE) rms else maxOf(floor, 1f) * FLOOR_RISE)
-        val quiet = rms < (2 * floor).coerceIn(QUIET_MIN, QUIET_MAX)
+        // Near the room's noise, and far below the loudest speech so far: a
+        // fixed limit would take a noisy room for speech and never catch up.
+        val quiet = rms < (2 * floor).coerceIn(QUIET_MIN, maxOf(QUIET_MAX, peak / 5))
         lookQuiet[slot] = quiet
         if (!quiet) lookLoud++
         lookSize++
@@ -256,6 +263,12 @@ class WoiReplayLine {
         if (over > fromMain) tail.trim(tail.units - (over - fromMain))
     }
 
+    private fun rms(data: ShortArray, start: Int, n: Int): Float {
+        var energy = 0.0
+        for (i in start until start + n) energy += data[i].toDouble() * data[i]
+        return sqrt(energy / n).toFloat()
+    }
+
     private fun toShort(v: Float): Short = Math.round(v).coerceIn(-32768, 32767).toShort()
 
     companion object {
@@ -264,9 +277,8 @@ class WoiReplayLine {
         private const val UNITS = 96000L
         private const val FRAME = UNITS / 100
         private const val MAX = 60 * UNITS
-        private const val UNTOUCHED = 200
-        private const val QUIET_RUN = 41
-        private const val PREROLL = 10
+        private const val QUIET_RUN = 21
+        private const val PREROLL = 25
         private const val LOOK = PREROLL + 1
         private const val MAX_DROPS = 20
         private const val QUIET_MIN = 30f
