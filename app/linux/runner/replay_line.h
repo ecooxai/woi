@@ -162,9 +162,8 @@ class ReplayLine {
  public:
   static constexpr int kPushRate = 24000;
   static constexpr int kMaxSeconds = 60;
-  static constexpr int kUntouchedFrames = 200;  // 2000 ms always sent as is
-  static constexpr int kQuietRunFrames = 40;    // 400 ms of quiet is kept
-  static constexpr int kPrerollFrames = 10;     // quiet kept before speech
+  static constexpr int kQuietRunFrames = 20;    // 200 ms of quiet is kept
+  static constexpr int kPrerollFrames = 25;     // quiet kept before speech
   static constexpr int kMaxScanFrames = 60;     // work limit per Process()
   static constexpr int kEndFrames = 2;
   static constexpr float kMinFloor = 15.0f;
@@ -187,8 +186,14 @@ class ReplayLine {
       block.samples[i] = static_cast<float>(static_cast<int16_t>(
           static_cast<uint16_t>(pcm[2 * i] | (pcm[2 * i + 1] << 8))));
     }
+    float peak = 0.0f;
+    const size_t frame = kPushRate / 100;
+    for (size_t i = 0; i + frame <= n; i += frame) {
+      peak = std::max(peak, Rms(block.samples.data() + i, frame));
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     if (!active_) return -1;
+    peak_ = std::max(peak_, peak);
     main_.Append(std::move(block));
     Cap();
     return static_cast<int>(tail_.ticks() * 1000 /
@@ -227,6 +232,7 @@ class ReplayLine {
     if (!active_) return;
 
     const float live_rms = Rms(data, n);
+    peak_ = std::max(peak_, live_rms);
     (handed_over_ ? main_ : tail_).Append(rate, data, n);
     Cap();
     // Less than a frame can only be left before the handover: it waits for
@@ -236,13 +242,12 @@ class ReplayLine {
       return;
     }
 
-    if (played_ >= kUntouchedFrames && quiet_run_ >= kQuietRunFrames) {
+    if (quiet_run_ >= kQuietRunFrames) {
       CatchUp(rate, n);
     }
     ReplayQueue::Cursor at = main_.head();
     main_.Render(&at, rate, data, n);
     main_.Skip(ReplayQueue::kTicksPerFrame);
-    ++played_;
     const float rms = Rms(data, n);
     UpdateFloor(rms);
     quiet_run_ = IsQuiet(rms) ? quiet_run_ + 1 : 0;
@@ -268,8 +273,11 @@ class ReplayLine {
     floor_ = risen < kMinFloor ? kMinFloor : risen;
   }
 
+  // Near the room's noise, and far below the loudest speech so far: a fixed
+  // limit would take a noisy room for speech and never catch up.
   bool IsQuiet(float rms) const {
-    return rms < std::min(std::max(2.0f * floor_, 30.0f), 327.0f);
+    const float limit = std::max(327.0f, peak_ / 5.0f);
+    return rms < std::min(std::max(2.0f * floor_, 30.0f), limit);
   }
 
   // Renders the next frame at `at` into scratch_; false if it is not quiet.
@@ -322,7 +330,7 @@ class ReplayLine {
     active_ = active;
     hold_ = true;
     handed_over_ = false;
-    played_ = 0;
+    peak_ = 0.0f;
     quiet_run_ = 0;
     floor_ = -1.0f;
   }
@@ -333,7 +341,7 @@ class ReplayLine {
   bool active_ = false;
   bool hold_ = true;
   bool handed_over_ = false;
-  int64_t played_ = 0;
+  float peak_ = 0.0f;  // loudest 10 ms that came in
   int64_t quiet_run_ = 0;
   float floor_ = -1.0f;
   std::vector<float> scratch_;

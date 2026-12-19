@@ -105,6 +105,19 @@ class LiveReplayPump {
     _guard(replay.handover(keepMs: keepMs));
     debugPrint('live replay: joined the live microphone after ${_clock.elapsedMilliseconds} ms');
     _releaseMic();
+    _timer = Timer.periodic(_poll * 2, (_) => _checkCaughtUp());
+  }
+
+  /// Logs when the call hears the user without delay again.
+  Future<void> _checkCaughtUp() async {
+    try {
+      if (await replay.push(Uint8List(0)) >= 0 || _ended || _timer == null) return;
+      debugPrint('live replay: caught up after ${_clock.elapsedMilliseconds} ms');
+    } catch (e) {
+      debugPrint('live replay: state unknown: $e');
+    }
+    _timer?.cancel();
+    _timer = null;
   }
 
   void _releaseMic() {

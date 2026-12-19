@@ -108,22 +108,25 @@ class WoiReplayLineTest {
         assertEquals(30000f, flat(16000, 30000)[80], 0f)
     }
 
-    @Test fun catchesUpInQuietOnlyAfterTwoSecondsAndKeepsEveryLoudFrame() {
+    @Test fun catchesUpInQuietAndKeepsEveryLoudFrame() {
         line.begin()
-        // Quiet (10) in the first two seconds, then speech, 3 s quiet, speech.
+        // Speech, 1.3 s quiet (10), speech, 3 s quiet, speech.
         val recorded = List(50) { 3000 + it } + List(130) { 10 } + List(50) { 4000 + it } +
             List(300) { 10 } + List(50) { 5000 + it }
         line.push(frames(recorded))
         line.handover(-1)
         line.play()
         val out = (0 until 500).map { flat(48000, 6000 + it)[240] }
-        assertEquals(recorded.take(230).map { it.toFloat() }, out.take(230))
-        val rest = out.drop(230)
-        val quiet = rest.takeWhile { it == 10f }.size
-        assertTrue("quiet kept: $quiet", quiet in 45..70)
-        assertEquals(List(50) { 5000f + it }, rest.drop(quiet).take(50))
+        assertEquals(List(50) { 3000f + it }, out.take(50))
+        var rest = out.drop(50)
+        for (word in listOf(4000f, 5000f)) {
+            val quiet = rest.takeWhile { it == 10f }.size
+            assertTrue("quiet kept: $quiet", quiet in 40..70)
+            assertEquals(List(50) { word + it }, rest.drop(quiet).take(50))
+            rest = rest.drop(quiet + 50)
+        }
         // Then the live audio from its very first frame, in order.
-        val live = rest.drop(quiet + 50)
+        val live = rest
         assertEquals(live.indices.map { 6000f + it }, live)
     }
 
@@ -137,6 +140,31 @@ class WoiReplayLineTest {
         assertEquals(List(300) { 100f + it % 7 }, out.dropWhile { it < 90f }.take(300))
     }
 
+    @Test fun catchesUpInANoisyRoom() {
+        for (noise in listOf(100, 250, 550)) {
+            line.begin()
+            // The level of the room wanders by +-3 dB.
+            val room = { i: Int -> (noise * Math.pow(10.0, 0.15 * sin(2 * PI * 0.7 * i / 100))).toInt() }
+            line.push(frames(List(200, room) + List(150) { 4000 } + List(200, room)))
+            line.handover(-1)
+            line.play()
+            val out = ArrayList<Float>()
+            while (line.active && out.size < 600) out += flat(48000, room(out.size))[100]
+            assertEquals(150, out.count { it == 4000f })
+            assertTrue("$noise: speech at ${out.indexOf(4000f)}", out.indexOf(4000f) in 25..90)
+            assertTrue("$noise: caught up after ${out.size}", out.size < 350)
+        }
+    }
+
+    @Test fun recordingThatStartsInSpeechIsSentWhole() {
+        line.begin()
+        val recorded = List(60) { 4000 + it } + List(15) { 700 } + List(60) { 3500 + it }
+        line.push(frames(recorded))
+        line.handover(-1)
+        line.play()
+        assertEquals(recorded.map { it.toFloat() }, recorded.map { flat(48000, 250)[100] })
+    }
+
     @Test fun switchesToPassthroughOnceCaughtUp() {
         line.begin()
         line.push(frames(List(300) { 3000 }))
@@ -146,7 +174,7 @@ class WoiReplayLineTest {
         assertTrue(line.active)
         var n = 0
         while (line.active && n < 300) { flat(48000, 10); n++ }
-        assertTrue("caught up after $n frames", n in 41..120)
+        assertTrue("caught up after $n frames", n in 21..120)
         assertEquals(-1, line.push(ByteArray(2)))
         assertEquals(12.25f, frame(48000) { 12.25f }[7], 0f)
     }

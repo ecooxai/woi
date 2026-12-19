@@ -173,7 +173,7 @@ static void TestRateChange() {
 }
 
 // Recorded: 1 s speech, 1.5 s quiet, 1 s speech, 3 s quiet, 1 s speech; then
-// live quiet. Every loud frame is sent, the pauses shrink only after 2 s.
+// live quiet. Every loud frame is sent, the pauses shrink.
 static void TestCatchUpAndAutoEnd() {
   const int rate = 48000;
   const size_t n = 480;
@@ -210,13 +210,68 @@ static void TestCatchUpAndAutoEnd() {
   std::printf("\n");
   CHECK(loud == 300);  // 3 s of speech, whole
   CHECK(pauses.size() == 2);
-  // First pause: 1 s is inside the untouched part, then only the preroll.
-  CHECK(pauses[0] >= 105 && pauses[0] <= 115);
+  CHECK(pauses[0] >= 45 && pauses[0] <= 55);
   CHECK(pauses[1] >= 45 && pauses[1] <= 55);
-  // 400 ms of quiet, then at most 50 backlog frames go per call.
+  // 200 ms of quiet, then at most 50 backlog frames go per call.
   CHECK(frames - static_cast<int>(last_loud) <= 55);
   const Samples live = Tone(rate, 0.5, 5000);
   CHECK(Run(&line, live, rate) == live);
+}
+
+// A loud room: noise of `rms` (S16) whose level wanders by +-3 dB.
+static Samples Noise(int rate, double seconds, double rms) {
+  static unsigned seed = 1;
+  Samples s;
+  for (int i = 0; i < static_cast<int>(rate * seconds); ++i) {
+    seed = seed * 1103515245u + 12345u;
+    const double white = ((seed >> 8) & 0xffff) / 32768.0 - 1.0;
+    const double level = std::pow(10, 0.15 * std::sin(2 * M_PI * 0.7 * i / rate));
+    s.push_back(static_cast<float>(std::lround(rms * 1.732 * level * white)));
+  }
+  return s;
+}
+
+// 2 s of room, 1.5 s speech, 2 s room: in a noisy room too, the quiet before
+// the speech is short, the speech is whole and the delay goes away after it.
+static void TestNoisyRoom() {
+  for (double noise : {100.0, 250.0, 550.0}) {
+    woi::ReplayLine line;
+    line.Begin();
+    Samples rec = Noise(24000, 2, noise);
+    Add(&rec, Tone(24000, 1.5, 6000));
+    Add(&rec, Noise(24000, 2, noise));
+    Push(&line, rec);
+    line.Handover(-1);
+    line.Play();
+    int first = -1, loud = 0, frames = 0;
+    while (line.active() && frames < 600) {
+      if (Rms(Run(&line, Noise(48000, 0.01, noise), 48000), 0, 480) > 2500) {
+        if (first < 0) first = frames;
+        ++loud;
+      }
+      ++frames;
+    }
+    std::printf("noise %.0f: speech after %d0 ms, caught up after %d0 ms\n",
+                noise, first, frames);
+    CHECK(loud == 150);
+    CHECK(first >= 25 && first <= 90);
+    CHECK(frames < 350);
+  }
+}
+
+// The recording starts in the middle of a word, with a soft end.
+static void TestStartsInSpeech() {
+  woi::ReplayLine line;
+  line.Begin();
+  Samples rec = Tone(24000, 0.6, 6000);
+  Add(&rec, Tone(24000, 0.15, 900));
+  Add(&rec, Tone(24000, 0.6, 5000));
+  Push(&line, rec);
+  line.Handover(-1);
+  line.Play();
+  const Samples out = Run(&line, Noise(24000, 2, 250), 24000);
+  CHECK(out.size() > rec.size());
+  CHECK(std::equal(rec.begin(), rec.end(), out.begin()));
 }
 
 static void TestNeverDrops() {
@@ -225,7 +280,7 @@ static void TestNeverDrops() {
   for (double amp : {5000.0, 150.0}) {
     woi::ReplayLine line;
     line.Begin();
-    Samples rec = Tone(24000, 0.5, 20);
+    Samples rec = Tone(24000, 0.2, 20);  // too short to be cut
     Add(&rec, Tone(24000, 5, amp));
     Push(&line, rec);
     line.Handover(-1);
@@ -276,6 +331,8 @@ int main() {
   for (int rate : {16000, 32000, 44100, 48000}) TestResample(rate);
   TestRateChange();
   TestCatchUpAndAutoEnd();
+  TestNoisyRoom();
+  TestStartsInSpeech();
   TestNeverDrops();
   TestCap();
   TestThreads();
