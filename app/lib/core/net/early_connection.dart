@@ -7,14 +7,29 @@ typedef SocketOpener = Future<Socket> Function(String host, int port);
 /// does not wait for DNS, TCP and TLS. The first request of [client] uses it;
 /// a later or late request opens its own.
 class EarlyConnection {
-  EarlyConnection(Uri uri, {SocketOpener? open, this.maxIdle = const Duration(seconds: 8)})
-    : uri = uri.isScheme('wss') ? uri.replace(scheme: 'https') : uri,
-      _open = open ?? ((host, port) => SecureSocket.connect(host, port, timeout: const Duration(seconds: 10))) {
+  EarlyConnection(Uri uri, {SocketOpener? open, Duration maxIdle = const Duration(seconds: 8)})
+    : this._(_httpUri(uri), open, maxIdle);
+
+  EarlyConnection._(this.uri, SocketOpener? open, this.maxIdle)
+    : _open =
+          open ??
+          ((host, port) => uri.isScheme('https')
+              ? SecureSocket.connect(host, port, timeout: _timeout)
+              : Socket.connect(host, port, timeout: _timeout)) {
     // Behind a proxy HttpClient has to build the tunnel itself.
-    if (HttpClient.findProxyFromEnvironment(this.uri) != 'DIRECT') return;
-    final socket = _socket = _open(this.uri.host, this.uri.port);
+    if (HttpClient.findProxyFromEnvironment(uri) != 'DIRECT') return;
+    final socket = _socket = _open(uri.host, uri.port);
     unawaited(socket.then<void>((_) => _idle.start(), onError: (Object _) {}));
   }
+
+  static const _timeout = Duration(seconds: 10);
+
+  /// The address as HttpClient sees it, with its default port.
+  static Uri _httpUri(Uri uri) => uri.isScheme('wss')
+      ? uri.replace(scheme: 'https')
+      : uri.isScheme('ws')
+      ? uri.replace(scheme: 'http')
+      : uri;
 
   final Uri uri;
 
@@ -25,7 +40,7 @@ class EarlyConnection {
   Future<Socket>? _socket;
 
   HttpClient client() => HttpClient()
-    ..connectionTimeout = const Duration(seconds: 10)
+    ..connectionTimeout = _timeout
     ..connectionFactory = (url, proxyHost, proxyPort) async => proxyHost != null
         ? await Socket.startConnect(proxyHost, proxyPort!)
         : ConnectionTask.fromSocket(_take(url), () {});

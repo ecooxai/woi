@@ -110,6 +110,13 @@ void main() {
     expect(opened, hasLength(2));
   });
 
+  test('a plain address is opened without encryption by default', () async {
+    final early = EarlyConnection(uri);
+    final client = early.client();
+    addTearDown(() => client.close(force: true));
+    expect(await get(client, uri), greaterThan(0));
+  });
+
   test('wss addresses are opened as https on port 443', () async {
     final asked = <String>[];
     EarlyConnection(
