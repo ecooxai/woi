@@ -11,6 +11,7 @@ import '../audio/wav.dart';
 import '../auth/auth.dart';
 import '../context/context_manager.dart';
 import '../media/media_context.dart' show isMediaQuestion, isScreenQuestion, mediaCaptureCommand;
+import '../net/early_connection.dart';
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
@@ -81,8 +82,13 @@ class LiveCallException implements Exception {
   String toString() => 'gpt-live call failed${status == null ? '' : ' (HTTP $status)'}: $message';
 }
 
-Future<LiveCall> createLiveCallHttp(Uri uri, Map<String, String> headers, Map<String, Object?> body) async {
-  final http = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+Future<LiveCall> createLiveCallHttp(
+  Uri uri,
+  Map<String, String> headers,
+  Map<String, Object?> body, {
+  EarlyConnection? early,
+}) async {
+  final http = early?.client() ?? (HttpClient()..connectionTimeout = const Duration(seconds: 10));
   try {
     final req = await http.postUrl(uri);
     headers.forEach(req.headers.set);
@@ -148,7 +154,7 @@ class LiveWebRtcBackend extends VoiceBackend
   LiveWebRtcBackend({
     required this.transportFactory,
     RealtimeConnector? sideband,
-    LiveCallCreator? createCall,
+    this._createCall,
     this.delegationModelFactory,
     this.credentialsProvider,
     this.toolRunner,
@@ -167,17 +173,18 @@ class LiveWebRtcBackend extends VoiceBackend
     this.swapQuiet = const Duration(milliseconds: 1500),
     this.swapPoll = const Duration(milliseconds: 250),
     this.swapAttempts = 3,
-  }) : _connectSideband = sideband ?? _connectLiveSideband,
-       _createCall = createCall ?? createLiveCallHttp;
+  }) : _connectSideband = sideband;
 
   // Do not let the generic missed-Pong watchdog retire an otherwise active
   // live call. Native event-channel loss and reply deadlines still handle loss.
-  static Future<RealtimeSocket> _connectLiveSideband(Uri uri, Map<String, String> headers) =>
-      IoRealtimeSocket.connect(uri, headers, pingInterval: null);
+  static Future<RealtimeSocket> _connectLiveSideband(Uri uri, Map<String, String> headers, EarlyConnection? early) =>
+      IoRealtimeSocket.connect(uri, headers, pingInterval: null, client: early?.client());
 
   final LiveRtcTransportFactory transportFactory;
-  final RealtimeConnector _connectSideband;
-  final LiveCallCreator _createCall;
+
+  /// Null: the real ones, over connections opened ahead.
+  final RealtimeConnector? _connectSideband;
+  final LiveCallCreator? _createCall;
 
   /// Builds the Responses client for delegations (default: [ResponsesDelegationModel]).
   final DelegationModel Function(Credentials? creds)? delegationModelFactory;
@@ -724,6 +731,17 @@ class LiveWebRtcBackend extends VoiceBackend
         ..setMicEnabled(false)
         ..setSpeakerEnabled(false);
     }
+    final callUri = Uri.parse(usesApi ? sessionsUrl : callsUrl);
+    final createCall = _createCall, connectSideband = _connectSideband;
+    // Both hosts are reached while the offer is being made: about 0.2 s each
+    // that the first words after a wake do not have to wait.
+    final callLine = createCall == null ? EarlyConnection(callUri) : null;
+    final sideLine = connectSideband == null
+        ? EarlyConnection(Uri.parse(usesApi ? sessionsSidebandBase : sidebandBase))
+        : null;
+    Future<LiveCall> create(Map<String, Object?> body) => createCall != null
+        ? createCall(callUri, headers, body)
+        : createLiveCallHttp(callUri, headers, body, early: callLine);
     try {
       final rtcEvents = s.controlSource;
       if (rtcEvents != null) {
@@ -772,14 +790,13 @@ class LiveWebRtcBackend extends VoiceBackend
               : {'type': 'client'},
         },
       };
-      final callUri = Uri.parse(usesApi ? sessionsUrl : callsUrl);
       LiveCall call;
       try {
-        call = await _createCall(callUri, headers, request());
+        call = await create(request());
       } on LiveCallException catch (e) {
         if (!usesApi || !_refuseOptions(e)) rethrow;
         debugPrint('gpt-live: server refused ${_refusedOptions.join(', ')}; connecting without');
-        call = await _createCall(callUri, headers, request());
+        call = await create(request());
       }
       if (timed) timings.callCreate = sw.elapsed;
       s.callId = call.callId;
@@ -790,10 +807,10 @@ class LiveWebRtcBackend extends VoiceBackend
       sw = Stopwatch()..start();
       final RealtimeSocket ws;
       try {
-        final socket = await _connectSideband(
-          Uri.parse(usesApi ? '$sessionsSidebandBase/${call.callId}/attach' : '$sidebandBase/${call.callId}'),
-          headers,
-        );
+        final uri = Uri.parse(usesApi ? '$sessionsSidebandBase/${call.callId}/attach' : '$sidebandBase/${call.callId}');
+        final socket = connectSideband != null
+            ? await connectSideband(uri, headers)
+            : await _connectLiveSideband(uri, headers, sideLine);
         if (usesApi) {
           ws = s.api = LiveApiSocket(socket)
             ..startNote = note
@@ -848,6 +865,8 @@ class LiveWebRtcBackend extends VoiceBackend
       await s.close();
       rethrow;
     } finally {
+      callLine?.drop();
+      sideLine?.drop();
       if (identical(_preparing, s)) _preparing = null;
     }
   }

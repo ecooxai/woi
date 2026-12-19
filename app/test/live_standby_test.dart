@@ -639,6 +639,31 @@ void main() {
       expect(replay.ends, 0);
     });
 
+    test('the first message after a wake began when the user spoke, later ones when heard', () async {
+      final h = await _Harness.create(replay: FakeLiveReplay());
+      addTearDown(h.close);
+      await h.asleep();
+      final gate = h.configGate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      final spoke = DateTime.now();
+      h.wakeBySpeech();
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      gate.complete();
+      await waitFor(() => h.pipeline.status == SessionStatus.connected && h.server.sockets.length == 2);
+      Iterable<Message> users() => h.pipeline.conversation.messages.where((m) => m.kind == MessageKind.user);
+      h.server.sockets.last.turn('created', 'user', 100, 0, '');
+      await waitFor(() => users().length == 1);
+      expect(users().first.createdAt.difference(spoke).inMilliseconds, inInclusiveRange(0, 400));
+      h.server.sockets.last.turn('done', 'user', 100, 900, 'Hello.');
+      await waitFor(() => !users().first.streaming);
+      final second = DateTime.now();
+      h.server.sockets.last.turn('created', 'user', 2000, 0, '');
+      await waitFor(() => users().length == 2);
+      expect(users().last.createdAt.isBefore(second), isFalse);
+    });
+
     test('without a delay line on this device the wake mic closes first, as before', () async {
       final replay = FakeLiveReplay(available: false);
       final h = await _Harness.create(replay: replay);
