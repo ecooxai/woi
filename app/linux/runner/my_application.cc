@@ -134,6 +134,18 @@ static void install_x_error_handler() {
 }
 #endif
 
+// The icon of every window, read from the bundle.
+static void set_window_icon() {
+  g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe == nullptr) return;
+  g_autofree gchar* dir = g_path_get_dirname(exe);
+  g_autofree gchar* path = g_build_filename(dir, "data", "woi.png", nullptr);
+  g_autoptr(GError) error = nullptr;
+  if (!gtk_window_set_default_icon_from_file(path, &error)) {
+    g_warning("window icon: %s", error->message);
+  }
+}
+
 // Secondary windows are created by desktop_multi_window with an empty title
 // and no background colour. "woi/window" lets the viewer engine set its title
 // and toggle fullscreen (video).
@@ -466,6 +478,7 @@ static void my_application_startup(GApplication* application) {
 #ifdef GDK_WINDOWING_X11
   restore_gl_env();
 #endif
+  set_window_icon();
 }
 
 // Implements GApplication::shutdown.
