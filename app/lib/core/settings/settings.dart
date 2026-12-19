@@ -58,18 +58,14 @@ const kVoiceModels = ['gpt-live-1.2', 'gpt-live-1.1', 'gpt-live-1', 'gpt-live-1-
 
 final _numberedLive = RegExp(r'^gpt-live-(\d+)\.(\d+)$');
 
-/// gpt-live takes pictures from 1.2 on and chooses click coordinates itself
-/// (with the Codex login through [kLiveScreenModel] in the same session).
+/// gpt-live sees the screen from 1.2 on: pictures go to the selected text
+/// model inside its session, live video to gpt-live itself (API key only).
 bool liveModelSeesVideo(String model) {
   final v = _numberedLive.firstMatch(model.trim());
   if (v == null) return false;
   final major = int.parse(v[1]!), minor = int.parse(v[2]!);
   return major > 1 || major == 1 && minor >= 2;
 }
-
-/// The model that sees the screen and calls tools inside a GPT-Live session on
-/// the Codex login, where GPT-Live itself is sent no picture.
-const kLiveScreenModel = 'gpt-6-astra';
 
 /// Models that work on wss://api.openai.com/v1/realtime (§2.1).
 const kRealtimeModels = [
@@ -82,6 +78,15 @@ const kRealtimeModels = [
 ];
 
 /// Voices of the realtime WebSocket models (direct and API-key modes).
+/// Whether this desktop can be streamed without asking: X11 gives the screen
+/// directly, Wayland shows a picker for every session. Tests set it.
+bool screenVideoSupported =
+    Platform.isLinux &&
+    (Platform.environment['WAYLAND_DISPLAY'] ?? '').isEmpty &&
+    (Platform.environment['DISPLAY'] ?? '').isNotEmpty;
+
+/// Voices of the realtime models, and of GPT-Live sessions opened with an API
+/// key (which may not use [kLiveVoices]: "Session access denied").
 const kVoices = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 
 /// v3 voices accepted by gpt-live (§3.1). Realtime voices (marin, alloy...)
@@ -160,6 +165,7 @@ class AppSettings {
     this.useLunaPointer = true,
     this.screenshotDelayMs = 1200,
     this.autoScreenshot = true,
+    this.liveScreenVideo = true,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = 80,
     this.assistantKeepAliveSeconds = 120,
@@ -235,6 +241,16 @@ class AppSettings {
   bool get lunaPointerActive => useLunaPointer && !liveModelClicks;
   final int screenshotDelayMs;
   final bool autoScreenshot;
+
+  /// Desktop: GPT-Live 1.2 watches the screen as live video. The ChatGPT login
+  /// does not pass video on, so this opens the session with the saved API key.
+  final bool liveScreenVideo;
+
+  /// GPT-Live sessions are opened with, and billed to, the saved API key.
+  bool get liveUsesApiKey =>
+      screenVideoSupported && liveModelClicks && liveScreenVideo && autoScreenshot && apiKey.trim().isNotEmpty;
+
+  bool get _usesLiveVoice => backendMode == BackendMode.gptLive && !liveUsesApiKey;
 
   /// Screenshots sent to the model: fraction of the screen's physical
   /// pixels (0.25-1, never upscaled) and JPEG quality (50-100).
@@ -337,10 +353,10 @@ class AppSettings {
   final List<String> knownModels;
 
   /// The voice used by the current backend mode.
-  String get activeVoice => backendMode == BackendMode.gptLive ? liveVoice : voice;
+  String get activeVoice => _usesLiveVoice ? liveVoice : voice;
 
   /// Voices the current backend mode accepts.
-  List<String> get voiceChoices => backendMode == BackendMode.gptLive ? kLiveVoices : kVoices;
+  List<String> get voiceChoices => _usesLiveVoice ? kLiveVoices : kVoices;
 
   AuthMode get authMode => backendMode.authMode;
 
@@ -396,7 +412,7 @@ class AppSettings {
       final family = audioModelFamily == AudioModelFamily.live ? 'gpt-live' : 'realtime';
       throw ArgumentError.value(selected, 'voice', 'This voice is not supported by $family audio models.');
     }
-    return audioModelFamily == AudioModelFamily.live ? copyWith(liveVoice: value) : copyWith(voice: value);
+    return _usesLiveVoice ? copyWith(liveVoice: value) : copyWith(voice: value);
   }
 
   AppSettings copyWith({
@@ -417,6 +433,7 @@ class AppSettings {
     bool? useLunaPointer,
     int? screenshotDelayMs,
     bool? autoScreenshot,
+    bool? liveScreenVideo,
     double? screenshotScale,
     int? screenshotJpegQuality,
     int? assistantKeepAliveSeconds,
@@ -464,6 +481,7 @@ class AppSettings {
     useLunaPointer: useLunaPointer ?? this.useLunaPointer,
     screenshotDelayMs: screenshotDelayMs ?? this.screenshotDelayMs,
     autoScreenshot: autoScreenshot ?? this.autoScreenshot,
+    liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
     assistantKeepAliveSeconds: assistantKeepAliveSeconds ?? this.assistantKeepAliveSeconds,
@@ -505,7 +523,11 @@ class AppSettings {
       o.voice != voice ||
       o.liveVoice != liveVoice ||
       (backendMode == BackendMode.gptLive
-          ? liveModelSeesVideo(voiceModel) && o.liveEagerness != liveEagerness
+          ? liveModelSeesVideo(voiceModel) &&
+                (o.liveEagerness != liveEagerness ||
+                    o.delegateModel != delegateModel ||
+                    o.liveUsesApiKey != liveUsesApiKey ||
+                    (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
 
   Map<String, Object?> toJson() => {
@@ -526,6 +548,7 @@ class AppSettings {
     'useLunaPointer': useLunaPointer,
     'screenshotDelayMs': screenshotDelayMs,
     'autoScreenshot': autoScreenshot,
+    'liveScreenVideo': liveScreenVideo,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
     'assistantKeepAliveSeconds': assistantKeepAliveSeconds,
@@ -597,6 +620,7 @@ class AppSettings {
       useLunaPointer: b('useLunaPointer', d.useLunaPointer),
       screenshotDelayMs: i('screenshotDelayMs', d.screenshotDelayMs).clamp(0, 10000),
       autoScreenshot: b('autoScreenshot', d.autoScreenshot),
+      liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),

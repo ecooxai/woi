@@ -420,6 +420,20 @@ class _SettingsViewState extends State<SettingsView> {
         (w) => _switch(w, _s.autoScreenshot, (v) => _apply(_s.copyWith(autoScreenshot: v))),
         keywords: 'screen screenshot capture when I speak',
       ),
+      if (screenVideoSupported)
+        _Item(
+          'Live screen video',
+          '',
+          detail: _s.apiKey.trim().isEmpty
+              ? 'GPT-Live 1.2 sees your screen as video and replies sooner. Needs an API key (Backend: API).'
+              : 'GPT-Live 1.2 sees your screen as video and replies sooner. Uses your API key, about \$0.07 a minute.',
+          (w) => _switch(
+            w,
+            _s.liveScreenVideo && _s.apiKey.trim().isNotEmpty,
+            _s.apiKey.trim().isEmpty ? null : (v) => _apply(_s.copyWith(liveScreenVideo: v)),
+          ),
+          keywords: 'desktop stream video share gpt-live api key fast',
+        ),
       _Item(
         'Confirm shell commands',
         '',
@@ -1340,7 +1354,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   Widget _voices() {
     const quick = ['marin', 'echo'];
-    final live = _s.audioModelFamily == AudioModelFamily.live;
+    final live = identical(_s.voiceChoices, kLiveVoices);
     final more = <String>{..._s.voiceChoices, _s.activeVoice}.where((v) => live || !quick.contains(v)).toList();
     String? unavailable(String v) => _s.voiceChoices.contains(v) ? null : 'Unavailable for this audio model.';
     return Column(

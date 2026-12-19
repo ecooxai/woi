@@ -375,7 +375,7 @@ class AppActions {
         final choice =
             s.voiceChoices.where((x) => x == lv).firstOrNull ?? s.voiceChoices.where((x) => lv.contains(x)).firstOrNull;
         if (choice == null) throw AppActionError('unknown voice "$v"; choices: ${s.voiceChoices.join(', ')}');
-        next = s.backendMode == BackendMode.gptLive ? s.copyWith(liveVoice: choice) : s.copyWith(voice: choice);
+        next = s.withActiveVoice(choice);
         done = 'voice $choice';
       case 'voice_model' || 'model':
         final norm = lv.replaceAll(' ', '-');
@@ -445,6 +445,11 @@ class AppActions {
         if (n == null || n > 100) throw AppActionError('usage guard must be a percent (0 = off)');
         next = s.copyWith(usageGuardPercent: n);
         done = n == 0 ? 'usage guard off' : 'background work uses gpt-6-luna below $n% usage left';
+      case 'live_screen_video' || 'screen_video':
+        final on = _onOff(lv, 'live_screen_video');
+        next = s.copyWith(liveScreenVideo: on);
+        done =
+            'live screen video ${on ? 'on' : 'off'}${on && s.apiKey.trim().isEmpty ? ' (needs a saved API key)' : ''}';
       case 'auto_screenshot' || 'screenshots' || 'screenshot':
         final on = _onOff(lv, 'auto_screenshot');
         next = s.copyWith(autoScreenshot: on);
@@ -541,7 +546,7 @@ class AppActions {
       default:
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
-          'edit_apply_delay, echo_cancellation, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, screenshot_delay, reply_delay, idle_standby, '
+          'edit_apply_delay, echo_cancellation, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screenshot_delay, reply_delay, idle_standby, '
           'use_luna_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );

@@ -16,8 +16,8 @@ import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
 import '../responses/reasoning.dart';
-import '../settings/settings.dart'
-    show kLiveScreenModel, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
+import '../../tools/pointer_tools.dart' show withImageWidth;
+import '../settings/settings.dart' show kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
 import 'context_sync.dart';
 import 'delegation_executor.dart';
@@ -61,6 +61,27 @@ String buildLiveReferenceReplyCue(WrittenResponse result) {
   return 'The answer to the current question is ready in the written reply. Its details are not included in '
       'this live context. Tell the user once that the answer is ready. Do not invent details or start another action.';
 }
+
+// ---------------------------------------------------------- screen as video
+
+/// Added to GPT-Live's instructions in a session that gets the screen as video.
+const kLiveScreenVideoNote = '''
+You now see the user's screen yourself, as live video. This replaces the rule above about delegating every question on
+what is on the screen: answer those directly from the newest frames, at once. Do not announce or mention the video.
+Still delegate at once: every click, pointer move, scroll, typing or key press, small text you cannot read for certain,
+and everything else your backend does. Seeing the screen does not let you act on it: a request to click or type that you
+do not delegate is simply not done. Earlier frames are history; never guess a detail you cannot see.''';
+
+/// Added for the text model in the same session, which gets sampled frames.
+const kLiveScreenFramesNote =
+    'Video frames of the screen may also arrive, often smaller than the screenshots. Read points from the newest '
+    'screenshot where you can, and give image_width with every point: the width in pixels of the very image you read it '
+    "from. Act on the user's newest request only, also when it interrupted an answer. A request to click, type or scroll "
+    'is done only by calling the tool, again each time it is asked for, never by describing the screen.';
+
+const _kScreenVideoLost =
+    'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
+    "screen. Don't announce this change.";
 
 // ------------------------------------------------------------- call creation
 
@@ -149,6 +170,10 @@ class LiveConnectTimings {
 ///   ([LiveApiSocket]) with the same login: a Responses model inside the
 ///   session gets the pictures, chooses click points and calls the app's
 ///   tools, which the same [DelegationExecutor] runs.
+/// * With [sessionCredentials] (an API key) that session is opened on the
+///   public API instead: replies start about 0.4 s sooner and GPT-Live sees a
+///   video track, which the login silently drops. A refused key falls back to
+///   the login.
 class LiveWebRtcBackend extends VoiceBackend
     implements ManagedAudioBackend, ReplayableAudioBackend, LiveContextSync, PinnedNoteSync, ContextImageSink {
   LiveWebRtcBackend({
@@ -164,6 +189,10 @@ class LiveWebRtcBackend extends VoiceBackend
     this.sidebandBase = 'wss://api.openai.com/v1/live',
     this.sessionsUrl = 'https://chatgpt.com/backend-api/codex/live/sessions',
     this.sessionsSidebandBase = 'wss://api.openai.com/v1/live/sessions',
+    this.keySessionsUrl = 'https://api.openai.com/v1/live/sessions',
+    this.sessionCredentials,
+    this.sessionVoice = 'marin',
+    this.sessionModel = 'gpt-6-luna',
     this.sessionStartTimeout = const Duration(seconds: 15),
     this.delegationFastModel = 'gpt-6-luna',
     this.delegationReasoningEffort = 'medium',
@@ -204,6 +233,21 @@ class LiveWebRtcBackend extends VoiceBackend
   final String sidebandBase;
   final String sessionsUrl;
   final String sessionsSidebandBase;
+  final String keySessionsUrl;
+
+  /// API key for GPT-Live 1.2 sessions; null keeps them on the login.
+  final Future<Credentials?> Function()? sessionCredentials;
+
+  /// Voice of a session opened with the API key, which may not use the
+  /// [kLiveVoices] of the login.
+  final String sessionVoice;
+
+  /// The user's text model: sees the screenshots and calls the tools inside a
+  /// GPT-Live 1.2 session.
+  final String sessionModel;
+
+  /// A key the server refused, so a reconnect does not ask again at once.
+  static ({String key, DateTime until})? _refusedKey;
   final Duration sessionStartTimeout;
   final String delegationFastModel;
 
@@ -579,7 +623,8 @@ class LiveWebRtcBackend extends VoiceBackend
     s.rtc.setMicEnabled(_inputEnabled);
     debugPrint(
       'gpt-live connected: ${s.model} voice=${s.voice} call=${s.callId} $timings '
-      'eagerness=${s.eagerness ?? '-'} via ${s.rtc.description}',
+      'eagerness=${s.eagerness ?? '-'} login=${s.byKey ? 'api-key' : 'chatgpt'} '
+      'screen-video=${s.screen != null} via ${s.rtc.description}',
     );
 
     final api = liveModelSeesVideo(config.model);
@@ -597,11 +642,12 @@ class LiveWebRtcBackend extends VoiceBackend
       contextNote: _delegationNote,
       environment: () => config.environment,
       pinnedNote: () => _pinnedNote,
-      fastModel: api ? kLiveScreenModel : delegationFastModel,
+      fastModel: api ? sessionModel : delegationFastModel,
       reasoningEffort: delegationReasoningEffort,
       reasoningEffortProvider: delegationReasoningEffortProvider,
       speculativeCapture: !config.phone,
       directControl: api,
+      heard: () => _session?.api?.heard,
       lookAfterInput: lookAfterInput,
     );
     _offerPictures();
@@ -681,6 +727,9 @@ class LiveWebRtcBackend extends VoiceBackend
   static const _eagernessOption = 'speech_eagerness';
   static const _tierOption = 'service_tier';
 
+  /// Choosing a point or a key needs no long thinking; the click should be instant.
+  static const _effort = 'low';
+
   /// Whether a rejected call is worth one more try without the options that
   /// only make replies faster: the one the error names, else all of them.
   bool _refuseOptions(LiveCallException e) {
@@ -690,6 +739,24 @@ class LiveWebRtcBackend extends VoiceBackend
     final named = left.where(e.message.contains);
     _refusedOptions.addAll(named.isEmpty ? left : named.toList());
     return true;
+  }
+
+  /// No option can help: the key itself is not accepted or has no credit.
+  static bool _refusesKey(_LiveSession s, LiveCallException e) =>
+      s.byKey && const {401, 402, 403, 404, 429}.contains(e.status);
+
+  /// Streams the screen to the live call [s]. Only the call the user hears
+  /// gets it; closing the call ends the capture.
+  void _shareScreen(_LiveSession s) {
+    final screen = s.screen;
+    if (screen == null) return;
+    unawaited(() async {
+      final on = await screen.shareScreen(true);
+      await s.started.future;
+      if (!on && s.screen != null && !_closed && !s.closed && identical(_session, s)) {
+        _appendContext(_kScreenVideoLost, channel: 'developer');
+      }
+    }());
   }
 
   /// Creates a call (offer → call → answer → sideband → session.started).
@@ -716,7 +783,7 @@ class LiveWebRtcBackend extends VoiceBackend
     // Forward explicit custom model IDs. The provider can reject them visibly;
     // silently using another model would misrepresent the user's selection.
     final usesApi = liveModelSeesVideo(model);
-    final headers = creds.headers(live: !usesApi);
+    var headers = creds.headers(live: !usesApi);
     if (_closed) throw StateError('Live backend is closed');
     final s = _LiveSession(transportFactory(), model, voice, usesApi: usesApi);
     _sessions.add(s);
@@ -731,11 +798,22 @@ class LiveWebRtcBackend extends VoiceBackend
         ..setMicEnabled(false)
         ..setSpeakerEnabled(false);
     }
-    final callUri = Uri.parse(usesApi ? sessionsUrl : callsUrl);
+    var callUri = Uri.parse(usesApi ? sessionsUrl : callsUrl);
+    if (usesApi && sessionCredentials != null) {
+      final key = await sessionCredentials!();
+      final refused = _refusedKey;
+      final skip = refused != null && refused.key == key?.bearerToken && DateTime.now().isBefore(refused.until);
+      if (key != null && !skip) {
+        s.byKey = true;
+        s.voice = sessionVoice;
+        callUri = Uri.parse(keySessionsUrl);
+        headers = key.headers();
+      }
+    }
     final createCall = _createCall, connectSideband = _connectSideband;
     // Both hosts are reached while the offer is being made: about 0.2 s each
     // that the first words after a wake do not have to wait.
-    final callLine = createCall == null ? EarlyConnection(callUri) : null;
+    var callLine = createCall == null ? EarlyConnection(callUri) : null;
     final sideLine = connectSideband == null
         ? EarlyConnection(Uri.parse(usesApi ? sessionsSidebandBase : sidebandBase))
         : null;
@@ -760,43 +838,88 @@ class LiveWebRtcBackend extends VoiceBackend
       final offer = await s.rtc.createOffer();
       if (_closed || s.closed || s.connectionLost) throw LiveCallException('live session closed while preparing offer');
       if (timed) timings.offer = sw.elapsed;
+      final rtc = s.rtc;
+      if (s.byKey && rtc is LiveRtcScreenVideo && (rtc as LiveRtcScreenVideo).offersScreenVideo) {
+        s.screen = rtc as LiveRtcScreenVideo;
+        // The capture opens while the server answers.
+        if (activate) _shareScreen(s);
+      }
       sw = Stopwatch()..start();
       final note = _pinnedNote;
       Map<String, Object?> request() => {
         if (usesApi) 'transport': {'type': 'webrtc', 'sdp': offer} else 'sdp': offer,
         'session': {
           'model': model,
-          'instructions': instructions,
+          'instructions': s.screen == null ? instructions : '$instructions\n\n$kLiveScreenVideoNote',
           'audio': {
-            'output': {'voice': voice},
+            'output': {'voice': s.voice},
           },
           if (usesApi && !_refusedOptions.contains(_eagernessOption)) _eagernessOption: speechEagerness,
           'delegation': usesApi
               ? {
                   'type': 'responses',
                   'responses': {
-                    'model': kLiveScreenModel,
-                    // Choosing a point or a key needs no long thinking; the click should be instant.
-                    'reasoning': ?textReasoning(kLiveScreenModel, 'low'),
-                    if (!_refusedOptions.contains(_tierOption)) _tierOption: 'priority',
-                    'instructions': DelegationExecutor.sessionInstructions(
-                      environment: config.environment,
-                      pinnedNote: note,
-                      memory: _delegationNote(),
+                    'model': sessionModel,
+                    'reasoning': ?textReasoning(
+                      sessionModel,
+                      reasoningEffortChoices(sessionModel).contains(_effort) ? _effort : null,
                     ),
-                    'tools': [for (final t in _sessionTools(config)) t.toJson()],
+                    if (!_refusedOptions.contains(_tierOption)) _tierOption: 'priority',
+                    'instructions': [
+                      DelegationExecutor.sessionInstructions(
+                        environment: config.environment,
+                        pinnedNote: note,
+                        memory: _delegationNote(),
+                      ),
+                      if (s.screen != null) kLiveScreenFramesNote,
+                    ].join('\n\n'),
+                    'tools': [
+                      for (final t in _sessionTools(config)) (s.screen == null ? t : withImageWidth(t)).toJson(),
+                    ],
                   },
                 }
               : {'type': 'client'},
         },
       };
+      Future<LiveCall> createWithRetry() async {
+        try {
+          return await create(request());
+        } on LiveCallException catch (e) {
+          if (!usesApi || _refusesKey(s, e) || !_refuseOptions(e)) rethrow;
+          debugPrint('gpt-live: server refused ${_refusedOptions.join(', ')}; connecting without');
+          return create(request());
+        }
+      }
+
       LiveCall call;
       try {
-        call = await create(request());
+        call = await createWithRetry();
       } on LiveCallException catch (e) {
-        if (!usesApi || !_refuseOptions(e)) rethrow;
-        debugPrint('gpt-live: server refused ${_refusedOptions.join(', ')}; connecting without');
-        call = await create(request());
+        final status = e.status;
+        if (!s.byKey || status == null || status < 400 || status >= 500) rethrow;
+        // The same offer goes to the login, which hears but sees no video.
+        _refusedKey = (
+          key: headers['Authorization']!.substring('Bearer '.length),
+          until: DateTime.now().add(const Duration(minutes: 10)),
+        );
+        _refusedOptions.clear();
+        s.byKey = false;
+        s.voice = voice;
+        if (s.screen case final screen?) unawaited(screen.shareScreen(false));
+        s.screen = null;
+        callLine?.drop();
+        callUri = Uri.parse(sessionsUrl);
+        headers = creds.headers();
+        callLine = createCall == null ? EarlyConnection(callUri) : null;
+        debugPrint('gpt-live: API key refused: $e');
+        _emit(
+          BackendError(
+            'The saved API key could not open GPT-Live (HTTP $status). Using the ChatGPT login, without live screen '
+            'video.',
+            code: 'live_key_refused',
+          ),
+        );
+        call = await createWithRetry();
       }
       if (timed) timings.callCreate = sw.elapsed;
       s.callId = call.callId;
@@ -1196,6 +1319,7 @@ class LiveWebRtcBackend extends VoiceBackend
       ..setMicEnabled(_inputEnabled);
     debugPrint('gpt-live: compacted context, switched call ${old?.callId} -> ${next.callId}');
     if (old != null) unawaited(old.close());
+    _shareScreen(next);
     _picturesOfferedAt = null;
     _offerPictures();
   }
@@ -2171,11 +2295,17 @@ class _LiveSession {
   final LiveRtcEventSource? controlSource;
   final LiveRtcTransport rtc;
   final String model;
-  final String voice;
+  String voice;
 
   /// Uses the `live/sessions` protocol ([api] once its sideband is open).
   final bool usesApi;
   LiveApiSocket? api;
+
+  /// Opened with the API key instead of the login.
+  bool byKey = false;
+
+  /// Set when this call has a video line for the screen that the server uses.
+  LiveRtcScreenVideo? screen;
   RealtimeSocket? ws;
   LiveContextDeliveryQueue? contextDelivery;
   final delegationIds = <String>{};

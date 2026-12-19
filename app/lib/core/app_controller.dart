@@ -460,6 +460,8 @@ class AppController extends ChangeNotifier {
     final BackendSelection sel;
     if (_settings.backendMode == BackendMode.gptLive &&
         _settings.fallbackToDirectOnLimit &&
+        // The login's limit does not count for sessions on the API key.
+        !_settings.liveUsesApiKey &&
         limit != null &&
         limit.activeAt(DateTime.now(), seenAt: _liveLimitSeen)) {
       // gpt-live is out of quota: Direct realtime until the limit resets.

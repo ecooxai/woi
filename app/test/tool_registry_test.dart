@@ -8,6 +8,7 @@ import 'package:woi/core/settings/settings.dart';
 import 'package:woi/core/voice/voice_backend.dart';
 import 'package:woi/platform/media_viewer.dart';
 import 'package:woi/platform/screen_capture.dart';
+import 'package:woi/tools/pointer_tools.dart';
 import 'package:woi/tools/builtin_tools.dart';
 import 'package:woi/tools/tool_registry.dart';
 
@@ -202,6 +203,32 @@ void main() {
         expect(decode(o)['screen_xy'], [200, 100]);
       },
     );
+
+    test('points read from a smaller video frame land on the same spot', () async {
+      // FakeScreen: 1280x720 image of a 2560x1440 screen.
+      await registry.dispatch('take_screenshot', '{}');
+      Future<Object?> click(String args) async => decode(await registry.dispatch('click_screen', args))['screen_xy'];
+      expect(await click('{"x":320,"y":180,"image_width":640}'), [1280, 720]);
+      expect(await click('{"x":640,"y":360,"image_width":1280}'), [1280, 720]);
+      // Filler, and a point outside the named image, say nothing about scale.
+      expect(await click('{"x":640,"y":360,"image_width":0}'), [1280, 720]);
+      expect(await click('{"x":640,"y":360,"image_width":576}'), [1280, 720]);
+      // The centre in screenshot pixels under the width of a video frame.
+      expect(await click('{"x":640,"y":360,"position":"center","image_width":1152}'), [1280, 720]);
+      expect(await click('{"x":576,"y":324,"position":"center","image_width":1152}'), [1280, 720]);
+      final path = {
+        'points': [
+          {'x': 10, 'y': 20},
+          {'x': 100, 'y': 200},
+        ],
+        'image_width': 640,
+      };
+      expect(pointsInShot(path, env.lastScreenshot)['points'], [
+        {'x': 20, 'y': 40},
+        {'x': 200, 'y': 400},
+      ]);
+      expect(pointsInShot({'direction': 'down', 'distance': 50, 'image_width': 640}, env.lastScreenshot)['distance'], 100);
+    });
 
     test('take_screenshot uses the screenshot settings; click_screen maps at scale 0.5', () async {
       // A 1080x2400 phone at 50 % / JPEG 80.
