@@ -36,6 +36,10 @@ Previous state: `agent/archive/continue-faster-live-actions-20261219.md`. Built 
 - APK build 189 s at da1a1e3, CPU average 59 %, least free RAM 19.9 GB; version 0.22.8 and signature checked.
 - Linux build 166 s. Secret scan: only the known strings in libffmpeg and the bundled codex, identical to 0.22.7; in the APK
   only libffmpeg.
+- Installed and restarted on :0. The app is now set to Direct mode (gpt-realtime-2.1), changed in Settings during this
+  task: it connected in 0.9 s and took a turn. GPT-Live in 0.22.8 was therefore seen only in the trial, not on :0.
+- A reply is held for the transcript only after an interruption, a very short utterance or possible echo; none of the
+  23 GPT-Live turns in the 0.22.7 log were.
 
 ## Outstanding
 - The first reply after a wake still waits for connecting (about 2.3 s) and the catch-up. Raising "standby" in
