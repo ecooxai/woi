@@ -241,6 +241,33 @@ class _VoiceLabel extends StatelessWidget {
 String _time(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+/// Date and time with seconds, shown when a message or tool call is opened.
+String exactTime(DateTime t) {
+  final l = t.toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${l.year}-${two(l.month)}-${two(l.day)} '
+      '${two(l.hour)}:${two(l.minute)}:${two(l.second)}';
+}
+
+/// Rebuilds its child open or closed on each tap. Text selection, links and
+/// buttons inside keep their own gestures.
+class _TapToOpen extends StatefulWidget {
+  const _TapToOpen({required this.builder});
+  final Widget Function(BuildContext context, bool open, VoidCallback toggle)
+  builder;
+
+  @override
+  State<_TapToOpen> createState() => _TapToOpenState();
+}
+
+class _TapToOpenState extends State<_TapToOpen> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _open, () => setState(() => _open = !_open));
+}
+
 class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.message,
@@ -259,7 +286,9 @@ class _Bubble extends StatelessWidget {
   final PlatformUrlOpener? urlOpener;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _TapToOpen(builder: _build);
+
+  Widget _build(BuildContext context, bool open, VoidCallback toggle) {
     final m = message;
     final accent = isUser ? _userBubbleAccent : _assistantBubbleAccent;
     final imageJob = m.meta['type'] == 'image_generation';
@@ -362,28 +391,44 @@ class _Bubble extends StatelessWidget {
                   icon: Icons.content_cut,
                   dense: true,
                 ),
-              Text(
-                _time(m.createdAt),
-                style: body(11, color: _bubblePalette.textFaint),
-              ),
+              if (!open)
+                Text(
+                  _time(m.createdAt),
+                  style: body(11, color: _bubblePalette.textFaint),
+                ),
             ],
+          ),
+        ],
+        if (open) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Started ${exactTime(m.createdAt)}',
+            key: ValueKey('message-started-${m.id}'),
+            style: body(
+              11,
+              color: _bubblePalette.textDim,
+            ).copyWith(fontFeatures: kTabular),
           ),
         ],
       ],
     );
 
-    final box = Container(
-      key: ValueKey('message-bubble-${m.id}'),
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        color: isUser ? Colors.white : _assistantBubbleFill,
-        border: Border.all(
-          color: isUser ? _bubblePalette.stroke : const Color(0xFFD9E7D4),
+    final box = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: toggle,
+      child: Container(
+        key: ValueKey('message-bubble-${m.id}'),
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          color: isUser ? Colors.white : _assistantBubbleFill,
+          border: Border.all(
+            color: isUser ? _bubblePalette.stroke : const Color(0xFFD9E7D4),
+          ),
         ),
+        child: content,
       ),
-      child: content,
     );
     // Only live (or just finished) messages change size; old ones skip the
     // AnimatedSize render object and its animation controller.
@@ -1591,7 +1636,24 @@ class _ToolDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final children = <Widget>[];
+    final finished = info.finishedAt;
+    final running =
+        info.status == ToolStatus.pending ||
+        info.status == ToolStatus.awaitingApproval ||
+        info.status == ToolStatus.running;
+    final children = <Widget>[
+      Text(
+        'Started   ${exactTime(info.startedAt)}\n'
+        'Finished  ${finished != null
+            ? exactTime(finished)
+            : running
+            ? 'not yet'
+            : 'not recorded'}',
+        key: ValueKey('tool-times-${info.callId}'),
+        style: mono(11.5, color: WoiColors.textDim),
+      ),
+      const SizedBox(height: 8),
+    ];
     final err = result['error'];
     switch (info.name) {
       case 'run_bash':

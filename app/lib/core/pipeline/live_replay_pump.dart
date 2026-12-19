@@ -112,7 +112,9 @@ class LiveReplayPump {
   Future<void> _checkCaughtUp() async {
     try {
       if (await replay.push(Uint8List(0)) >= 0 || _ended || _timer == null) return;
-      debugPrint('live replay: caught up after ${_clock.elapsedMilliseconds} ms');
+      debugPrint(
+        'live replay: caught up after ${_clock.elapsedMilliseconds} ms t=${DateTime.now().millisecondsSinceEpoch}',
+      );
     } catch (e) {
       debugPrint('live replay: state unknown: $e');
     }

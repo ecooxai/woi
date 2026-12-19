@@ -261,6 +261,7 @@ static void TestNoisyRoom() {
 
 // Echo cancelling blanks some frames, which hides the noise of the room.
 static void TestBlankedFrames() {
+  for (bool faster : {false, true})
   for (double noise : {60.0, 150.0, 300.0}) {
     auto room = [noise](double seconds) {
       Samples s = Noise(24000, seconds, noise);
@@ -269,7 +270,7 @@ static void TestBlankedFrames() {
       }
       return s;
     };
-    woi::ReplayLine line;
+    woi::ReplayLine line(faster);
     line.Begin();
     Samples rec = room(0.5);
     Add(&rec, Tone(24000, 4, 9000));
@@ -283,9 +284,11 @@ static void TestBlankedFrames() {
       if (Rms(Run(&line, Samples(at, at + 240), 24000), 0, 240) > 2500) ++loud;
       ++frames;
     }
-    std::printf("blanked noise %.0f: caught up after %d0 ms\n", noise, frames);
-    CHECK(loud == 400);
-    CHECK(frames < 560);
+    std::printf("blanked noise %.0f%s: speech %d0 ms, caught up after %d0 ms\n",
+                noise, faster ? " faster" : "", loud, frames);
+    // Nothing is cut: 4 s as they are, or about 1.7 times as fast.
+    CHECK(faster ? loud >= 225 && loud <= 250 : loud == 400);
+    CHECK(frames < (faster ? 400 : 560));
   }
 }
 

@@ -871,13 +871,19 @@ class TurnPipeline extends ChangeNotifier {
 
   void _wake(String why) {
     if (!_standby || _disposed) return;
-    debugPrint('voice: waking from standby ($why)');
+    final now = DateTime.now();
+    _wokeAt = why == 'speech' ? now : null;
+    debugPrint('voice: waking from standby ($why) t=${now.millisecondsSinceEpoch}');
     // A retry follows a failed connect: the recording goes on until then.
     _waking = maxAutoReconnects > 0;
     unawaited(_connect(allowFallback: true).whenComplete(() => _waking = false).then((_) => _retryIfFailed()));
   }
 
   bool _waking = false;
+
+  /// When speech ended the standby; the first turn began then, although the
+  /// server hears it only after the connect.
+  DateTime? _wokeAt;
 
   void _leaveStandby() {
     _standby = false;
@@ -2502,9 +2508,15 @@ class TurnPipeline extends ChangeNotifier {
     // A known item id continues that turn (the backend saw one turn across a
     // pause): keep one message with one clip and one screenshot.
     final resumed = itemId == null ? null : _userByItem[itemId];
+    final flushedAt = _flushedAt, wokeAt = _wokeAt;
+    _wokeAt = null;
+    // Words that only come well into the recording are not those that woke it.
+    final spokenAt = wokeAt != null && flushedAt != null && now.difference(flushedAt) < const Duration(seconds: 3)
+        ? wokeAt
+        : now;
     final msg = resumed != null && _conv.messages.contains(resumed)
         ? resumed
-        : Message(kind: MessageKind.user, streaming: true);
+        : Message(kind: MessageKind.user, streaming: true, createdAt: spokenAt);
     if (identical(msg, resumed)) {
       msg.streaming = true;
       final prev = _lastUtteranceId == msg.id ? _lastUtterancePcm : null;
@@ -2516,7 +2528,6 @@ class TurnPipeline extends ChangeNotifier {
       _awaitingTranscript.add(msg);
       _addMessage(msg);
     }
-    final flushedAt = _flushedAt;
     final freshFlush = flushedAt != null && now.difference(flushedAt) < const Duration(seconds: 10);
     final flushed = _flushedClip;
     _flushedClip = null;

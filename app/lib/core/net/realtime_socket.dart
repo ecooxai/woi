@@ -34,9 +34,10 @@ class IoRealtimeSocket implements RealtimeSocket {
     Map<String, String> headers, {
     Duration timeout = const Duration(seconds: 15),
     Duration? pingInterval = const Duration(seconds: 20),
+    HttpClient? client,
   }) async {
     final sw = Stopwatch()..start();
-    final ws = await WebSocket.connect(uri.toString(), headers: headers).timeout(timeout);
+    final ws = await WebSocket.connect(uri.toString(), headers: headers, customClient: client).timeout(timeout);
     debugPrint('[realtime] connect phase: dns+tcp+tls+ws upgrade ${sw.elapsedMilliseconds} ms');
     ws.pingInterval = pingInterval;
     return IoRealtimeSocket._(ws);
