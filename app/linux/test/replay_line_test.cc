@@ -1,0 +1,284 @@
+// Standalone test of linux/runner/replay_line.h. From app/:
+//   g++ -std=c++14 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined linux/test/replay_line_test.cc -o /tmp/replay_line_test && /tmp/replay_line_test
+// For data races, build once more with -fsanitize=thread instead.
+#include "../runner/replay_line.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+using Samples = std::vector<float>;
+
+#define CHECK(x)                                              \
+  do {                                                        \
+    if (!(x)) {                                               \
+      std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); \
+      std::exit(1);                                           \
+    }                                                         \
+  } while (0)
+
+static int Push(woi::ReplayLine* line, const Samples& s) {
+  std::vector<uint8_t> bytes;
+  for (float v : s) {
+    const auto u = static_cast<uint16_t>(static_cast<int16_t>(v));
+    bytes.push_back(static_cast<uint8_t>(u & 0xff));
+    bytes.push_back(static_cast<uint8_t>(u >> 8));
+  }
+  return line->Push(bytes.data(), bytes.size());
+}
+
+// Loud ramp: every sample is unique and at least 1000.
+static Samples Ramp(int from, int n) {
+  Samples s;
+  for (int i = 0; i < n; ++i) s.push_back(static_cast<float>(from + i));
+  return s;
+}
+
+static Samples Tone(int rate, double seconds, double amp, double hz = 200) {
+  Samples s;
+  for (int i = 0; i < static_cast<int>(rate * seconds); ++i) {
+    s.push_back(static_cast<float>(
+        std::lround(amp * std::sin(2 * M_PI * hz * i / rate))));
+  }
+  return s;
+}
+
+static void Add(Samples* to, const Samples& s) {
+  to->insert(to->end(), s.begin(), s.end());
+}
+
+// Feeds `live` in 10 ms frames; returns what is sent.
+static Samples Run(woi::ReplayLine* line, Samples live, int rate) {
+  const size_t n = static_cast<size_t>(rate / 100);
+  for (size_t i = 0; i + n <= live.size(); i += n) line->Process(&live[i], n);
+  return live;
+}
+
+static bool Silent(const Samples& s) {
+  for (float v : s) {
+    if (v != 0) return false;
+  }
+  return true;
+}
+
+static float MaxStep(const Samples& s) {
+  float m = 0;
+  for (size_t i = 1; i < s.size(); ++i) m = std::max(m, std::fabs(s[i] - s[i - 1]));
+  return m;
+}
+
+static double Rms(const Samples& s, size_t from, size_t n) {
+  double sum = 0;
+  for (size_t i = from; i < from + n; ++i) sum += s[i] * s[i];
+  return std::sqrt(sum / static_cast<double>(n));
+}
+
+static void TestOrder() {
+  woi::ReplayLine line;
+  CHECK(Push(&line, Ramp(1000, 10)) == -1);
+  Samples live = Ramp(9000, 480);
+  CHECK(Run(&line, live, 24000) == live);  // passthrough before Begin
+
+  line.Begin();
+  CHECK(Push(&line, Ramp(1000, 1001)) == 0);  // not a whole number of frames
+  CHECK(Push(&line, Ramp(2001, 1399)) == 0);
+  CHECK(Silent(Run(&line, Ramp(3400, 2400), 24000)));  // hold
+  CHECK(Push(&line, {}) == 100);
+  line.Handover(-1);
+  CHECK(Push(&line, {}) == 0);
+  CHECK(Silent(Run(&line, Ramp(5800, 240), 24000)));  // still hold
+  line.Play();
+  const Samples out = Run(&line, Ramp(6040, 7200), 24000);
+  CHECK(out == Ramp(1000, 7200));  // no gap, no duplicate, in order
+  CHECK(line.active());
+  line.End();
+  CHECK(!line.active());
+  live = Ramp(4000, 480);
+  CHECK(Run(&line, live, 24000) == live);
+  CHECK(Push(&line, {}) == -1);
+}
+
+static void TestKeepMs() {
+  for (int keep : {0, 30, 1000}) {
+    woi::ReplayLine line;
+    line.Begin();
+    Push(&line, Ramp(1000, 2400));
+    Run(&line, Ramp(10000, 2400), 24000);
+    line.Handover(keep);
+    line.Play();
+    const Samples out = Run(&line, Ramp(12400, 4800), 24000);
+    const int kept = std::min(keep, 100) * 24;
+    Samples want = Ramp(1000, 2400);
+    Add(&want, Ramp(12400 - kept, 2400));
+    CHECK(out == want);
+  }
+}
+
+static void TestPlayBeforeHandover() {
+  woi::ReplayLine line;
+  line.Begin();
+  line.Play();
+  CHECK(Silent(Run(&line, Ramp(5000, 240), 24000)));  // empty queue
+  Push(&line, Ramp(1000, 300));
+  CHECK(Run(&line, Ramp(5240, 240), 24000) == Ramp(1000, 240));
+  CHECK(Silent(Run(&line, Ramp(5480, 240), 24000)));  // 2.5 ms wait for more
+  Push(&line, Ramp(1300, 180));
+  CHECK(Run(&line, Ramp(5720, 240), 24000) == Ramp(1240, 240));
+  line.Handover(-1);
+  CHECK(Run(&line, Ramp(5960, 960), 24000) == Ramp(5000, 960));
+}
+
+static void TestResample(int rate) {
+  // A tone pushed in odd chunks comes out at `rate`, as long and continuous.
+  const double hz = 200, amp = 8000;
+  const Samples tone = Tone(24000, 3, amp, hz);
+  woi::ReplayLine line;
+  line.Begin();
+  for (size_t i = 0; i < tone.size(); i += 777) {
+    Push(&line, Samples(tone.begin() + static_cast<std::ptrdiff_t>(i),
+                        tone.begin() + static_cast<std::ptrdiff_t>(
+                                           std::min(i + 777, tone.size()))));
+  }
+  line.Handover(-1);
+  line.Play();
+  const Samples live = Tone(rate, 4, amp, hz);
+  const Samples out = Run(&line, live, rate);
+  // Both tones start at phase 0 and 3 s is a whole number of periods, so the
+  // live part must continue exactly where the pushed part ends.
+  const double limit = amp * 2 * M_PI * hz / rate;
+  CHECK(MaxStep(out) < limit * 1.05 + 2);
+  for (size_t i = 0; i < out.size(); ++i) {
+    const double want =
+        amp * std::sin(2 * M_PI * hz * static_cast<double>(i) / rate);
+    CHECK(std::fabs(out[i] - want) < 12);
+  }
+}
+
+static void TestRateChange() {
+  const double hz = 200, amp = 8000;
+  woi::ReplayLine line;
+  line.Begin();
+  Push(&line, Tone(24000, 1, amp, hz));
+  Run(&line, Tone(16000, 0.5, amp, hz), 16000);  // tail at 16 kHz
+  line.Handover(-1);
+  line.Play();
+  Samples out = Run(&line, Tone(48000, 1, amp, hz), 48000);
+  Samples rest = Run(&line, Tone(48000, 1.5, amp, hz), 48000);
+  Add(&out, rest);
+  CHECK(MaxStep(out) < amp * 2 * M_PI * hz / 48000 * 1.1 + 2);
+  const Samples low = Run(&line, Tone(16000, 1, amp, hz), 16000);
+  CHECK(MaxStep(low) < amp * 2 * M_PI * hz / 16000 * 1.1 + 2);
+  for (size_t i = 0; i < low.size(); i += 160) CHECK(Rms(low, i, 160) > 1000);
+}
+
+// Recorded: 1 s speech, 1.5 s quiet, 1 s speech, 3 s quiet, 1 s speech; then
+// live quiet. Every loud frame is sent, the pauses shrink only after 2 s.
+static void TestCatchUpAndAutoEnd() {
+  const int rate = 48000;
+  const size_t n = 480;
+  woi::ReplayLine line;
+  Samples rec = Tone(24000, 1, 5000);
+  Add(&rec, Tone(24000, 1.5, 20));
+  Add(&rec, Tone(24000, 1, 5000));
+  Add(&rec, Tone(24000, 3, 20));
+  Add(&rec, Tone(24000, 1, 5000));
+  line.Begin();
+  Push(&line, rec);
+  line.Handover(-1);
+  line.Play();
+  Samples out;
+  int frames = 0;
+  while (line.active() && frames < 2000) {
+    Add(&out, Run(&line, Tone(rate, 0.01, 20), rate));
+    ++frames;
+  }
+  CHECK(!line.active());
+  int loud = 0;
+  size_t last_loud = 0;
+  std::vector<int> pauses;
+  for (size_t f = 0; f < out.size() / n; ++f) {
+    if (Rms(out, f * n, n) < 1000) continue;
+    if (loud > 0 && f - last_loud > 1) {
+      pauses.push_back(static_cast<int>(f - last_loud - 1));
+    }
+    ++loud;
+    last_loud = f;
+  }
+  std::printf("catch-up: 7.5 s sent in %.2f s, pauses", frames / 100.0);
+  for (int p : pauses) std::printf(" %d0 ms", p);
+  std::printf("\n");
+  CHECK(loud == 300);  // 3 s of speech, whole
+  CHECK(pauses.size() == 2);
+  // First pause: 1 s is inside the untouched part, then only the preroll.
+  CHECK(pauses[0] >= 105 && pauses[0] <= 115);
+  CHECK(pauses[1] >= 45 && pauses[1] <= 55);
+  // 400 ms of quiet, then at most 50 backlog frames go per call.
+  CHECK(frames - static_cast<int>(last_loud) <= 55);
+  const Samples live = Tone(rate, 0.5, 5000);
+  CHECK(Run(&line, live, rate) == live);
+}
+
+static void TestNeverDrops() {
+  // Continuous loud speech keeps its delay; quiet speech over a low noise
+  // floor is not taken for a pause.
+  for (double amp : {5000.0, 150.0}) {
+    woi::ReplayLine line;
+    line.Begin();
+    Samples rec = Tone(24000, 0.5, 20);
+    Add(&rec, Tone(24000, 5, amp));
+    Push(&line, rec);
+    line.Handover(-1);
+    line.Play();
+    const Samples out = Run(&line, Tone(24000, 6, amp), 24000);
+    Add(&rec, Tone(24000, 6, amp));
+    CHECK(line.active());
+    CHECK(std::equal(out.begin(), out.end(), rec.begin()));
+  }
+}
+
+static void TestCap() {
+  woi::ReplayLine line;
+  line.Begin();
+  Push(&line, Tone(24000, 50, 3000));
+  Run(&line, Tone(16000, 30, 3000), 16000);
+  CHECK(Push(&line, {}) == 30000);
+  Run(&line, Tone(16000, 40, 3000), 16000);
+  CHECK(Push(&line, {}) == 60000);
+}
+
+static void TestThreads() {
+  woi::ReplayLine line;
+  std::atomic<bool> stop{false};
+  std::thread audio([&] {
+    Samples frame(480);
+    while (!stop) {
+      std::fill(frame.begin(), frame.end(), 2000.0f);
+      line.Process(frame.data(), frame.size());
+    }
+  });
+  for (int i = 0; i < 300; ++i) {
+    line.Begin();
+    for (int k = 0; k < 20; ++k) Push(&line, Ramp(1000, 480));
+    line.Handover(i % 3 == 0 ? -1 : 50);
+    line.Play();
+    std::this_thread::yield();
+    if (i % 2 == 0) line.End();
+  }
+  stop = true;
+  audio.join();
+}
+
+int main() {
+  TestOrder();
+  TestKeepMs();
+  TestPlayBeforeHandover();
+  for (int rate : {16000, 32000, 44100, 48000}) TestResample(rate);
+  TestRateChange();
+  TestCatchUpAndAutoEnd();
+  TestNeverDrops();
+  TestCap();
+  TestThreads();
+  std::printf("all replay_line tests passed\n");
+  return 0;
+}

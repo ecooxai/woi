@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME}
   "my_application.cc"
   "control_overlay.cc"
   "clipboard_files.cc"
+  "live_replay.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -32,3 +33,11 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 # my_application.cc interposes fl_dart_project_new() (the renderer choice for
 # windows that plugins create); export it so shared libraries bind to it.
 target_link_options(${BINARY_NAME} PRIVATE "LINKER:--export-dynamic-symbol=fl_dart_project_new")
+
+# live_replay.cc uses the C++ classes of flutter_webrtc: same language level and
+# defines as the plugin's own build, and its headers as system headers (they do
+# not compile cleanly with -Wall -Werror).
+set(WEBRTC_PLUGIN_DIR "${FLUTTER_MANAGED_DIR}/ephemeral/.plugin_symlinks/flutter_webrtc")
+set_source_files_properties("live_replay.cc" PROPERTIES
+  COMPILE_DEFINITIONS "RTC_DESKTOP_DEVICE"
+  COMPILE_OPTIONS "-std=gnu++17;-isystem${WEBRTC_PLUGIN_DIR}/linux;-isystem${WEBRTC_PLUGIN_DIR}/linux/flutter/include;-isystem${WEBRTC_PLUGIN_DIR}/common/cpp/include;-isystem${WEBRTC_PLUGIN_DIR}/third_party/libwebrtc/include")
