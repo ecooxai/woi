@@ -383,13 +383,17 @@ void main() {
     await fixture.pump(tester, const Size(400, 900));
     expect(find.text('Signed in'), findsOneWidget);
     expect(find.textContaining('private-account-id'), findsNothing);
+    await _show(tester, find.text('Reply delay'));
+    expect(
+      find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').contains('GPT-Live never waits')),
+      findsOneWidget,
+    );
     final advanced = find.byKey(const ValueKey('advanced-settings'));
     await _show(tester, advanced);
     await tester.tap(advanced);
     await tester.pump();
     await _show(tester, find.text('Idle standby'));
     expect(find.text('Idle standby'), findsOneWidget);
-    expect(find.text('Reply delay'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

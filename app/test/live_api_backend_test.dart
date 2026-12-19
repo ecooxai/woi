@@ -22,7 +22,7 @@ Future<void> _wait(bool Function() ready) async {
 }
 
 class _Rig {
-  _Rig({this.model = 'gpt-live-1.2', this.toolResult}) {
+  _Rig({this.model = 'gpt-live-1.2', this.toolResult, Duration look = const Duration(milliseconds: 20)}) {
     backend = LiveWebRtcBackend(
       transportFactory: () => FakeLiveTransport(),
       sideband: server.connect,
@@ -33,7 +33,7 @@ class _Rig {
         if (name == 'take_screenshot') picture(9);
         return await toolResult?.call(name) ?? '{"ok":true}';
       },
-    );
+    )..lookAfterInput = look;
     sub = backend.events.listen(events.add);
   }
   final String model;
@@ -64,6 +64,9 @@ class _Rig {
   void push(Map<String, Object?> event) => socket.push({...event, 'event_id': 'evt_${++_event}'});
   void heard(String words) =>
       push({'type': 'session.input_transcript.delta', 'delta': ' $words', 'start_ms': 100, 'end_ms': 300});
+  void said(String words) =>
+      push({'type': 'session.output_transcript.delta', 'delta': ' $words', 'start_ms': 400, 'end_ms': 600});
+  List<String> get captions => [for (final e in events.whereType<AssistantTranscriptDelta>()) e.text.trim()];
   void delegate(String id) => push({
     'type': 'session.delegation.created',
     'offset_ms': 300,
@@ -156,8 +159,8 @@ void main() {
       ('c1', 'click_screen', {'x': 930, 'y': 411}),
     ]);
     await _wait(() => rig.continues == 1);
-    expect(rig.tools.single.$1, 'click_screen');
-    expect(jsonEncode(rig.tools.single.$2), allOf(contains('930'), contains('411')));
+    expect(rig.tools.map((t) => t.$1), ['click_screen', 'take_screenshot']);
+    expect(jsonEncode(rig.tools.first.$2), allOf(contains('930'), contains('411')));
     expect(rig.outputs['c1']!['ok'], true);
     rig.answer('item_1', 'Clicked Save.');
     await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -183,8 +186,69 @@ void main() {
       ('c2', 'click_screen', {'x': 40, 'y': 50}),
     ]);
     await _wait(() => rig.continues == 2);
-    expect(rig.tools.map((t) => t.$1), ['take_screenshot', 'click_screen']);
+    expect(rig.tools.map((t) => t.$1), ['take_screenshot', 'click_screen', 'take_screenshot']);
     expect(rig.outputs['c2']!['ok'], true);
+    await rig.dispose();
+  });
+
+  test('a batch of clicks returns one picture of the screen taken after them', () async {
+    const look = Duration(milliseconds: 150);
+    final rig = _Rig(look: look);
+    await rig.connect();
+    rig.picture(1);
+    rig.delegate('item_1');
+    final sw = Stopwatch()..start();
+    rig.calls('item_1', [
+      ('c1', 'click_screen', {'x': 1, 'y': 1}),
+      ('c2', 'click_screen', {'x': 2, 'y': 2}),
+    ]);
+    await _wait(() => rig.tools.length == 2);
+    // The clicks themselves do not wait for the picture.
+    expect(sw.elapsed, lessThan(look));
+    await _wait(() => rig.continues == 1);
+    expect(sw.elapsed, greaterThanOrEqualTo(look));
+    expect(rig.tools.map((t) => t.$1), ['click_screen', 'click_screen', 'take_screenshot']);
+    expect(rig.outputs.keys, ['c1', 'c2']);
+    expect(rig.pictures, hasLength(2));
+    expect(jsonEncode(rig.pictures.last), contains('The screen after these calls.'));
+    // The next point may be read from that picture without another look.
+    rig.calls('item_1', [
+      ('c3', 'click_screen', {'x': 3, 'y': 3}),
+    ]);
+    await _wait(() => rig.continues == 2);
+    expect(rig.outputs['c3']!['ok'], true);
+    await rig.dispose();
+  });
+
+  test('a failed picture after a click does not fail the click', () async {
+    final rig = _Rig(
+      toolResult: (n) async => n == 'take_screenshot' ? '{"ok":false,"error":"no screen"}' : '{"ok":true}',
+    );
+    await rig.connect();
+    rig.picture(1);
+    rig.delegate('item_1');
+    rig.calls('item_1', [
+      ('c1', 'click_screen', {'x': 1, 'y': 1}),
+    ]);
+    await _wait(() => rig.continues == 1);
+    expect(rig.outputs['c1']!['ok'], true);
+    expect(rig.events.whereType<BackendError>(), isEmpty);
+    await rig.dispose();
+  });
+
+  test('stop during the wait for the picture ends the request at once', () async {
+    final rig = _Rig(look: const Duration(seconds: 30));
+    await rig.connect();
+    rig.picture(1);
+    rig.delegate('item_1');
+    rig.calls('item_1', [
+      ('c1', 'click_screen', {'x': 1, 'y': 1}),
+    ]);
+    await _wait(() => rig.tools.length == 1);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    rig.backend.cancelPendingTools();
+    await _wait(() => rig.outputs.containsKey('c1'));
+    expect(rig.tools.map((t) => t.$1), ['click_screen']);
     await rig.dispose();
   });
 
@@ -243,5 +307,98 @@ void main() {
     expect(rig.socket.ofType('session.context.append'), isEmpty);
     expect(rig.socket.sent.map((e) => '${e['content']}').join(), contains('Hello there.'));
     await rig.dispose();
+  });
+
+  group('clicks and typing without a word', () {
+    Future<_Rig> start({Future<String>? Function(String name)? toolResult}) async {
+      final rig = _Rig(toolResult: toolResult);
+      await rig.connect();
+      rig.picture(1);
+      return rig;
+    }
+
+    Future<void> click(_Rig rig, String finalText) async {
+      rig.calls('item_1', [
+        ('c1', 'click_screen', {'x': 930, 'y': 411}),
+      ]);
+      await _wait(() => rig.continues == 1);
+      rig.answer('item_1', finalText);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+
+    test('the session model is told to act first and thinks little', () async {
+      final rig = await start();
+      final responses = (((rig.server.calls.single.$3['session']! as Map)['delegation'] as Map)['responses'] as Map);
+      expect(responses['reasoning'], {'effort': 'low'});
+      expect(responses['instructions'], contains('your first output is the tool call'));
+      await rig.dispose();
+    });
+
+    test('a remark before and after a finished click is swallowed', () async {
+      final rig = await start();
+      rig.heard('Click the Save button.');
+      rig.said('Got it,');
+      rig.said('saving now.');
+      rig.delegate('item_1');
+      await click(rig, 'Done.');
+      rig.said('Done.');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(rig.captions, isEmpty);
+      await rig.dispose();
+    });
+
+    test('a remark while the click runs is swallowed, its answer is not', () async {
+      final rig = await start();
+      rig.heard('Click Save and tell me what it says.');
+      rig.delegate('item_1');
+      rig.said('Okay, one moment.');
+      await click(rig, 'The button says Save.');
+      rig.said('The button says Save.');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rig.captions, ['The button says Save.']);
+      await rig.dispose();
+    });
+
+    test('a failed click is spoken', () async {
+      final rig = await start(toolResult: (_) async => '{"ok":false,"error":"no input"}');
+      rig.heard('Click the Save button.');
+      rig.said('Got it.');
+      rig.delegate('item_1');
+      await click(rig, 'I could not click Save.');
+      rig.said('I could not click Save.');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rig.captions, ['I could not click Save.']);
+      await rig.dispose();
+    });
+
+    test('a question instead of a click is heard', () async {
+      final rig = await start();
+      rig.heard('Click the button.');
+      rig.said('Which button do you mean?');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rig.captions, ['Which button do you mean?']);
+      await rig.dispose();
+    });
+
+    test('a remark that no click follows is shown after a moment', () async {
+      final rig = await start();
+      rig.heard('Click the button.');
+      rig.said('Okay.');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rig.captions, isEmpty);
+      await Future<void>.delayed(LiveWebRtcBackend.ackHold + const Duration(milliseconds: 100));
+      final done = [for (final e in rig.events.whereType<AssistantTranscriptDone>()) e.text.trim()];
+      expect([...rig.captions, ...done], contains('Okay.'));
+      await rig.dispose();
+    });
+
+    test('other requests keep their spoken reply', () async {
+      final rig = await start();
+      rig.heard('What is on my screen?');
+      rig.said('Okay, a settings page.');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rig.captions, ['Okay, a settings page.']);
+      await rig.dispose();
+    });
   });
 }

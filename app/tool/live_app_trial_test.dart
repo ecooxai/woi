@@ -18,6 +18,8 @@ import 'package:woi/core/voice/live_rtc_transport.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
 import 'package:woi/tools/builtin_tools.dart';
+import 'package:woi/tools/clipboard_tool.dart';
+import 'package:woi/tools/send_keys_tool.dart';
 
 import '../test/fakes/fakes.dart';
 
@@ -66,9 +68,18 @@ class _HelperTransport implements LiveRtcTransport {
 
 void main() {
   final dir = Platform.environment['WOI_LIVE_TRIAL'];
-  for (final typed in [false, true]) {
+  // (name, typed text or null for the recorded speech, tool expected, spoken answer wanted)
+  final long = List.filled(12, 'All work and no play makes a dull day.').join(' ');
+  final only = Platform.environment['WOI_LIVE_CASE'];
+  for (final (name, text, tool, speaks) in [
+    ('spoken click', null, 'click_screen', false),
+    ('typed click', 'Click the Save button.', 'click_screen', false),
+    ('typed steps', 'Click the Save button, then type "good morning everyone" and press enter.', 'send_keys', false),
+    ('typed long text', 'Type the text "$long"', 'type_text', false),
+    ('typed click with answer', 'Click the Save button and tell me what the button says.', 'click_screen', true),
+  ].where((c) => only == null || c.$1 == only)) {
     test(
-      typed ? 'typed click' : 'spoken click',
+      name,
       () async {
         // flutter_test blocks real HTTP by default.
         HttpOverrides.global = null;
@@ -76,21 +87,26 @@ void main() {
         final credentials = await resolveCredentials(AuthMode.codex, '', manager: manager);
         final platform = await FakePlatform.create();
         addTearDown(platform.dispose);
-        final tools = builtinTools(
-          ToolEnvironment(
-            platform: platform.services,
-            confirmations: FakeConfirmations(),
-            delegate: _NoDelegate(),
-            settings: () => const AppSettings(),
-            onScreenshot: (s, note) async {},
-          ),
+        final toolEnv = ToolEnvironment(
+          platform: platform.services,
+          confirmations: FakeConfirmations(),
+          delegate: _NoDelegate(),
+          settings: () => const AppSettings(),
+          onScreenshot: (s, note) async {},
         );
+        // The app's own keyboard tools.
+        final tools = [
+          ...builtinTools(toolEnv).where((t) => t.name != 'key_combo'),
+          sendKeysTool(platform.services.input),
+          clipboardTool(platform.services.clipboard, platform.services.input),
+        ];
         final png = await File('$dir/screen.png').readAsBytes();
         final watch = Stopwatch()..start();
         void log(String s) => stdout.writeln('${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} $s');
         late _HelperTransport transport;
         late LiveWebRtcBackend backend;
         final clicks = <Map<String, Object?>>[];
+        final calls = <(String, String)>[];
         void picture() => backend.sendImage(
           png,
           note: "Screenshot of the user's screen. Image is 1280x720; use its pixel coordinates.",
@@ -99,6 +115,7 @@ void main() {
           transportFactory: () => transport = _HelperTransport('$dir/speech.wav'),
           toolRunner: (id, name, args) async {
             log('TOOL $name $args');
+            calls.add((name, args));
             if (name == 'click_screen') clicks.add((jsonDecode(args) as Map).cast<String, Object?>());
             if (name == 'take_screenshot') picture();
             return '{"ok":true}';
@@ -131,19 +148,25 @@ void main() {
         );
         log('connected');
         picture();
-        typed ? backend.sendText('Click the Save button.') : transport.send({'speak': true});
+        text != null ? backend.sendText(text) : transport.send({'speak': true});
         final end = watch.elapsed + const Duration(seconds: 25);
-        while (watch.elapsed < end && (clicks.isEmpty || said.isEmpty)) {
+        while (watch.elapsed < end && (!calls.any((c) => c.$1 == tool) || speaks && said.isEmpty)) {
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
-        await Future<void>.delayed(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(seconds: 7));
         await backend.close();
         await sub.cancel();
         expect(errors, isEmpty);
-        expect(clicks, hasLength(1));
-        expect(clicks.single['x'], inInclusiveRange(850, 1010));
-        expect(clicks.single['y'], inInclusiveRange(380, 440));
-        expect(said, isNotEmpty);
+        expect(calls.map((c) => c.$1), contains(tool));
+        expect(calls.map((c) => c.$1), isNot(contains('delegate_task')));
+        if (name == 'typed long text') {
+          expect((jsonDecode(calls.singleWhere((c) => c.$1 == 'type_text').$2) as Map)['text'], long);
+        } else {
+          expect(clicks, hasLength(1));
+          expect(clicks.single['x'], inInclusiveRange(850, 1010));
+          expect(clicks.single['y'], inInclusiveRange(380, 440));
+        }
+        expect(said, speaks ? isNotEmpty : isEmpty);
       },
       skip: dir == null,
       timeout: const Timeout(Duration(seconds: 70)),

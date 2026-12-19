@@ -14,6 +14,7 @@ import '../media/media_context.dart' show isMediaQuestion, isScreenQuestion, med
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
+import '../responses/reasoning.dart';
 import '../settings/settings.dart'
     show kLiveScreenModel, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
@@ -282,6 +283,7 @@ class LiveWebRtcBackend extends VoiceBackend
   }
 
   DateTime? _picturesOfferedAt;
+  DateTime? _userSpokeAt;
 
   /// Gives the model inside an API session the newest pictures it has not
   /// seen. Each one costs tokens in every later request, so between spoken
@@ -296,7 +298,10 @@ class LiveWebRtcBackend extends VoiceBackend
     if (api.delegating) return;
     final now = DateTime.now();
     final last = _picturesOfferedAt;
-    if (!speaking && !_userSpeaking && last != null && now.difference(last) < _pictureInterval) return;
+    // The capture of a short request can arrive just after its last word.
+    final spoke = _userSpokeAt;
+    final requested = _userSpeaking || (spoke != null && now.difference(spoke) < const Duration(seconds: 3));
+    if (!speaking && !requested && last != null && now.difference(last) < _pictureInterval) return;
     bool fresh(DelegationImage i) => i.persistent || now.difference(i.capturedAt) <= _pictureMaxAge;
     var sent = false;
     void offer(DelegationImage image, String text) {
@@ -391,6 +396,10 @@ class LiveWebRtcBackend extends VoiceBackend
   @visibleForTesting
   Duration responseCompletionTimeout = const Duration(minutes: 5);
 
+  /// See [DelegationExecutor.lookAfterInput].
+  @visibleForTesting
+  Duration lookAfterInput = const Duration(seconds: 1);
+
   /// How long after a delegation / typed-action result was appended the
   /// model may stay silent before the turn counts as finished
   /// ([ResponseDone]), so the status line does not stay on "Thinking…" when
@@ -420,6 +429,98 @@ class LiveWebRtcBackend extends VoiceBackend
       debugPrint('gpt-live: result not voiced within ${settleAfterResult.inSeconds}s; turn settled');
       _emit(const ResponseDone());
     });
+  }
+
+  /// Until when GPT-Live's remark about a silently finished click or typing
+  /// is swallowed. Anything new from the user ends it at once.
+  DateTime? _quietUntil;
+
+  bool get _staySilent {
+    final until = _quietUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  // ---- "Got it…" before a click
+  // The spoken request is a click or typing that has not run yet. GPT-Live's
+  // remark before it is hidden, unless it turns out to be a question.
+  bool _controlAsked = false;
+  int _controlTurn = 0;
+  bool _ackHeld = false;
+  final _ackText = StringBuffer();
+  Timer? _ackTimer;
+
+  /// How long an "Okay…" may wait for its click before it is heard after all.
+  static const ackHold = Duration(milliseconds: 1500);
+
+  static final _ackStart = RegExp(
+    r"^(?:i|i['’]ll|i['’]m|i (?:will|am)|let|let me|let['’]s|got|got it|okay|ok|sure|on it|all ?right|will do|right|"
+    r"right away|done|one (?:moment|second|sec)|just|no problem|absolutely|of course|yes|yep|yeah|certainly|great|"
+    r'clicking|tapping|pressing|typing|entering|scrolling|pasting|selecting|moving|saving|opening)(?=$|[\s,.!…])'
+    r"(?!\s+(?:can['’]?t|cannot|can|don['’]?t|didn['’]?t|couldn['’]?t|see|need|not))",
+    caseSensitive: false,
+  );
+
+  void _noteControlRequest() {
+    final api = _session?.api;
+    if (api == null || _controlAsked || api.userTurn == _controlTurn) return;
+    if (_executor?.isControlRequest(api.userText) != true) return;
+    _controlTurn = api.userTurn;
+    _controlAsked = true;
+    // Speech is heard slightly before its transcript arrives.
+    if (!_assistantOpen) _mute();
+  }
+
+  void _onAckText(String text) {
+    _ackText.write(text);
+    final said = _ackText.toString().trim();
+    if (said.isNotEmpty && !_ackStart.hasMatch(said)) _releaseAck();
+  }
+
+  /// No click came of it: the user hears and reads it like any reply.
+  void _releaseAck() {
+    _controlAsked = false;
+    if (!_ackHeld) return;
+    _clearAck(emit: true);
+    if (_assistantOpen && _speakerMuted && !_interrupted && !_dropTurn && !_replyHeld) {
+      _speakerMuted = false;
+      _speaker(true, 'not a remark before a click');
+    }
+  }
+
+  void _clearAck({bool emit = false}) {
+    _ackTimer?.cancel();
+    final text = _ackText.toString();
+    _ackText.clear();
+    _ackHeld = false;
+    if (emit && text.isNotEmpty && !_dropTurn) _emit(AssistantTranscriptDelta(text));
+  }
+
+  void _dropAck() {
+    if (!_ackHeld) return;
+    _clearAck();
+    _dropTurn = true;
+    _interrupted = true;
+    _mute();
+  }
+
+  /// The click ran: what GPT-Live says from here on is its outcome.
+  void _controlFinished({required bool silent}) {
+    if (!_controlAsked) return;
+    _controlAsked = false;
+    if (silent) return;
+    if (_assistantOpen && _dropTurn) {
+      _session?.api?.endAssistantTurn();
+      _finishAssistant();
+    }
+    if (!_assistantOpen && _speakerMuted && !_replyHeld && !_dropping) {
+      _speakerMuted = false;
+      _speaker(true, 'click finished');
+    }
+  }
+
+  /// The user sees a click or typed text happen: no speech, no "Thinking…".
+  void _settleSilently() {
+    if (!_assistantOpen) _emit(const ResponseDone());
   }
 
   String get transportDescription => _rtc?.description ?? '-';
@@ -477,6 +578,8 @@ class LiveWebRtcBackend extends VoiceBackend
       reasoningEffort: delegationReasoningEffort,
       reasoningEffortProvider: delegationReasoningEffortProvider,
       speculativeCapture: !config.phone,
+      directControl: api,
+      lookAfterInput: lookAfterInput,
     );
     _offerPictures();
   }
@@ -622,6 +725,8 @@ class LiveWebRtcBackend extends VoiceBackend
                   'type': 'responses',
                   'responses': {
                     'model': kLiveScreenModel,
+                    // Choosing a point or a key needs no long thinking; the click should be instant.
+                    'reasoning': ?textReasoning(kLiveScreenModel, 'low'),
                     'instructions': DelegationExecutor.sessionInstructions(
                       environment: config.environment,
                       pinnedNote: note,
@@ -995,6 +1100,9 @@ class LiveWebRtcBackend extends VoiceBackend
     _assistantCloseAtMs = null;
     _interrupted = false;
     _speakerMuted = false;
+    _controlAsked = false;
+    _controlTurn = 0;
+    _clearAck();
     _transcriptKey = null;
     _vad.reset();
     _player.clock.reset();
@@ -1033,11 +1141,16 @@ class LiveWebRtcBackend extends VoiceBackend
         final key = _transcriptKey ?? _openUserKey ?? _userStarted();
         final t = _itemText(ev);
         if (t.isNotEmpty) _emit(UserTranscriptDelta(t, itemId: key));
+        _noteControlRequest();
       case 'output_transcript.added':
         _touchPendingReply(progress: _itemText(ev).trim().isNotEmpty);
         _openAssistant(_int(ev['start_ms']));
         final t = _itemText(ev);
-        if (t.isNotEmpty && !_dropTurn) _emit(AssistantTranscriptDelta(t));
+        if (_ackHeld) {
+          _onAckText(t);
+        } else if (t.isNotEmpty && !_dropTurn) {
+          _emit(AssistantTranscriptDelta(t));
+        }
         _markSpoken();
       case 'turn.created':
         final turn = _map(ev['turn']);
@@ -1126,12 +1239,19 @@ class LiveWebRtcBackend extends VoiceBackend
     _assistantStartMs = startMs;
     _emittedUntilMs = startMs;
     _interrupted = false;
-    _dropTurn = _dropping || _discardRetiredReplies;
+    final remark = _controlAsked && !_dropping;
+    _dropTurn = _dropping || _discardRetiredReplies || _staySilent || (remark && _runningActions > 0);
+    _ackHeld = remark && !_dropTurn;
     debugPrint(
       'gpt-live turn open (muted=$_speakerMuted held=$_replyHeld drop=$_dropTurn) t=${DateTime.now().millisecondsSinceEpoch}',
     );
     if (_dropTurn) {
       _interrupted = true;
+      _mute();
+    } else if (_ackHeld) {
+      _ackText.clear();
+      _ackTimer?.cancel();
+      _ackTimer = Timer(ackHold, _releaseAck);
       _mute();
     } else if (_replyHeld) {
       _mute();
@@ -1180,6 +1300,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _closeTimer?.cancel();
     _assistantOpen = false;
     _assistantCloseAtMs = null;
+    if (_ackHeld) _clearAck();
     if (!_dropTurn) _emit(AssistantTranscriptDone(_assistantClosingText));
     _emit(ResponseDone(cancelled: _interrupted));
     _interrupted = false;
@@ -1214,6 +1335,8 @@ class LiveWebRtcBackend extends VoiceBackend
     _noteActivity();
     if (_userSpeaking) return key;
     _userSpeaking = true;
+    _quietUntil = null;
+    _controlAsked = false;
     if (key != _dropKey) _dropUntil = null;
     final dm = _delegationModel;
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUpIfIdle());
@@ -1226,6 +1349,7 @@ class LiveWebRtcBackend extends VoiceBackend
   void _userStopped() {
     _noteActivity();
     _userSpeaking = false;
+    _userSpokeAt = DateTime.now();
     _emit(SpeechStopped(itemId: _openUserKey));
   }
 
@@ -1281,6 +1405,7 @@ class LiveWebRtcBackend extends VoiceBackend
       );
       return;
     }
+    _dropAck();
     final sw = Stopwatch()..start();
     final generation = _actionGeneration;
     final typedGeneration = _typedInputGeneration;
@@ -1314,7 +1439,15 @@ class LiveWebRtcBackend extends VoiceBackend
         // GPT-Live already has this result and speaks it by itself.
         report.appended = sw.elapsed;
         debugPrint('live session delegation "$text": ${report.timingSummary()}');
-        _settleLater();
+        final silent = report.silentControl && !_userSpeaking && _runningActions == 0;
+        _controlFinished(silent: silent);
+        if (silent) {
+          _quietUntil = DateTime.now().add(const Duration(seconds: 4));
+          _settleSilently();
+        } else {
+          _quietUntil = null;
+          _settleLater();
+        }
         Timer(const Duration(seconds: 12), () => _reportDelegation(id));
         return;
       }
@@ -1419,6 +1552,7 @@ class LiveWebRtcBackend extends VoiceBackend
     bool Function()? isReferenceCurrent,
   }) {
     _typedInputGeneration++;
+    _releaseAck();
     _noteActivity();
     final t = text.trim();
     if (t.isEmpty) return;
@@ -1669,6 +1803,12 @@ class LiveWebRtcBackend extends VoiceBackend
         if (!_delegations.isClosed) _delegations.add(report);
         return;
       }
+      if (ex.directControl && report.silentControl) {
+        _appendContext('The user typed: "$text". The app did it. Say nothing about it.', channel: 'developer');
+        _settleSilently();
+        if (!_delegations.isClosed) _delegations.add(report);
+        return;
+      }
       _appendContext(
         'The user typed: "$text". The app processed the request. Result: ${report.resultText}\n'
         'Tell the user the outcome in one short sentence, exactly as reported; if it failed or was not done, '
@@ -1714,6 +1854,8 @@ class LiveWebRtcBackend extends VoiceBackend
   @override
   void cancelPendingTools() {
     _actionGeneration++;
+    _controlAsked = false;
+    _dropAck();
     final session = _session;
     if (session != null && !session.closed) {
       _retirePendingReply(requireFresh: true);
@@ -1791,7 +1933,7 @@ class LiveWebRtcBackend extends VoiceBackend
   void setReplyHold(bool hold) {
     if (_replyHeld == hold) return;
     _replyHeld = hold;
-    if (!hold && _assistantOpen && _speakerMuted && !_interrupted && !_dropTurn) {
+    if (!hold && _assistantOpen && _speakerMuted && !_interrupted && !_dropTurn && !_ackHeld) {
       _speakerMuted = false;
       _speaker(true, 'hold released');
     }
@@ -1877,6 +2019,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _closed = true;
     _retirePendingReply();
     _executor?.cancelPending();
+    _ackTimer?.cancel();
     _closeTimer?.cancel();
     _applyTimer?.cancel();
     _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'closed'));

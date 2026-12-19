@@ -1,34 +1,35 @@
-# WOI continuation: GPT-Live 1.2 in the app (2026-12-18)
+# WOI continuation: faster, silent control with GPT-Live 1.2 (2026-12-19)
 
-Previous state: `agent/archive/continue-live-12-lab-20261218.md`.
+Previous state: `agent/archive/continue-live-12-app-20261219.md`.
 
 ## Done
-- `gpt-live-1.2` can be selected in Settings > audio model with the Codex login. The default stays 1.1.
-- 1.2 uses `POST chatgpt.com/backend-api/codex/live/sessions` and the `/v1/live/sessions/{id}/attach` sideband
-  (`app/lib/core/voice/live_api_protocol.dart`). 1.1 and older keep the previous Codex call.
-- Pictures: the session's own Responses model (`kLiveScreenModel`, gpt-6-astra) gets the screenshot as an image,
-  picks the pixel and calls the app tools. GPT-Live hears and speaks. Its own video input is blind on a Codex
-  login: still video was sent correctly and never seen. The Codex source has no live video code to copy.
-- With 1.2, Luna pointer control is off (switch locked, saved choice kept) and `click_screen` uses the live
-  session's x/y unchanged: no locator, and a filled-in `position` cannot move it.
-- A click without a recent picture takes a screenshot first. A failed input stops later ones.
-- Settings are saved through one temporary file per save, which fixes a rename race.
-- The Model Click Lab uses the same route.
-- Installed for this user with `app/linux/packaging/install_user.sh` (release folder in `~/.local/opt/woi-releases`,
-  `~/.local/bin/woi`, menu entry `dev.woi.woi.desktop`, icon). The running app on :0 is that copy.
-- Built: Linux release (102 s) and arm64 APK (402 s, both at once, maximum load 9.9). The APK is not tested on a phone.
+- 1.2 pointer and keyboard requests: the tool calls come first, all known steps in one reply (up to five), then
+  silence. Remarks before a click are muted. A failure, a question or an answer the user asked for is still spoken.
+- The in-session model runs with low reasoning. The screenshot-delay setting does not apply to 1.2.
+- `type_text` pastes text over 200 characters through the clipboard on Linux (`app/lib/tools/long_text_paste.dart`).
+- After a batch of pointer/keyboard calls the app waits 1 s (`DelegationExecutor.lookAfterInput`), takes one
+  screenshot and sends it to the model with the results. The calls themselves do not wait. If the picture fails,
+  the click still counts. Stop ends the wait. Only for the 1.2 session (`directControl`).
+- Settings > Voice & audio > Reply delay, default 0. A saved value of exactly 2000 ms (the old default) moves to 0
+  once (`replyDelayDefault`). GPT-Live decides the end of a turn on its server; the app sends no silence wait there.
+- All finished branches are on main. `claude-opus-5-5/live-still-video-wip` is left out on purpose, see below.
+
+## Small still video: tried, not used
+One frame as H.264 at 320x180, 480x270 and 640x360 (1-30 fps): accepted and received by the service, but GPT-Live
+said every time that it sees no video. Same at the larger sizes tried before. VP8 is refused. So on a Codex login the
+screenshot goes to the session's Responses model as an image, which works.
 
 ## Observed
-- Real service through the app's backend (`app/tool/live_app_trial_test.dart`, helper `qa/live_rtc_helper.py`,
-  synthetic speech, drawn 1280x720 screen, tool calls recorded and not performed): 6 of 6 trials chose a point
-  inside the button (3 spoken, 3 typed), at 930,410 or 931,411; the centre is 930,410.
-  Tool call about 2-3 s after typed text. An earlier run of the spoken trial also chose 930,410.
-- Lab on the Codex login: 9 of 9 after a fix that asks again when the first ask gets no reply.
-- Full suite in parts: 181 s, maximum load 13.4, at least 19.4 GB RAM free. 9 failures: 8 already fail on main,
-  and the agents panel "Load older" test timed out under load (3 of 3 passes alone).
+- Live service, tool calls recorded and not performed, 5 of 5 cases pass (one run each with the final code):
+  spoken click: tool call 1.1 s after the delegation; typed click 2.7 s; typed click + text + enter 3.8 s in one
+  reply. Finished (with the picture and final check) after 3.4, 5.4 and 7.0 s.
+- gpt-realtime-2.1, speech end to first sound: 0.2 s with delay 0, 0.9 s with 200 ms, about 2.4 s with 2000 ms.
+- Full suite in two halves: 209 s and 166 s, CPU average 80 % and maximum 100 %, at least 24.7 GB RAM free.
+  8 failures, all also on main: edit_cancellation (3), voice_control (2), home_layout (2), context_document (1).
 
 ## Outstanding
-- Not tested: a click on the real desktop or a phone by voice with 1.2.
-- The 8 failing tests: edit_cancellation (3), voice_control (2), home_layout (2), context_document (1).
-- main is not pushed and no APK is published.
-- `../woi-live` is the worktree of the running desktop app (`qa/live_restart.sh`); keep it.
+- Not tested: 1.2 clicking by voice on the real desktop or a phone; the APK on a phone.
+- With reply delay 0 a pause in the middle of a sentence can end the turn (realtime models).
+- Every after-action picture is also added to the chat.
+- The 8 failing tests. No GitHub release for 0.22.4.
+- `../woi-live` is the worktree used by `qa/live_restart.sh`; keep it.
