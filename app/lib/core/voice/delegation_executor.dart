@@ -231,6 +231,27 @@ class DelegationReport {
 
   bool get ok => error == null;
 
+  static const _controlTools = {
+    'click_screen', 'control_pointer', 'move_pointer', 'scroll_screen', 'type_text', 'send_keys', //
+    'clipboard', 'show_keyboard', 'hide_keyboard',
+  };
+  static final _bareDone = RegExp(r'^(?:done\W*)?$', caseSensitive: false);
+
+  /// Only pointer/keyboard steps ran, all of them worked, and the model had
+  /// nothing to add ([DelegationExecutor.controlInstructions]): the user sees
+  /// the effect, so nothing is spoken.
+  bool get silentControl {
+    if (error != null || cancelled || !_bareDone.hasMatch(answerText.trim())) return false;
+    final steps = tools.where((t) => t.name != 'take_screenshot');
+    return steps.isNotEmpty &&
+        steps.every(
+          (t) =>
+              t.ok &&
+              _controlTools.contains(t.name) &&
+              !(t.name == 'clipboard' && RegExp(r'"action"\s*:\s*"read"').hasMatch(t.argsJson)),
+        );
+  }
+
   String timingSummary() {
     String f(Duration? d) => d == null ? '-' : '${d.inMilliseconds}ms';
     return 'model=$model steps=$steps tools=[${tools.map((t) => t.name).join(',')}] '
@@ -261,6 +282,8 @@ class DelegationExecutor {
     this.freshScreenshotAfter = const Duration(seconds: 20),
     this.maxResultChars = 2400,
     this.speculativeCapture = true,
+    this.directControl = false,
+    this.lookAfterInput = const Duration(seconds: 1),
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -298,6 +321,14 @@ class DelegationExecutor {
   /// following click maps against it). Off on a phone, where capturing
   /// sends Woi to the back.
   final bool speculativeCapture;
+
+  /// Pointer/keyboard requests run with [controlInstructions] and the least
+  /// reasoning, and end silently ([DelegationReport.silentControl]).
+  final bool directControl;
+
+  /// With [directControl], how long the screen gets to react to pointer and
+  /// keyboard calls before the picture that goes back with their results.
+  final Duration lookAfterInput;
   final DateTime Function() _now;
 
   static const _complexWorkInstructions =
@@ -350,11 +381,44 @@ class DelegationExecutor {
       'Never press keys, click or type for a stop, cancel or never-mind request: do nothing. '
       'If no tool fits, answer in one short sentence. Never claim something was done unless a tool result shows it.';
 
+  /// Pointer and keyboard work for gpt-live 1.2: act first, then stay silent.
+  static const controlInstructions =
+      'Pointer and keyboard requests: your first output is the tool call, with no text before it. '
+      'When up to five pointer or keyboard steps finish the request, do them yourself with click_screen, '
+      'move_pointer, scroll_screen, type_text, send_keys and clipboard; never use delegate_task, run_bash or python '
+      'for them. Call the tools of all steps you already know in parallel in your first reply; they run one after '
+      'another in the order you list them, so never wait for one result before the next call. Example: "click Search, '
+      'type cats and press enter" is one reply with three calls: click_screen, type_text, send_keys. '
+      'The results of pointer and keyboard calls come with a picture of the screen taken one second later. When a '
+      'step depends on how the screen changes, stop before it and continue from that picture; never call '
+      'take_screenshot after your own pointer or keyboard calls. '
+      'Pass long text to type_text whole, in one call; it pastes long text by itself. '
+      'After the last step worked, your final text is exactly "Done." and nothing else. '
+      'Write something else only when a step failed or was not done, or when the user also asked for an answer, '
+      'a description or a confirmation; then say just that in one short sentence.';
+
+  static final _controlRequest = RegExp(
+    '^$_actionLeadIn'
+    r'(?:(?:double|right|left|middle)[\s-]*)?'
+    r'(?:click|tap|press|hit|type|enter|scroll|paste|select|move\s+the\s+(?:mouse|pointer|cursor))\b',
+    caseSensitive: false,
+  );
+
+  /// [request] asks for pointer or keyboard work that runs without a word.
+  bool isControlRequest(String request) => directControl && _controlRequest.hasMatch(request);
+
+  String? _effortFor(String request) {
+    if (isControlRequest(request)) return 'low';
+    return reasoningEffortProvider == null ? reasoningEffort : reasoningEffortProvider!();
+  }
+
   String _instructionsFor(bool writtenImageAnswer) {
     final base = writtenImageAnswer
         ? '${instructions.replaceFirst(_complexWorkInstructions, _writtenImageInstructions)}\n'
               'For an image description or analysis, the requested complete final answer takes precedence over '
               'the ordinary one-sentence voice brevity rule.'
+        : directControl
+        ? '$instructions\n$controlInstructions'
         : instructions;
     final env = environment?.call()?.trim();
     return env == null || env.isEmpty ? base : '$base\n$env';
@@ -1073,7 +1137,7 @@ class DelegationExecutor {
             instructions: _instructionsFor(writtenImageAnswer),
             input: input,
             tools: specs,
-            reasoningEffort: reasoningEffortProvider == null ? reasoningEffort : reasoningEffortProvider!(),
+            reasoningEffort: _effortFor(request),
             onToolCall: enqueue,
           ),
           report._cancelSignal.future.then<DelegationModelTurn>((_) => throw StateError('Delegation cancelled.')),
@@ -1124,7 +1188,10 @@ class DelegationExecutor {
           ..add({'type': 'function_call', 'call_id': c.callId, 'name': c.name, 'arguments': c.arguments})
           ..add({'type': 'function_call_output', 'call_id': c.callId, 'output': run.resultJson ?? '{"ok":false}'});
       }
-      if (names.contains('take_screenshot')) {
+      final after = queued.values.any(_changesScreen) ? await _screenAfterInput(report, sw) : null;
+      if (after != null) {
+        input.add(_userMessage('The screen after these calls.', after));
+      } else if (names.contains('take_screenshot')) {
         final s = latestScreenshot?.call();
         if (s != null) input.add(_userMessage('Fresh screenshot.', s));
       }
@@ -1138,15 +1205,47 @@ class DelegationExecutor {
   }
 
   static const _pointTools = {'click_screen', 'move_pointer'};
+
+  /// Whether [call] can change what the screen shows.
+  static bool _changesScreen(DelegationToolCall call) => switch (call.name) {
+    'click_screen' || 'control_pointer' || 'move_pointer' || 'scroll_screen' || 'type_text' || 'send_keys' => true,
+    'clipboard' => RegExp(r'"action"\s*:\s*"paste"').hasMatch(call.arguments),
+    _ => false,
+  };
+
+  /// Gives the screen [lookAfterInput] to react; a cancelled request stops at once.
+  Future<void> _settle(DelegationReport report) async {
+    await Future.any([Future<void>.delayed(lookAfterInput), report._cancelSignal.future]);
+    _checkActive(report);
+  }
+
+  /// The screen after pointer/keyboard calls, so the model sees their effect
+  /// without asking for it in another round. Null when it cannot be captured:
+  /// the calls themselves still worked.
+  Future<DelegationImage?> _screenAfterInput(DelegationReport report, Stopwatch sw) async {
+    if (!directControl || !tools.any((t) => t.name == 'take_screenshot')) return null;
+    await _settle(report);
+    final before = latestScreenshot?.call();
+    await _exec(report, sw, 'take_screenshot', '{}', 'after_${report.id}_${report.steps}');
+    if (!report.tools.last.ok) {
+      report.tools.removeLast();
+      return null;
+    }
+    final shot = latestScreenshot?.call();
+    return identical(shot, before) ? null : shot;
+  }
+
   static const _sessionSteps = 12;
   static const _sessionTurnTimeout = Duration(minutes: 2);
 
   /// Instructions for the model that works inside a live session.
   static String sessionInstructions({String? environment, String? pinnedNote, String? memory}) => [
     instructions,
+    controlInstructions,
     'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. '
         'To click or move the pointer, find the center of the element in that picture and pass it as x and y. '
-        'Without a screen picture, or after the screen has changed, call take_screenshot first. '
+        'Without a screen picture, or when the screen changed by something other than your own calls, call '
+        'take_screenshot first. '
         'Never guess a point.',
     if (environment != null && environment.trim().isNotEmpty) environment.trim(),
     if (memory != null && memory.trim().isNotEmpty) 'Conversation memory (background only):\n${memory.trim()}',
@@ -1172,6 +1271,7 @@ class DelegationExecutor {
       var chain = Future<void>.value();
       var accepting = true;
       var lookAgain = false;
+      var screenChanged = false;
       Object? failure;
 
       String refuse(String why) => jsonEncode({'ok': false, 'error': why});
@@ -1191,6 +1291,7 @@ class DelegationExecutor {
           final old = shot == null || _now().difference(shot.capturedAt) > freshScreenshotAfter;
           if (old || !session.hasSeen(shot)) {
             if (old) {
+              if (screenChanged) await _settle(report);
               await _exec(report, sw, 'take_screenshot', '{}', 'shot_${call.callId}');
               if (!report.tools.last.ok) {
                 stopped = 'No current screenshot is available, so nothing was clicked.';
@@ -1203,8 +1304,13 @@ class DelegationExecutor {
             return refuse('Not done: the screen picture was outdated. Choose the point again in the fresh screenshot.');
           }
         }
+        if (call.name == 'take_screenshot' && screenChanged) {
+          await _settle(report);
+          screenChanged = false;
+        }
         await _exec(report, sw, call.name, call.arguments, call.callId);
         final result = report.tools.last;
+        if (result.ok && _changesScreen(call)) screenChanged = true;
         if (isInput && !result.ok) {
           stopped = 'Not done: an earlier input step failed. Do not retry; report the failure.';
         }
@@ -1250,6 +1356,10 @@ class DelegationExecutor {
         break;
       }
       report.toolsDone = sw.elapsed;
+      if (screenChanged && stopped == null && !lookAgain) {
+        final after = await _screenAfterInput(report, sw);
+        if (after != null) pictures.add((after, 'The screen after these calls.'));
+      }
       session.reply(outputs, pictures: pictures);
     }
     report.resultText = _summarize(report, texts);

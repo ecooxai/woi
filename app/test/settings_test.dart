@@ -105,11 +105,15 @@ void main() {
     }
   });
 
-  test('reply delay defaults to 2 s, is clamped, and sets the Direct server VAD silence', () async {
+  test('reply delay defaults to 0, is clamped, and sets the Direct server VAD silence', () async {
     const d = AppSettings(backendMode: BackendMode.direct);
-    expect(d.replyDelayMs, 2000);
-    expect(AppSettings.fromJson(const {}).replyDelayMs, 2000);
-    expect(AppSettings.fromJson(const {'replyDelayMs': 50}).replyDelayMs, kMinReplyDelayMs);
+    expect(d.replyDelayMs, 0);
+    expect(AppSettings.fromJson(const {}).replyDelayMs, 0);
+    expect(AppSettings.fromJson(const {'replyDelayMs': -50}).replyDelayMs, kMinReplyDelayMs);
+    expect(AppSettings.fromJson(const {'replyDelayMs': 2000}).replyDelayMs, 0, reason: 'the old default moves once');
+    expect(AppSettings.fromJson(const {'replyDelayMs': 1500}).replyDelayMs, 1500, reason: 'a chosen value stays');
+    final chosen = AppSettings.fromJson(d.copyWith(replyDelayMs: 2000).toJson());
+    expect(chosen.replyDelayMs, 2000, reason: 'chosen after the change');
     expect(AppSettings.fromJson(const {'replyDelayMs': 99999}).replyDelayMs, kMaxReplyDelayMs);
     final longer = d.copyWith(replyDelayMs: 3000);
     expect(AppSettings.fromJson(longer.toJson()).replyDelayMs, 3000);

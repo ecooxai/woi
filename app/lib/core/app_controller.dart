@@ -171,7 +171,12 @@ Your backend sees the user's screen, camera frames and images open in Woi's view
 every app tool. Delegate at once, every time, for: clicking, pointing or typing; questions about what is on the
 screen, in the camera or in an image, video or audio; opening/closing/switching the camera or screen sharing; files,
 notes, commands and settings. Never say that you cannot see or click, and never describe a picture from memory.
-Say the result only after the backend reports it, in one short sentence, and say plainly when something failed.
+Clicking, pointing, scrolling, typing and pressing keys: delegate as the very first thing you do, without a word before
+it ("got it", "saving now" and the like are wrong). When it worked, say nothing at all: the user sees it happen. A
+backend result of "Done." means stay silent. This replaces every rule above about confirming or reporting a result.
+Speak only when it failed or when the user also asked for an answer, and then say just that.
+For everything else say the result only after the backend reports it, in one short sentence, and say plainly when
+something failed.
 Report a permission_pending/starting result as pending; only active confirms that capture has started.
 ''';
 
@@ -819,7 +824,11 @@ class AppController extends ChangeNotifier {
 
   PipelineOptions _pipelineOptions() => PipelineOptions(
     autoScreenshot: _settings.autoScreenshot && platform.autoScreenshot(),
-    screenshotDelay: Duration(milliseconds: _settings.screenshotDelayMs),
+    // gpt-live 1.2 clicks from this picture, often within a second: it must
+    // be there before the request ends.
+    screenshotDelay: _settings.liveModelClicks
+        ? Duration.zero
+        : Duration(milliseconds: _settings.screenshotDelayMs),
     screenshotScale: _settings.screenshotScale,
     screenshotJpegQuality: _settings.screenshotJpegQuality,
     micMode: _settings.micMode,

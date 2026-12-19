@@ -14,6 +14,7 @@ import '../platform/screen_capture.dart';
 import '../platform/shell.dart';
 import 'confirmation.dart';
 import 'clipboard_tool.dart';
+import 'long_text_paste.dart';
 import 'pointer_tools.dart';
 import 'python_tool.dart';
 import 'tool_registry.dart';
@@ -234,6 +235,7 @@ ToolSpec _spec(String name, String description, Map<String, Object?> props, [Lis
 
 List<ToolDefinition> builtinTools(ToolEnvironment env) {
   final p = env.platform;
+  final longText = LongTextPaste(p.clipboard, p.input);
 
   Future<bool> approveWrite(FileWriteRequest r, ToolInvocation call) async {
     if (call.automaticallyAuthorized) {
@@ -393,7 +395,8 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
         'type_text',
         'Insert literal text into the user\'s target editor immediately, before replying. '
             'The Android keyboard may be hidden; the tool recovers the input connection or uses the editable field directly. '
-            'An actual editable target is still required. Does not interpret shortcuts or modify the clipboard. '
+            'An actual editable target is still required. Does not interpret shortcuts. Pass long text whole: on a computer it '
+            'is pasted at once and the clipboard is put back afterwards. '
             'Report the returned delivery accurately: dispatched confirms input was sent, not that the app changed; '
             'applied means the editor acknowledged its edit action.',
         {
@@ -407,6 +410,8 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
         final TextInputReceipt receipt;
         if (input case final AcknowledgedTextInput acknowledged) {
           receipt = await acknowledged.typeTextWithReceipt(text);
+        } else if (text.length > LongTextPaste.threshold) {
+          receipt = await longText.paste(text);
         } else {
           await input.typeText(text);
           receipt = const TextInputReceipt(delivery: 'dispatched', backend: 'platform_input');

@@ -49,6 +49,13 @@ class LiveApiSocket implements RealtimeSocket {
 
   LiveSessionDelegation? delegation(String id) => _delegations[id];
 
+  /// The user's latest words, and the number of the turn they belong to.
+  String get userText => _user.text;
+  int get userTurn => _user._seq;
+
+  /// Ends GPT-Live's open turn now, so what it says next is a new one.
+  void endAssistantTurn() => _assistant.end();
+
   /// A session response is running or waits for tool results.
   bool get delegating => _delegations.values.any((d) => !d.finished);
 
@@ -224,10 +231,14 @@ class _Turn {
 
   void endAfter(Duration quiet) {
     timer?.cancel();
-    timer = Timer(quiet, () {
-      open = false;
-      emit(_event('turn.done'));
-    });
+    timer = Timer(quiet, end);
+  }
+
+  void end() {
+    timer?.cancel();
+    if (!open) return;
+    open = false;
+    emit(_event('turn.done'));
   }
 
   Map<String, Object?> _event(String type) => {

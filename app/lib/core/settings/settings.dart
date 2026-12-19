@@ -129,9 +129,13 @@ const kChatPaneMaxFraction = 0.6;
 const kEditApplyDelays = [0, 3, 5, 10, kRequireApproval];
 
 /// [AppSettings.replyDelayMs] default and range.
-const kDefaultReplyDelayMs = 2000;
-const kMinReplyDelayMs = 300;
+const kDefaultReplyDelayMs = 0;
+const kMinReplyDelayMs = 0;
 const kMaxReplyDelayMs = 5000;
+
+/// The default until settings carried 'replyDelayDefault'. Saved files hold
+/// it whether or not it was chosen, so it moves to the new default once.
+const _oldReplyDelayMs = 2000;
 
 /// [AppSettings.idleStandbySeconds] default and upper bound (0 = off).
 const kDefaultIdleStandbySeconds = 60;
@@ -307,9 +311,9 @@ class AppSettings {
   /// Wide two-pane layout: share of the width taken by the chat pane.
   final double chatPaneFraction;
 
-  /// Direct realtime: silence (ms) that ends the user's spoken turn. Shorter
-  /// pauses stay in the same message, and Woi waits at least this long after
-  /// the user stops before it answers.
+  /// Direct realtime: extra silence (ms) that ends the user's spoken turn.
+  /// Shorter pauses stay in the same message; 0 answers as soon as the server
+  /// hears the speech end. GPT-Live decides that by itself.
   final int replyDelayMs;
 
   /// After this many idle seconds, hands-free and gpt-live push-to-talk close
@@ -537,6 +541,7 @@ class AppSettings {
     'usageGuardPercent': usageGuardPercent,
     'chatPaneFraction': chatPaneFraction,
     'replyDelayMs': replyDelayMs,
+    'replyDelayDefault': kDefaultReplyDelayMs,
     'idleStandbySeconds': idleStandbySeconds,
     'useLatestModels': useLatestModels,
     'knownModels': knownModels,
@@ -620,7 +625,9 @@ class AppSettings {
         kChatPaneMinFraction,
         kChatPaneMaxFraction,
       ),
-      replyDelayMs: i('replyDelayMs', d.replyDelayMs).clamp(kMinReplyDelayMs, kMaxReplyDelayMs),
+      replyDelayMs: j['replyDelayDefault'] == null && j['replyDelayMs'] == _oldReplyDelayMs
+          ? d.replyDelayMs
+          : i('replyDelayMs', d.replyDelayMs).clamp(kMinReplyDelayMs, kMaxReplyDelayMs),
       idleStandbySeconds: i('idleStandbySeconds', d.idleStandbySeconds).clamp(0, kMaxIdleStandbySeconds),
       useLatestModels: b('useLatestModels', d.useLatestModels),
       knownModels: j['knownModels'] is List ? (j['knownModels'] as List).whereType<String>().toList() : d.knownModels,

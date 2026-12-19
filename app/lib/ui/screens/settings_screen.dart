@@ -362,6 +362,24 @@ class _SettingsViewState extends State<SettingsView> {
         (w) => _switch(w, _s.echoCancellation, (v) => _apply(_s.copyWith(echoCancellation: v))),
         keywords: 'audio speakers music videos',
       ),
+      _Item(
+        'Reply delay',
+        '',
+        detail: _s.backendMode == BackendMode.gptLive
+            ? 'Silence to wait for after you stop speaking. GPT-Live never waits for it; only Realtime mode does.'
+            : 'Silence to wait for after you stop speaking. At 0 a short pause can end your turn.',
+        (w) => _slider(
+          value: _s.replyDelayMs.toDouble(),
+          min: kMinReplyDelayMs.toDouble(),
+          max: kMaxReplyDelayMs.toDouble(),
+          divisions: (kMaxReplyDelayMs - kMinReplyDelayMs) ~/ 100,
+          label: '${(_s.replyDelayMs / 1000).toStringAsFixed(1)} s',
+          semantic: 'Reply delay',
+          onChanged: (v) => _preview(_s.copyWith(replyDelayMs: v.round())),
+          onChangeEnd: (v) => _apply(_s.copyWith(replyDelayMs: v.round())),
+        ),
+        keywords: 'silence wait pause response timing',
+      ),
     ]),
     _Group('preferences', 'Preferences', [
       _Item(
@@ -412,23 +430,6 @@ class _SettingsViewState extends State<SettingsView> {
 
   List<_Group> _advancedGroups() => [
     _Group('audio', 'Voice timing & behavior', [
-      if (_s.backendMode != BackendMode.gptLive)
-        _Item(
-          'Reply delay',
-          '',
-          detail: 'Pause before ending your turn.',
-          (w) => _slider(
-            value: _s.replyDelayMs.toDouble(),
-            min: kMinReplyDelayMs.toDouble(),
-            max: kMaxReplyDelayMs.toDouble(),
-            divisions: (kMaxReplyDelayMs - kMinReplyDelayMs) ~/ 100,
-            label: '${(_s.replyDelayMs / 1000).toStringAsFixed(1)} s',
-            semantic: 'Reply delay',
-            onChanged: (v) => _preview(_s.copyWith(replyDelayMs: v.round())),
-            onChangeEnd: (v) => _apply(_s.copyWith(replyDelayMs: v.round())),
-          ),
-          keywords: 'silence response timing',
-        ),
       _Item(
         'Idle standby',
         '',
