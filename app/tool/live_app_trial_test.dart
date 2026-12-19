@@ -11,6 +11,8 @@
 // WOI_LIVE_TOOL was called (default click_screen) and prints what happened.
 //
 // DIR holds speech.wav ("click the Save button") and screen.png (1280x720).
+// After the n-th fitting action the screenshot is CASE-after<n>.png (CASE: the
+// name of the WAV without .wav), else after.png, else it stays the same.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -79,6 +81,17 @@ class _HelperTransport implements LiveRtcTransport {
   Future<void> close() async => send({'close': true});
 }
 
+const _actions = {'click_screen', 'type_text', 'send_keys', 'drag_pointer', 'scroll_screen'};
+
+/// Whether a call would change the drawn screen: a click or drag has to start on Save.
+bool _fits(String name, String args) {
+  if (name != 'click_screen' && name != 'drag_pointer') return _actions.contains(name);
+  final a = jsonDecode(args) as Map;
+  final at = name == 'click_screen' ? a : (a['points'] as List).first as Map;
+  final x = at['x'], y = at['y'];
+  return x is num && y is num && x >= 870 && x <= 991 && y >= 388 && y <= 435;
+}
+
 void main() {
   final dir = Platform.environment['WOI_LIVE_TRIAL'];
   // (name, typed text or null for the recorded speech, tool expected, spoken answer wanted)
@@ -132,7 +145,13 @@ void main() {
           sendKeysTool(platform.services.input),
           clipboardTool(platform.services.clipboard, platform.services.input),
         ];
-        final png = await File('$dir/screen.png').readAsBytes();
+        final stem = (wav ?? 'speech.wav').split('/').last.replaceFirst('.wav', '');
+        var done = 0;
+        File screen() => [
+          for (var i = done; i > 0; i--) File('$dir/$stem-after$i.png'),
+          if (done > 0) File('$dir/after.png'),
+          File('$dir/screen.png'),
+        ].firstWhere((f) => f.existsSync());
         final watch = Stopwatch()..start();
         void log(String s) => stdout.writeln('${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} $s');
         late _HelperTransport transport;
@@ -140,7 +159,7 @@ void main() {
         final clicks = <Map<String, Object?>>[];
         final calls = <(String, String)>[];
         void picture() => backend.sendImage(
-          png,
+          screen().readAsBytesSync(),
           note: "Screenshot of the user's screen. Image is 1280x720; use its pixel coordinates.",
         );
         backend = LiveWebRtcBackend(
@@ -155,7 +174,11 @@ void main() {
             log('TOOL $name $args');
             calls.add((name, args));
             if (name == 'click_screen') clicks.add((jsonDecode(args) as Map).cast<String, Object?>());
-            if (name == 'take_screenshot') picture();
+            if (_fits(name, args)) done++;
+            if (name == 'take_screenshot') {
+              log('SCREEN ${screen().path.split('/').last}');
+              picture();
+            }
             return '{"ok":true}';
           },
         );
@@ -189,6 +212,7 @@ void main() {
         );
         log('connected');
         picture();
+        log('ASK');
         text != null ? backend.sendText(text) : transport.send({'speak': true});
         final end = watch.elapsed + const Duration(seconds: 25);
         while (watch.elapsed < end && (!calls.any((c) => c.$1 == tool) || speaks && said.isEmpty)) {

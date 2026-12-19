@@ -154,7 +154,8 @@ class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput {
             points[i - 1].x + (points[i].x - points[i - 1].x) * k / n,
             points[i - 1].y + (points[i].y - points[i - 1].y) * k / n,
           ),
-          ...['sleep', '0.008'],
+          // Windows merge fast motion: rest at each requested point so that corners are seen.
+          ...['sleep', k == n ? '0.03' : '0.008'],
         ],
       ...['sleep', '0.08', 'mouseup', _button(button)],
     ];

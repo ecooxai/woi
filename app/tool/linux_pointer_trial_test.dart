@@ -15,6 +15,8 @@ import tkinter as tk
 t = tk.Tk(); t.geometry("600x400+100+50"); t.title("pointer trial")
 def out(*a): print(*a, flush=True)
 t.bind("<ButtonPress>", lambda e: out("down", e.num, e.x_root, e.y_root))
+# Tk 9 reports wheel buttons 4 and 5 only as MouseWheel.
+t.bind("<MouseWheel>", lambda e: out("down", 4 if e.delta > 0 else 5, e.x_root, e.y_root))
 t.bind("<ButtonRelease>", lambda e: out("up", e.num, e.x_root, e.y_root))
 t.bind("<Motion>", lambda e: out("move", int(bool(e.state & 0x700)), e.x_root, e.y_root))
 t.after(300, lambda: out("ready")); t.mainloop()
