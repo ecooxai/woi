@@ -2,6 +2,8 @@
 #define WOI_REPLAY_LINE_H_
 // Delay line for the outgoing GPT-Live microphone: replaces the captured audio
 // with earlier recorded PCM followed by the live capture, without a gap.
+// The delay shrinks as it plays: long pauses are shortened and speech is sent
+// faster at the same pitch (see Splice()).
 // Dependency-free (C++14); test: linux/test/replay_line_test.cc.
 //
 // Process() runs on the WebRTC audio thread, everything else on the main
@@ -166,8 +168,19 @@ class ReplayLine {
   static constexpr int kPrerollFrames = 25;     // quiet kept before speech
   static constexpr int kMaxScanFrames = 60;     // work limit per Process()
   static constexpr int kEndFrames = 2;
+  // Every second frame jumps ahead by about 14 ms: 1.7 times real time.
+  static constexpr int kSpliceEvery = 2;
+  static constexpr int kJumpUs = 14000;
+  static constexpr int kJumpRangeUs = 6500;  // either way; a period of 77 Hz
+  // Audio left queued by a jump: before the handover the rest still has to
+  // arrive in chunks, and running dry would put a hole into a word.
+  static constexpr int kReserveFrames = 1;
+  static constexpr int kReserveFramesUnjoined = 70;
   static constexpr float kMinFloor = 15.0f;
   static constexpr float kFloorRise = 1.001f;  // per 10 ms, doubles in 7 s
+
+  // faster = false: speech keeps its own speed (tests compare samples).
+  explicit ReplayLine(bool faster = true) : faster_(faster) {}
 
   // Starts a fresh replay in HOLD.
   void Begin() { Restart(true); }
@@ -245,9 +258,11 @@ class ReplayLine {
     if (quiet_run_ >= kQuietRunFrames) {
       CatchUp(rate, n);
     }
-    ReplayQueue::Cursor at = main_.head();
-    main_.Render(&at, rate, data, n);
-    main_.Skip(ReplayQueue::kTicksPerFrame);
+    if (!faster_ || ++since_splice_ < kSpliceEvery || !Splice(rate, data, n)) {
+      ReplayQueue::Cursor at = main_.head();
+      main_.Render(&at, rate, data, n);
+      main_.Skip(ReplayQueue::kTicksPerFrame);
+    }
     const float rms = Rms(data, n);
     UpdateFloor(rms);
     quiet_run_ = IsQuiet(rms) ? quiet_run_ + 1 : 0;
@@ -296,6 +311,65 @@ class ReplayLine {
     return true;
   }
 
+  // Sends one frame that fades from the head of the queue into the audio a few
+  // ms later, where the waveform is most alike: time passes, the pitch stays.
+  // False, with nothing done, when too little is queued.
+  bool Splice(int rate, float* out, size_t n) {
+    const int range = static_cast<int>(int64_t{rate} * kJumpRangeUs / 1000000);
+    const int aim = static_cast<int>(int64_t{rate} * kJumpUs / 1000000) + owed_;
+    const int low = std::max(rate / 500, aim - range);
+    const int high = std::max(low, aim + range);
+    const size_t need = static_cast<size_t>(high) + n;
+    const int reserve = handed_over_ ? kReserveFrames : kReserveFramesUnjoined;
+    const int64_t step = ReplayQueue::kTicksPerSecond / rate;
+    if (main_.ticks() < static_cast<int64_t>(need) * step +
+                            reserve * ReplayQueue::kTicksPerFrame) {
+      return false;
+    }
+    scratch_.resize(need);
+    ReplayQueue::Cursor at = main_.head();
+    main_.Render(&at, rate, scratch_.data(), need);
+    // Coarse at about 8 kHz, then exact around the best match.
+    const int coarse = std::max(1, rate / 8000);
+    int best = low;
+    float best_score = -2.0f;
+    for (int d = low; d <= high; d += coarse) {
+      const float score = Likeness(d, n, static_cast<size_t>(coarse));
+      if (score > best_score) best_score = score, best = d;
+    }
+    if (coarse > 1) {
+      const int from = std::max(low, best - coarse + 1);
+      const int to = std::min(high, best + coarse - 1);
+      best_score = -2.0f;
+      for (int d = from; d <= to; ++d) {
+        const float score = Likeness(d, n, 1);
+        if (score > best_score) best_score = score, best = d;
+      }
+    }
+    for (size_t i = 0; i < n; ++i) {
+      const float t = static_cast<float>(i + 1) / static_cast<float>(n + 1);
+      const float a = scratch_[i];
+      out[i] = a + (scratch_[i + static_cast<size_t>(best)] - a) * t;
+    }
+    main_.Skip(ReplayQueue::kTicksPerFrame + best * step);
+    owed_ = aim - best;  // keeps the average speed
+    since_splice_ = 0;
+    return true;
+  }
+
+  // Normalized correlation of the first n scratch samples with those d later.
+  float Likeness(int d, size_t n, size_t stride) const {
+    const float* a = scratch_.data();
+    const float* b = a + d;
+    float ab = 0.0f, aa = 1.0f, bb = 1.0f;
+    for (size_t i = 0; i < n; i += stride) {
+      ab += a[i] * b[i];
+      aa += a[i] * a[i];
+      bb += b[i] * b[i];
+    }
+    return ab / std::sqrt(aa * bb);
+  }
+
   // Drops quiet frames from the head, but keeps the preroll before the next
   // frame that is not quiet (or not known yet).
   void CatchUp(int rate, size_t n) {
@@ -331,10 +405,13 @@ class ReplayLine {
     hold_ = true;
     handed_over_ = false;
     peak_ = 0.0f;
+    since_splice_ = 0;
+    owed_ = 0;
     quiet_run_ = 0;
     floor_ = -1.0f;
   }
 
+  const bool faster_;
   std::mutex mutex_;
   ReplayQueue main_;
   ReplayQueue tail_;
@@ -343,6 +420,8 @@ class ReplayLine {
   bool handed_over_ = false;
   float peak_ = 0.0f;  // loudest 10 ms that came in
   int64_t quiet_run_ = 0;
+  int since_splice_ = 0;
+  int owed_ = 0;  // samples the jumps so far were too short
   float floor_ = -1.0f;
   std::vector<float> scratch_;
 };

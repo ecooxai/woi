@@ -9,10 +9,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WoiReplayLineTest {
-    private val line = WoiReplayLine()
+    /** At its own speed, so samples can be compared. */
+    private val line = WoiReplayLine(faster = false)
 
     /** Feeds one live frame and returns what goes out. */
-    private fun frame(rate: Int, live: (Int) -> Float): FloatArray {
+    private fun frame(rate: Int, line: WoiReplayLine = this.line, live: (Int) -> Float): FloatArray {
         val n = rate / 100
         val b = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder())
         for (i in 0 until n) b.putFloat(live(i))
@@ -209,5 +210,50 @@ class WoiReplayLineTest {
         line.begin()
         repeat(6100) { flat(48000, 100) }
         assertEquals(60000, line.push(ByteArray(0)))
+    }
+
+    /** The usual wake: 2 s of quiet, 3 s of speech, then quiet live audio. */
+    @Test fun speechCatchesUpFasterAtTheSamePitch() {
+        for (rate in listOf(16000, 32000, 48000)) {
+            val line = WoiReplayLine()
+            val tone = { r: Int, amp: Int, i: Int -> (amp * sin(2 * PI * 200 * i / r)).toFloat() }
+            line.begin()
+            line.push(pcm(48000) { tone(24000, 10, it).toInt() })
+            line.push(pcm(72000) { tone(24000, 6000, it).toInt() })
+            line.handover(-1)
+            line.play()
+            val out = ArrayList<FloatArray>()
+            while (line.active && out.size < 1000) out += frame(rate, line) { tone(rate, 10, it) }
+            assertTrue("$rate: caught up after ${out.size} frames", out.size < 300)
+            val first = out.indexOfFirst { f -> f.any { it > 2000 } }
+            val last = out.indexOfLast { f -> f.any { it > 2000 } }
+            assertTrue("$rate: speech from $first", first in 10..55)
+            assertTrue("$rate: speech took ${last - first}", last - first in 160..195)
+            val speech = out.subList(first + 1, last).flatMap { it.toList() }
+            val hz = speech.zipWithNext().count { (a, b) -> a < 0 && b >= 0 } * rate.toDouble() / speech.size
+            assertEquals(200.0, hz, 4.0)
+            val step = speech.zipWithNext().maxOf { (a, b) -> abs(b - a) }
+            assertTrue("$rate: step $step", step < 6000 * 2 * PI * 200 / rate * 1.3 + 2)
+        }
+    }
+
+    @Test fun fasterSpeechStaysInOrderWithoutHoles() {
+        val line = WoiReplayLine()
+        line.begin()
+        line.push(pcm(24000) { 1000 + it }) // value = position
+        line.handover(-1)
+        line.play()
+        var live = 25000
+        val out = (0 until 20).flatMap { frame(24000, line) { (live++).toFloat() }.toList() }
+        for ((a, b) in out.zipWithNext()) assertTrue("$a then $b", b > a && b - a < 7)
+        line.end()
+        // Recorder chunks still arriving: it never runs dry.
+        line.begin()
+        line.push(frames(List(100) { 3000 }))
+        line.play()
+        repeat(40) {
+            repeat(10) { assertTrue(frame(48000, line) { 0f }.all { it == 3000f }) }
+            line.push(frames(List(10) { 3000 }))
+        }
     }
 }
