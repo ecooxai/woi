@@ -60,6 +60,50 @@ String? pointerAction(String request) {
 bool _usableShot(Screenshot? s) =>
     s != null && s.width > 0 && s.height > 0 && s.originalWidth > 0 && s.originalHeight > 0;
 
+/// [spec] also asking for the width of the image a point was read from, for a
+/// model that gets screenshots and, at another size, video of the same screen.
+ToolSpec withImageWidth(ToolSpec spec) {
+  if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen'}.contains(spec.name)) return spec;
+  return ToolSpec(
+    name: spec.name,
+    description: spec.description,
+    parameters: {
+      ...spec.parameters,
+      'properties': {
+        ...?(spec.parameters['properties'] as Map?)?.cast<String, Object?>(),
+        'image_width': {
+          'type': 'integer',
+          'description': 'Width in pixels of the image (screenshot or video frame) the point was read from',
+        },
+      },
+      'required': [...?(spec.parameters['required'] as List?)?.cast<String>(), 'image_width'],
+    },
+  );
+}
+
+/// [args] with every coordinate in pixels of [shot]. They are in pixels of an
+/// image of the same screen that is `image_width` wide ([withImageWidth]);
+/// a width that cannot be meant so (0 as filler, a point outside) is ignored.
+Map<String, Object?> pointsInShot(Map<String, Object?> args, Screenshot? shot) {
+  final width = args['image_width'];
+  if (width is! num || shot == null || !_usableShot(shot) || width < 160 || width == shot.width) return args;
+  final scale = shot.width / width;
+  if (args['x'] case final num x when x >= width) return args;
+  Object? fit(Object? v, int size) => v is num && v.isFinite ? (v * scale).round().clamp(0, size - 1) : v;
+  Map<String, Object?> point(Map<String, Object?> p) => {
+    ...p,
+    if (p.containsKey('x')) 'x': fit(p['x'], shot.width),
+    if (p.containsKey('y')) 'y': fit(p['y'], shot.height),
+  };
+  final points = args['points'], distance = args['distance'];
+  if (points is List && points.any((p) => p is Map && p['x'] is num && (p['x'] as num) >= width)) return args;
+  return {
+    ...point(args),
+    if (points is List) 'points': [for (final p in points) p is Map ? point(p.cast<String, Object?>()) : p],
+    if (distance is num && distance > 0) 'distance': (distance * scale).round(),
+  };
+}
+
 /// A point of the latest screenshot as a screen point, or null when [x] and
 /// [y] are not whole pixels inside it.
 Point<int>? _screenPoint(Screenshot shot, Object? x, Object? y) {
@@ -109,11 +153,11 @@ ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function()
     },
   ),
   handler: (args, call) async {
-    final raw = args['points'];
+    final shot = reference();
+    final raw = pointsInShot(args, shot)['points'];
     if (raw is! List || raw.length < 2 || raw.length > 100) throw ToolFailure('Give 2 to 100 points.');
     final button = MouseButton.values.asNameMap()[args.str('button', 'left')];
     if (button == null) throw ToolFailure('The button must be left, middle or right.');
-    final shot = reference();
     if (shot == null || !_usableShot(shot)) throw ToolFailure('Take a screenshot before dragging.');
     final points = <Point<int>>[];
     for (final (i, p) in raw.indexed) {
@@ -172,10 +216,11 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
       'additionalProperties': false,
     },
   ),
-  handler: (args, call) async {
+  handler: (given, call) async {
+    final shot = reference();
+    final args = pointsInShot(given, shot);
     final direction = ScrollDirection.values.asNameMap()[args.str('direction')];
     if (direction == null) throw ToolFailure('Scroll direction must be up, down, left or right.');
-    final shot = reference();
     // A live model fills in every parameter: 0 means it gave no distance.
     final wanted = args['distance'] == 0 ? null : args['distance'];
     int? distance;

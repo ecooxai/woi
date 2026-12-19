@@ -181,6 +181,9 @@ class LiveApiSocket implements RealtimeSocket {
     if (!_out.isClosed) _out.add(jsonEncode(event));
   }
 
+  /// What the user said last; changes with every new word.
+  String get heard => '${_user._seq} ${_user.text}';
+
   static Map<String, Object?> _map(Object? o) => o is Map ? o.cast<String, Object?>() : const {};
 
   void _receive(String raw) {

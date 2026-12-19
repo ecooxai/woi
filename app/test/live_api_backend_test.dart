@@ -201,6 +201,8 @@ void main() {
     final responses = (session['delegation'] as Map)['responses'] as Map;
     expect(responses['model'], 'gpt-6-sol');
     expect(responses['instructions'], endsWith(kLiveScreenFramesNote));
+    final click = (responses['tools'] as List).first as Map;
+    expect((click['parameters'] as Map)['required'], contains('image_width'));
     expect(rig.screens.single.shares, [true]);
     // Exact points still come from the app's full-size screenshot.
     rig.picture(1);
@@ -208,16 +210,6 @@ void main() {
     expect(rig.socket.sent.where((e) => '${e['type']}'.endsWith('.append')), isEmpty);
     await rig.dispose();
     expect(rig.screens.single.closed, isTrue);
-  });
-
-  test('only the H.264 line of the answer gets the start bitrate', () {
-    const answer =
-        'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\na=rtpmap:102 H264/90000\r\n'
-        'a=fmtp:102 packetization-mode=1\r\na=fmtp:103 apt=102\r\n';
-    expect(
-      withScreenVideoStart(answer),
-      answer.replaceFirst('mode=1', 'mode=1;x-google-start-bitrate=$kScreenVideoKbps'),
-    );
   });
 
   for (final status in [401, 429]) {
@@ -406,6 +398,73 @@ void main() {
     expect(rig.outputs.keys, ['c1', 'c2']);
     expect(rig.outputs['c2']!['ok'], false);
     await rig.dispose();
+  });
+
+  group('a request that GPT-Live delegates twice', () {
+    Future<_Rig> clicked() async {
+      final rig = _Rig();
+      await rig.connect();
+      rig.picture(1);
+      rig.heard('Click Save.');
+      rig.delegate('item_1');
+      rig.calls('item_1', [
+        ('c1', 'click_screen', {'x': 640, 'y': 400, 'target': 'Save', 'button': 'left'}),
+      ]);
+      await _wait(() => rig.continues == 1);
+      return rig;
+    }
+
+    List<String> acted(_Rig rig) => [
+      for (final (name, _) in rig.tools)
+        if (name != 'take_screenshot') name,
+    ];
+
+    for (final finished in [true, false]) {
+      test('clicks once${finished ? '' : ', also while the first is still answering'}', () async {
+        final rig = await clicked();
+        if (finished) {
+          rig.answer('item_1', 'Done.');
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        rig.delegate('item_2');
+        rig.calls('item_2', [
+          ('d1', 'click_screen', {'x': 643, 'y': 398, 'target': 'Save button'}),
+        ]);
+        await _wait(() => rig.outputs.containsKey('d1'));
+        expect(rig.outputs['d1'], allOf(containsPair('ok', true), contains('already_done')));
+        expect(acted(rig), ['click_screen']);
+        // The model may still insist: it knows the user's words.
+        rig.calls('item_2', [
+          ('d2', 'click_screen', {'x': 643, 'y': 398}),
+        ]);
+        await _wait(() => rig.outputs.containsKey('d2'));
+        expect(acted(rig), ['click_screen', 'click_screen']);
+        await rig.dispose();
+      });
+    }
+
+    test('but new words, another place and several clicks in one request all act', () async {
+      final rig = await clicked();
+      rig.calls('item_1', [
+        ('c2', 'click_screen', {'x': 640, 'y': 400}),
+      ]);
+      await _wait(() => rig.continues == 2);
+      rig.answer('item_1', 'Done.');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      rig.delegate('item_2');
+      rig.calls('item_2', [
+        ('d1', 'click_screen', {'x': 640, 'y': 440}),
+      ]);
+      await _wait(() => rig.outputs.containsKey('d1'));
+      rig.heard('Once more.');
+      rig.delegate('item_3');
+      rig.calls('item_3', [
+        ('e1', 'click_screen', {'x': 640, 'y': 440}),
+      ]);
+      await _wait(() => rig.outputs.containsKey('e1'));
+      expect(acted(rig), List.filled(4, 'click_screen'));
+      await rig.dispose();
+    });
   });
 
   test('stop answers the open call as cancelled and runs nothing more', () async {

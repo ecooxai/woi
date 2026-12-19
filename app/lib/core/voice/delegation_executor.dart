@@ -237,6 +237,9 @@ class DelegationReport {
 
   bool get ok => error == null;
 
+  /// A call was left out because the request before had already done it.
+  bool repeated = false;
+
   static const _controlTools = {
     'click_screen', 'control_pointer', 'move_pointer', 'drag_pointer', 'scroll_screen', 'type_text', 'send_keys', //
     'clipboard', 'show_keyboard', 'hide_keyboard',
@@ -249,7 +252,7 @@ class DelegationReport {
   bool get silentControl {
     if (error != null || cancelled || !_bareDone.hasMatch(answerText.trim())) return false;
     final steps = tools.where((t) => t.name != 'take_screenshot');
-    return steps.isNotEmpty &&
+    return (steps.isNotEmpty || repeated) &&
         steps.every(
           (t) =>
               t.ok &&
@@ -290,6 +293,7 @@ class DelegationExecutor {
     this.speculativeCapture = true,
     this.directControl = false,
     this.lookAfterInput = const Duration(seconds: 1),
+    this.heard,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -335,6 +339,10 @@ class DelegationExecutor {
   /// With [directControl], how long the screen gets to react to pointer and
   /// keyboard calls before the picture that goes back with their results.
   final Duration lookAfterInput;
+
+  /// What the user said last, to tell a new request from a live session that
+  /// delegates the same one twice.
+  final String? Function()? heard;
   final DateTime Function() _now;
 
   static const _complexWorkInstructions =
@@ -1244,6 +1252,46 @@ class DelegationExecutor {
     return identical(shot, before) ? null : shot;
   }
 
+  /// Pointer and keyboard calls of the last session request that worked, and
+  /// what had been heard by then.
+  ({DateTime at, String? heard, List<DelegationToolRun> runs})? _lastInput;
+
+  /// Whether the request before the one that made [own] just made this very
+  /// [call] and the user has said nothing since.
+  bool _justDone(DelegationToolCall call, List<DelegationToolRun> own) {
+    final last = _lastInput;
+    if (last == null || identical(last.runs, own)) return false;
+    if (_now().difference(last.at) > const Duration(seconds: 10) || last.heard != heard?.call()) {
+      return false;
+    }
+    return last.runs.any((r) => r.name == call.name && _sameInput(r.argsJson, call.arguments));
+  }
+
+  static bool _sameInput(String a, String b) {
+    // Wording, filler and the source of a point do not change what is done.
+    const ignored = {'target', 'position', 'image_width'};
+    bool same(Object? p, Object? q, {bool near = false}) {
+      if (p is Map && q is Map) {
+        return {
+          ...p.keys,
+          ...q.keys,
+        }.difference(ignored).every((k) => same(p[k], q[k], near: k == 'x' || k == 'y' || k == 'distance'));
+      }
+      if (p is List && q is List) {
+        return p.length == q.length && p.indexed.every((e) => same(e.$2, q[e.$1]));
+      }
+      if (near && p is num && q is num) return (p - q).abs() <= 8;
+      Object plain(Object? v) => v == null || v == '' || v == 'left' ? false : v;
+      return plain(p) == plain(q);
+    }
+
+    try {
+      return same(jsonDecode(a), jsonDecode(b));
+    } catch (_) {
+      return false;
+    }
+  }
+
   static const _sessionSteps = 12;
   static const _sessionTurnTimeout = Duration(minutes: 2);
 
@@ -1269,6 +1317,8 @@ class DelegationExecutor {
     final canLook = tools.any((t) => t.name == 'take_screenshot');
     final texts = <String>[];
     final seen = <String>{};
+    final refused = <String>{};
+    final inputs = <DelegationToolRun>[];
     String? stopped;
     for (var step = 0; ; step++) {
       _checkActive(report);
@@ -1294,6 +1344,16 @@ class DelegationExecutor {
         final isInput = _inputTools.contains(call.name) || _pointTools.contains(call.name);
         if (stopped != null) return refuse(stopped!);
         if (isInput && lookAgain) return refuse('Not done: look at the fresh screenshot first.');
+        if (_changesScreen(call) && !refused.contains(call.name) && _justDone(call, inputs)) {
+          refused.add(call.name);
+          report.repeated = true;
+          return jsonEncode({
+            'ok': true,
+            'already_done':
+                'The request before this one did exactly this a moment ago, so it was not done twice. Call it '
+                'again only if the user asked for a repetition.',
+          });
+        }
         if (canLook && _pointTools.contains(call.name)) {
           // A point only fits the picture it was read from.
           var shot = latestScreenshot?.call();
@@ -1320,7 +1380,11 @@ class DelegationExecutor {
         report.model = session.model ?? report.model;
         await _exec(report, sw, call.name, call.arguments, call.callId, caller: report.model);
         final result = report.tools.last;
-        if (result.ok && _changesScreen(call)) screenChanged = true;
+        if (result.ok && _changesScreen(call)) {
+          screenChanged = true;
+          inputs.add(result);
+          _lastInput = (at: _now(), heard: heard?.call(), runs: inputs);
+        }
         if (isInput && !result.ok) {
           stopped = 'Not done: an earlier input step failed. Do not retry; report the failure.';
         }
@@ -1372,6 +1436,7 @@ class DelegationExecutor {
       }
       session.reply(outputs, pictures: pictures);
     }
+    if (identical(_lastInput?.runs, inputs)) _lastInput = (at: _now(), heard: heard?.call(), runs: inputs);
     report.resultText = _summarize(report, texts);
   }
 

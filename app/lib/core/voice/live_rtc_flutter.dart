@@ -386,19 +386,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
   @override
   Future<void> setAnswer(String sdp) async {
     final pc = _pc ?? (throw StateError('createOffer() first'));
-    final screen = _screenSender;
-    await pc.setRemoteDescription(RTCSessionDescription(screen == null ? sdp : withScreenVideoStart(sdp), 'answer'));
-    if (screen == null) return;
-    try {
-      // Fewer frames, never a smaller picture, when bandwidth is short. Before
-      // the answer this is not kept.
-      final kept = await screen.setParameters(
-        screen.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION,
-      );
-      if (!kept) debugPrint('webrtc screen video: resolution preference refused');
-    } catch (error) {
-      debugPrint('webrtc screen video: $error');
-    }
+    await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
   }
 
   /// How long the mic must stay off before recording stops (push-to-talk

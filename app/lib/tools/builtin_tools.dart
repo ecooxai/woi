@@ -302,7 +302,8 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
           'double': {'type': 'boolean', 'description': 'Double-click'},
         },
       ),
-      handler: (args, call) async {
+      handler: (given, call) async {
+        final args = pointsInShot(given, env.lastScreenshot);
         final pointer = env.pointerDelegate;
         if (pointer != null && env.settings().lunaPointerActive) {
           return pointer(
@@ -356,7 +357,8 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
           'position': {'type': 'string', 'enum': screenPositions},
         },
       ),
-      handler: (args, call) async {
+      handler: (given, call) async {
+        final args = pointsInShot(given, env.lastScreenshot);
         final pointer = env.pointerDelegate;
         if (pointer != null && env.settings().lunaPointerActive) {
           return pointer(

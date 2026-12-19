@@ -16,6 +16,7 @@ import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
 import '../responses/reasoning.dart';
+import '../../tools/pointer_tools.dart' show withImageWidth;
 import '../settings/settings.dart' show kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
 import 'context_sync.dart';
@@ -73,8 +74,9 @@ do not delegate is simply not done. Earlier frames are history; never guess a de
 
 /// Added for the text model in the same session, which gets sampled frames.
 const kLiveScreenFramesNote =
-    'Video frames of the screen may also arrive. They are shrunk: use them only to see what is happening. Take every '
-    'coordinate from the newest screenshot that states its size.';
+    'Video frames of the screen may also arrive, often smaller than the screenshots. Read points from the newest '
+    'screenshot where you can, and give image_width with every point: the width in pixels of the very image you read it '
+    'from.';
 
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
@@ -644,6 +646,7 @@ class LiveWebRtcBackend extends VoiceBackend
       reasoningEffortProvider: delegationReasoningEffortProvider,
       speculativeCapture: !config.phone,
       directControl: api,
+      heard: () => _session?.api?.heard,
       lookAfterInput: lookAfterInput,
     );
     _offerPictures();
@@ -869,7 +872,9 @@ class LiveWebRtcBackend extends VoiceBackend
                       ),
                       if (s.screen != null) kLiveScreenFramesNote,
                     ].join('\n\n'),
-                    'tools': [for (final t in _sessionTools(config)) t.toJson()],
+                    'tools': [
+                      for (final t in _sessionTools(config)) (s.screen == null ? t : withImageWidth(t)).toJson(),
+                    ],
                   },
                 }
               : {'type': 'client'},
