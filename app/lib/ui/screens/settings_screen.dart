@@ -15,7 +15,6 @@ import '../../core/settings/settings.dart';
 import '../../core/images/image_model_catalog.dart';
 import '../../core/lab/model_click_lab.dart';
 import '../../core/voice/backend_factory.dart';
-import '../../core/voice/live_rtc_transport.dart' show screenVideoSupported;
 import '../theme.dart';
 import '../widgets/contextual_find.dart';
 import '../login/login_screen.dart';
@@ -1355,7 +1354,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   Widget _voices() {
     const quick = ['marin', 'echo'];
-    final live = _s.audioModelFamily == AudioModelFamily.live;
+    final live = identical(_s.voiceChoices, kLiveVoices);
     final more = <String>{..._s.voiceChoices, _s.activeVoice}.where((v) => live || !quick.contains(v)).toList();
     String? unavailable(String v) => _s.voiceChoices.contains(v) ? null : 'Unavailable for this audio model.';
     return Column(

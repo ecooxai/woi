@@ -5,8 +5,12 @@
 # the time from the end of the speech to each step.
 #
 # usage: QA_BIN=<bundle/woi> qa/live_command_latency.sh [rounds] [ENV=value ...]
+# USE_KEY=1   copy the saved API key into the sandbox settings (deleted at the
+#             end), so that the session uses it and gets the screen as video
+# CARD=1      show a card with a changing number; prints what was shown/clicked
 # Variants can run side by side with their own QA_DISPLAY and QA_OUT.
 set -u
+umask 077
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 ROUNDS=${1:-3}; shift || true
 : "${QA_BIN:?set QA_BIN to the woi binary of a release bundle}"
@@ -20,6 +24,7 @@ Xvfb "$QA_DISPLAY" -screen 0 1280x800x24 >"$QA_OUT/xvfb.log" 2>&1 &
 XVFB=$!
 cleanup() {
   qa_stop_app 2>/dev/null
+  rm -f "$QA_OUT/data-latency/woi/settings.json" # may hold the key
   qa_kill_all 2>/dev/null
   "$REPO/qa/private_pw.sh" stop >/dev/null 2>&1
   kill "$XVFB" 2>/dev/null
@@ -36,13 +41,20 @@ pactl load-module module-remap-source master=qa_room.monitor source_name=qa_mic 
 pactl set-default-sink qa_speaker
 pactl set-default-source qa_mic
 qa_make_sandbox || exit 1
-qa_launch_app latency "{\"backendMode\":\"gptLive\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
+KEY=
+[ -n "${USE_KEY:-}" ] && KEY=$(python3 -I -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/share/woi/settings.json")))["apiKey"].strip())')
+qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"gpt-6-luna\",\"backendMode\":\"gptLive\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
   WOI_AUDIO_SINK=qa_speaker WOI_AUDIO_SOURCE=qa_mic WOI_MIC_MODE=handsFree "$@" || exit 1
 ( while kill -0 "$APP_PID" 2>/dev/null; do
     echo "$(date +%s.%N) $(awk '{print $14 + $15}' "/proc/$APP_PID/stat") $(awk '/VmRSS/ {print $2}' "/proc/$APP_PID/status")"
     sleep 1
   done >>"$QA_OUT/cpu.txt" 2>/dev/null ) &
 qa_track_pid $!
+KEY=
+if [ -n "${CARD:-}" ]; then
+  DISPLAY=$QA_DISPLAY python3 "$REPO/qa/screen_card.py" "$QA_OUT/card.txt" "${CARD_SECONDS:-9}" &
+  qa_track_pid $!
+fi
 t=0
 until grep -q '^gpt-live connected' "$APP_LOG"; do
   sleep 0.5; t=$((t + 1)); [ $t -gt 60 ] && { echo "never connected"; tail -5 "$APP_LOG"; exit 1; }
@@ -82,7 +94,11 @@ say() { # kind wav
     at=$(tail -n +"$from" "$APP_LOG" | sed -n 's/^gpt-live turn open.* t=//p' | head -1)
     echo "answer: voice $((at - end)) ms after speech"
     sleep 5
+    tail -n +"$from" "$APP_LOG" | sed -n 's/^gpt-live assistant: /  spoken: /p'
   fi
+  [ -n "${CARD:-}" ] && awk -v a="$((end / 1000 - 4))" '/click/ ? $1 > a : 0' "$QA_OUT/card.txt"
+  [ -n "${CARD:-}" ] && awk -v a="$((end / 1000))" '/card/ && $1 < a + 2 {p = q; q = $3 " " $4} END {print "  shown: " p ", then " q}' "$QA_OUT/card.txt"
 }
 for _ in $(seq "$ROUNDS"); do say click "$CLICK"; say answer "$ASK"; done
+grep -h '^webrtc screen' "$APP_LOG"
 awk 'NR>1 && $1>p {c=($2-u)/($1-p); s+=c; n++; if(c>m)m=c; if($3>r)r=$3} {p=$1;u=$2} END {if(n)printf "CPU average %.0f %%, peak %.0f %%; RAM peak %.0f MB\n", s/n, m, r/1024}' "$QA_OUT/cpu.txt"

@@ -11,7 +11,7 @@ import 'live_webrtc_backend.dart';
 /// capture. Other platforms retain their native WebRTC processing.
 void registerGptLive() {
   GptLiveHook.register((ctx) {
-    final byKey = screenVideoSupported && ctx.settings.liveUsesApiKey;
+    final byKey = ctx.settings.liveUsesApiKey;
     return LiveWebRtcBackend(
       transportFactory: () => FlutterLiveRtcTransport(
         options: LiveRtcOptions(
@@ -26,6 +26,7 @@ void registerGptLive() {
       audioReplay: NativeLiveAudioReplay.forPlatform(),
       credentialsProvider: ctx.credentials,
       sessionCredentials: byKey ? () => resolveCredentials(AuthMode.apiKey, ctx.settings.apiKey) : null,
+      sessionVoice: ctx.settings.voice,
       sessionModel: ctx.settings.delegateModel,
       speechEagerness: ctx.settings.liveEagerness,
       delegationObserver: ctx.delegationObserver,

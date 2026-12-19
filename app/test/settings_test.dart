@@ -126,8 +126,18 @@ void main() {
     expect(live.copyWith(replyDelayMs: 1000).sessionDiffers(live.copyWith(replyDelayMs: 1400)), isFalse);
     expect(live.copyWith(delegateModel: 'gpt-6-sol').sessionDiffers(live), isTrue, reason: 'it runs in the session');
     expect(live.liveUsesApiKey, isFalse, reason: 'no key saved');
+    final supported = screenVideoSupported;
+    addTearDown(() => screenVideoSupported = supported);
+    screenVideoSupported = true;
     final keyed = live.copyWith(apiKey: 'synthetic-key');
     expect(keyed.liveUsesApiKey, isTrue);
+    expect((keyed.activeVoice, keyed.voiceChoices), ('marin', kVoices), reason: 'a key may not use the login voices');
+    final echo = keyed.withActiveVoice('echo');
+    expect((echo.voice, echo.liveVoice), ('echo', live.liveVoice));
+    expect(() => keyed.withActiveVoice('cove'), throwsArgumentError);
+    screenVideoSupported = false;
+    expect((keyed.liveUsesApiKey, keyed.activeVoice), (false, 'cove'), reason: 'Android and Wayland keep the login');
+    screenVideoSupported = true;
     expect(keyed.sessionDiffers(live), isTrue);
     expect(keyed.copyWith(apiKey: 'synthetic-key-2').sessionDiffers(keyed), isTrue);
     final noVideo = keyed.copyWith(liveScreenVideo: false);

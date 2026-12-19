@@ -187,6 +187,7 @@ class LiveWebRtcBackend extends VoiceBackend
     this.sessionsSidebandBase = 'wss://api.openai.com/v1/live/sessions',
     this.keySessionsUrl = 'https://api.openai.com/v1/live/sessions',
     this.sessionCredentials,
+    this.sessionVoice = 'marin',
     this.sessionModel = 'gpt-6-luna',
     this.sessionStartTimeout = const Duration(seconds: 15),
     this.delegationFastModel = 'gpt-6-luna',
@@ -232,6 +233,10 @@ class LiveWebRtcBackend extends VoiceBackend
 
   /// API key for GPT-Live 1.2 sessions; null keeps them on the login.
   final Future<Credentials?> Function()? sessionCredentials;
+
+  /// Voice of a session opened with the API key, which may not use the
+  /// [kLiveVoices] of the login.
+  final String sessionVoice;
 
   /// The user's text model: sees the screenshots and calls the tools inside a
   /// GPT-Live 1.2 session.
@@ -718,7 +723,7 @@ class LiveWebRtcBackend extends VoiceBackend
   static const _tierOption = 'service_tier';
 
   /// Choosing a point or a key needs no long thinking; the click should be instant.
-  static final _effort = Platform.environment['WOI_TMP_EFFORT'] ?? 'low';
+  static const _effort = 'low';
 
   /// Whether a rejected call is worth one more try without the options that
   /// only make replies faster: the one the error names, else all of them.
@@ -795,6 +800,7 @@ class LiveWebRtcBackend extends VoiceBackend
       final skip = refused != null && refused.key == key?.bearerToken && DateTime.now().isBefore(refused.until);
       if (key != null && !skip) {
         s.byKey = true;
+        s.voice = sessionVoice;
         callUri = Uri.parse(keySessionsUrl);
         headers = key.headers();
       }
@@ -841,7 +847,7 @@ class LiveWebRtcBackend extends VoiceBackend
           'model': model,
           'instructions': s.screen == null ? instructions : '$instructions\n\n$kLiveScreenVideoNote',
           'audio': {
-            'output': {'voice': voice},
+            'output': {'voice': s.voice},
           },
           if (usesApi && !_refusedOptions.contains(_eagernessOption)) _eagernessOption: speechEagerness,
           'delegation': usesApi
@@ -891,6 +897,7 @@ class LiveWebRtcBackend extends VoiceBackend
         );
         _refusedOptions.clear();
         s.byKey = false;
+        s.voice = voice;
         if (s.screen case final screen?) unawaited(screen.shareScreen(false));
         s.screen = null;
         callLine?.drop();
@@ -2281,7 +2288,7 @@ class _LiveSession {
   final LiveRtcEventSource? controlSource;
   final LiveRtcTransport rtc;
   final String model;
-  final String voice;
+  String voice;
 
   /// Uses the `live/sessions` protocol ([api] once its sideband is open).
   final bool usesApi;

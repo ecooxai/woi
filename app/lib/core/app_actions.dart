@@ -375,7 +375,7 @@ class AppActions {
         final choice =
             s.voiceChoices.where((x) => x == lv).firstOrNull ?? s.voiceChoices.where((x) => lv.contains(x)).firstOrNull;
         if (choice == null) throw AppActionError('unknown voice "$v"; choices: ${s.voiceChoices.join(', ')}');
-        next = s.backendMode == BackendMode.gptLive ? s.copyWith(liveVoice: choice) : s.copyWith(voice: choice);
+        next = s.withActiveVoice(choice);
         done = 'voice $choice';
       case 'voice_model' || 'model':
         final norm = lv.replaceAll(' ', '-');

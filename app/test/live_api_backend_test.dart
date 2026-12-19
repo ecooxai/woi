@@ -193,6 +193,9 @@ void main() {
     expect(headers, {'Authorization': 'Bearer synthetic-key-a'});
     expect(rig.socket.headers, headers);
     final session = body['session']! as Map;
+    expect(session['audio'], {
+      'output': {'voice': 'marin'},
+    }, reason: 'the server denies a key the voices of the login');
     expect(session['instructions'], allOf(startsWith('Be brief.'), endsWith(kLiveScreenVideoNote)));
     final responses = (session['delegation'] as Map)['responses'] as Map;
     expect(responses['model'], 'gpt-6-sol');
@@ -218,6 +221,7 @@ void main() {
       expect(rig.socket.headers, headers);
       expect(jsonEncode(body), isNot(contains('You now see the user')));
       expect((body['session']! as Map)['speech_eagerness'], 'high');
+      expect(((body['session']! as Map)['audio'] as Map)['output'], {'voice': 'cove'});
       expect(rig.screens.single.shares.last, isFalse);
       final error = rig.events.whereType<BackendError>().single;
       expect((error.code, error.fatal), ('live_key_refused', false));

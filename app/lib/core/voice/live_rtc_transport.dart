@@ -1,5 +1,3 @@
-import 'dart:io';
-
 /// Media transport for the gpt-live backend (research/REALTIME_API.md §3).
 ///
 /// gpt-live only accepts microphone audio over RTP, so the backend needs a
@@ -65,13 +63,6 @@ abstract interface class LiveRtcScreenVideo {
   /// What is really sent (size, frames, bytes), for diagnostics.
   Future<Map<String, Object?>> screenVideoStats();
 }
-
-/// Whether this desktop can be streamed without asking: X11 gives the screen
-/// directly, Wayland shows a picker for every session.
-final bool screenVideoSupported =
-    Platform.isLinux &&
-    (Platform.environment['WAYLAND_DISPLAY'] ?? '').isEmpty &&
-    (Platform.environment['DISPLAY'] ?? '').isNotEmpty;
 
 /// How the screen is streamed: GPT-Live samples and shrinks the frames itself,
 /// and at this bitrate 720 lines stay as readable as 1080 (measured).

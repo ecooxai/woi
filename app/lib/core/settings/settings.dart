@@ -78,6 +78,15 @@ const kRealtimeModels = [
 ];
 
 /// Voices of the realtime WebSocket models (direct and API-key modes).
+/// Whether this desktop can be streamed without asking: X11 gives the screen
+/// directly, Wayland shows a picker for every session. Tests set it.
+bool screenVideoSupported =
+    Platform.isLinux &&
+    (Platform.environment['WAYLAND_DISPLAY'] ?? '').isEmpty &&
+    (Platform.environment['DISPLAY'] ?? '').isNotEmpty;
+
+/// Voices of the realtime models, and of GPT-Live sessions opened with an API
+/// key (which may not use [kLiveVoices]: "Session access denied").
 const kVoices = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 
 /// v3 voices accepted by gpt-live (§3.1). Realtime voices (marin, alloy...)
@@ -238,7 +247,10 @@ class AppSettings {
   final bool liveScreenVideo;
 
   /// GPT-Live sessions are opened with, and billed to, the saved API key.
-  bool get liveUsesApiKey => liveModelClicks && liveScreenVideo && autoScreenshot && apiKey.trim().isNotEmpty;
+  bool get liveUsesApiKey =>
+      screenVideoSupported && liveModelClicks && liveScreenVideo && autoScreenshot && apiKey.trim().isNotEmpty;
+
+  bool get _usesLiveVoice => backendMode == BackendMode.gptLive && !liveUsesApiKey;
 
   /// Screenshots sent to the model: fraction of the screen's physical
   /// pixels (0.25-1, never upscaled) and JPEG quality (50-100).
@@ -341,10 +353,10 @@ class AppSettings {
   final List<String> knownModels;
 
   /// The voice used by the current backend mode.
-  String get activeVoice => backendMode == BackendMode.gptLive ? liveVoice : voice;
+  String get activeVoice => _usesLiveVoice ? liveVoice : voice;
 
   /// Voices the current backend mode accepts.
-  List<String> get voiceChoices => backendMode == BackendMode.gptLive ? kLiveVoices : kVoices;
+  List<String> get voiceChoices => _usesLiveVoice ? kLiveVoices : kVoices;
 
   AuthMode get authMode => backendMode.authMode;
 
@@ -400,7 +412,7 @@ class AppSettings {
       final family = audioModelFamily == AudioModelFamily.live ? 'gpt-live' : 'realtime';
       throw ArgumentError.value(selected, 'voice', 'This voice is not supported by $family audio models.');
     }
-    return audioModelFamily == AudioModelFamily.live ? copyWith(liveVoice: value) : copyWith(voice: value);
+    return _usesLiveVoice ? copyWith(liveVoice: value) : copyWith(voice: value);
   }
 
   AppSettings copyWith({

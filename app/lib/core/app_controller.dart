@@ -69,7 +69,6 @@ import 'usage/model_guard.dart';
 import 'util/usage_limit.dart';
 import 'vision/click_locator.dart';
 import 'voice/backend_factory.dart';
-import 'voice/live_rtc_transport.dart' show screenVideoSupported;
 import 'voice/pinned_context.dart';
 import 'voice/voice_backend.dart';
 
@@ -462,7 +461,7 @@ class AppController extends ChangeNotifier {
     if (_settings.backendMode == BackendMode.gptLive &&
         _settings.fallbackToDirectOnLimit &&
         // The login's limit does not count for sessions on the API key.
-        !(screenVideoSupported && _settings.liveUsesApiKey) &&
+        !_settings.liveUsesApiKey &&
         limit != null &&
         limit.activeAt(DateTime.now(), seenAt: _liveLimitSeen)) {
       // gpt-live is out of quota: Direct realtime until the limit resets.
