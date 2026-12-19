@@ -63,6 +63,23 @@ class FakeLiveTransport implements LiveRtcTransport {
   }
 }
 
+/// Also offers a video line for the screen.
+class FakeVideoTransport extends FakeLiveTransport implements LiveRtcScreenVideo {
+  FakeVideoTransport({this.captures = true});
+  final bool captures;
+  final shares = <bool>[];
+  @override
+  bool get offersScreenVideo => true;
+  @override
+  Future<bool> shareScreen(bool on) async {
+    shares.add(on);
+    return on && captures;
+  }
+
+  @override
+  Future<Map<String, Object?>> screenVideoStats() async => const {};
+}
+
 /// Sideband WebSocket; the test plays the server.
 class FakeSideband implements RealtimeSocket {
   FakeSideband(this.uri, this.headers, {this.autoAcknowledgeContext = false});
@@ -162,9 +179,13 @@ class FakeLiveServer {
   /// Returns why the server rejects a call (HTTP 400), or null to accept it.
   String? Function(Map<String, Object?> body)? refuse;
 
+  /// HTTP status per call, or null to accept it.
+  int? Function(Uri uri)? refuseStatus;
+
   Future<LiveCall> createCall(Uri uri, Map<String, String> headers, Map<String, Object?> body) async {
     calls.add((uri, headers, body));
     if (refuse?.call(body) case final why?) throw LiveCallException(why, status: 400);
+    if (refuseStatus?.call(uri) case final status?) throw LiveCallException('refused', status: status);
     return LiveCall(callId: 'rtc_test${calls.length}', answerSdp: 'v=0\r\nanswer\r\n');
   }
 

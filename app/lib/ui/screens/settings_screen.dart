@@ -15,6 +15,7 @@ import '../../core/settings/settings.dart';
 import '../../core/images/image_model_catalog.dart';
 import '../../core/lab/model_click_lab.dart';
 import '../../core/voice/backend_factory.dart';
+import '../../core/voice/live_rtc_transport.dart' show screenVideoSupported;
 import '../theme.dart';
 import '../widgets/contextual_find.dart';
 import '../login/login_screen.dart';
@@ -420,6 +421,20 @@ class _SettingsViewState extends State<SettingsView> {
         (w) => _switch(w, _s.autoScreenshot, (v) => _apply(_s.copyWith(autoScreenshot: v))),
         keywords: 'screen screenshot capture when I speak',
       ),
+      if (screenVideoSupported)
+        _Item(
+          'Live screen video',
+          '',
+          detail: _s.apiKey.trim().isEmpty
+              ? 'GPT-Live 1.2 sees your screen as video and replies sooner. Needs an API key (Backend: API).'
+              : 'GPT-Live 1.2 sees your screen as video and replies sooner. Uses your API key, about \$0.07 a minute.',
+          (w) => _switch(
+            w,
+            _s.liveScreenVideo && _s.apiKey.trim().isNotEmpty,
+            _s.apiKey.trim().isEmpty ? null : (v) => _apply(_s.copyWith(liveScreenVideo: v)),
+          ),
+          keywords: 'desktop stream video share gpt-live api key fast',
+        ),
       _Item(
         'Confirm shell commands',
         '',

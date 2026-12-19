@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/auth/auth.dart';
-import 'package:woi/core/settings/settings.dart';
 import 'package:woi/core/voice/context_sync.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
@@ -26,12 +25,21 @@ class _Rig {
   _Rig({
     this.model = 'gpt-live-1.2',
     this.toolResult,
+    this.key,
+    bool captures = true,
     bool toChat = false,
     Duration look = const Duration(milliseconds: 20),
   }) {
     backend = LiveWebRtcBackend(
       swapQuiet: const Duration(milliseconds: 60),
-      transportFactory: () => FakeLiveTransport(),
+      transportFactory: () {
+        if (key == null) return FakeLiveTransport();
+        final t = FakeVideoTransport(captures: captures);
+        screens.add(t);
+        return t;
+      },
+      sessionCredentials: key == null ? null : () async => Credentials(mode: AuthMode.apiKey, bearerToken: key!),
+      sessionModel: 'gpt-6-sol',
       sideband: server.connect,
       createCall: server.createCall,
       delegationModelFactory: (_) => planner,
@@ -52,6 +60,10 @@ class _Rig {
     });
   }
   final String model;
+
+  /// API key for the session; also gives it a transport with screen video.
+  final String? key;
+  final screens = <FakeVideoTransport>[];
   final Future<String>? Function(String name)? toolResult;
   final server = FakeLiveServer();
   final planner = FakeDelegationModel([]);
@@ -145,7 +157,8 @@ void main() {
       'output': {'voice': 'cove'},
     });
     final responses = (session['delegation'] as Map)['responses'] as Map;
-    expect(responses['model'], kLiveScreenModel);
+    expect(responses['model'], 'gpt-6-sol');
+    expect(session['instructions'], isNot(contains(kLiveScreenVideoNote)));
     expect(session['speech_eagerness'], 'high');
     expect(responses['service_tier'], 'priority');
     expect([for (final t in responses['tools'] as List) (t as Map)['name']], ['click_screen', 'take_screenshot']);
@@ -169,6 +182,81 @@ void main() {
     rig.server.refuse = (_) => 'model not available';
     await expectLater(rig.connect(), throwsA(isA<LiveCallException>()));
     expect(rig.server.calls, hasLength(2));
+    await rig.dispose();
+  });
+
+  test('with an API key the session opens on the public API and gets the screen as video', () async {
+    final rig = _Rig(key: 'synthetic-key-a');
+    await rig.connect();
+    final (uri, headers, body) = rig.server.calls.single;
+    expect('$uri', 'https://api.openai.com/v1/live/sessions');
+    expect(headers, {'Authorization': 'Bearer synthetic-key-a'});
+    expect(rig.socket.headers, headers);
+    final session = body['session']! as Map;
+    expect(session['instructions'], allOf(startsWith('Be brief.'), endsWith(kLiveScreenVideoNote)));
+    final responses = (session['delegation'] as Map)['responses'] as Map;
+    expect(responses['model'], 'gpt-6-sol');
+    expect(responses['instructions'], endsWith(kLiveScreenFramesNote));
+    expect(rig.screens.single.shares, [true]);
+    // Exact points still come from the app's full-size screenshot.
+    rig.picture(1);
+    expect(rig.pictures, hasLength(1));
+    expect(rig.socket.sent.where((e) => '${e['type']}'.endsWith('.append')), isEmpty);
+    await rig.dispose();
+    expect(rig.screens.single.closed, isTrue);
+  });
+
+  for (final status in [401, 429]) {
+    test('a key refused with $status falls back to the login without video', () async {
+      final rig = _Rig(key: 'synthetic-key-$status');
+      rig.server.refuseStatus = (uri) => uri.host == 'api.openai.com' ? status : null;
+      await rig.connect();
+      expect([for (final c in rig.server.calls) c.$1.host], ['api.openai.com', 'chatgpt.com']);
+      final (_, headers, body) = rig.server.calls.last;
+      expect(headers['Authorization'], 'Bearer synthetic-token');
+      expect(headers['chatgpt-account-id'], 'synthetic-account');
+      expect(rig.socket.headers, headers);
+      expect(jsonEncode(body), isNot(contains('You now see the user')));
+      expect((body['session']! as Map)['speech_eagerness'], 'high');
+      expect(rig.screens.single.shares.last, isFalse);
+      final error = rig.events.whereType<BackendError>().single;
+      expect((error.code, error.fatal), ('live_key_refused', false));
+      expect(error.message, isNot(contains('synthetic')));
+      await rig.dispose();
+      // A reconnect soon after does not ask with the same key again.
+      final again = _Rig(key: 'synthetic-key-$status');
+      await again.connect();
+      expect(again.server.calls.single.$1.host, 'chatgpt.com');
+      expect(again.events.whereType<BackendError>(), isEmpty);
+      await again.dispose();
+    });
+  }
+
+  test('a server fault on the key is reported, not billed to the login', () async {
+    final rig = _Rig(key: 'synthetic-key-b');
+    rig.server.refuseStatus = (_) => 503;
+    await expectLater(rig.connect(), throwsA(isA<LiveCallException>()));
+    expect(rig.server.calls, hasLength(1));
+    await rig.dispose();
+  });
+
+  test('a replacement session takes over the screen only when it goes live', () async {
+    final rig = _Rig(key: 'synthetic-key-d');
+    await rig.connect();
+    final done = rig.backend.applySummary('User is Alice.', recentTurns: 'User: hi');
+    await _wait(() => rig.screens.length == 2);
+    expect(rig.screens.last.shares, isEmpty);
+    expect((await done).method, ContextApplyMethod.reconnected);
+    expect(rig.screens.last.shares, [true]);
+    await _wait(() => rig.screens.first.closed);
+    expect(jsonEncode(rig.server.calls.last.$3), contains('You now see the user'));
+    await rig.dispose();
+  });
+
+  test('GPT-Live is told when the screen cannot be captured', () async {
+    final rig = _Rig(key: 'synthetic-key-c', captures: false);
+    await rig.connect();
+    await _wait(() => jsonEncode(rig.socket.sent).contains('live view of the screen is off'));
     await rig.dispose();
   });
 

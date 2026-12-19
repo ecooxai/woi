@@ -244,7 +244,7 @@ void main() {
         expect((result['offered'] as Map)['image'], 'accepted');
         expect(result['error'], isNull);
         expect(result['input_mode'], 'image');
-        expect(result['screen_model'], kLiveScreenModel);
+        expect(result['screen_model'], _model);
         expect([result['x'], result['y']], [8, 9]);
         final session = provider.liveBodies.single['session']! as Map;
         expect((session['delegation'] as Map)['type'], 'responses');

@@ -15,7 +15,7 @@ import 'live_rtc_transport.dart';
 /// WebRTC AEC/NS/AGC applied. Linux leases a separate system-monitor AEC
 /// source so all speaker audio is cancelled; native AEC is then disabled
 /// to avoid cascading filters. The transport still owns capture/playback.
-class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
+class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, LiveRtcScreenVideo {
   FlutterLiveRtcTransport({this.options = const LiveRtcOptions(), this.captureDeviceProvider});
 
   // AudioSwitch and the ADM belong to the process, not an individual peer.
@@ -75,6 +75,111 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
     }
     return _controlClosing ??= _controlEvents.close();
   }
+
+  RTCRtpSender? _screenSender;
+  MediaStream? _screen;
+  Future<void> _screenOp = Future.value();
+
+  @override
+  bool get offersScreenVideo => _screenSender != null;
+
+  /// The call goes on with voice only when the video line cannot be made.
+  Future<void> _addScreenLine(RTCPeerConnection pc) async {
+    try {
+      final displays = PlatformDispatcher.instance.displays;
+      final height = displays.isEmpty ? 0.0 : displays.first.size.height;
+      final line = await pc.addTransceiver(
+        kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+        init: RTCRtpTransceiverInit(
+          direction: TransceiverDirection.SendOnly,
+          sendEncodings: [
+            RTCRtpEncoding(
+              maxBitrate: kScreenVideoKbps * 1000,
+              maxFramerate: kScreenVideoFps,
+              scaleResolutionDownBy: height > kScreenVideoHeight ? height / kScreenVideoHeight : 1.0,
+            ),
+          ],
+        ),
+      );
+      _screenSender = line.sender;
+      // Fewer frames, never a smaller picture, when bandwidth is short.
+      await line.sender.setParameters(
+        line.sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION,
+      );
+    } catch (error) {
+      debugPrint('webrtc screen video: $error');
+    }
+  }
+
+  @override
+  Future<bool> shareScreen(bool on) {
+    final done = _screenOp.then((_) async {
+      final sender = _screenSender;
+      if (!on) {
+        await _releaseScreen();
+        return false;
+      }
+      if (_closed || sender == null) return false;
+      if (_screen != null) return true;
+      try {
+        final screen = _screen = await navigator.mediaDevices.getDisplayMedia({
+          'video': {
+            // Screen "0" is the first one; without it the plugin may pick a window.
+            'deviceId': {'exact': '0'},
+            'mandatory': {'frameRate': kScreenVideoFps.toDouble()},
+            'cursor': 'always',
+          },
+          'audio': false,
+        });
+        if (!_closed) await sender.replaceTrack(screen.getVideoTracks().single);
+        Timer(const Duration(seconds: 8), () async {
+          if (_closed || !identical(_screen, screen)) return;
+          debugPrint('webrtc screen video after 8 s: ${await screenVideoStats()}');
+        });
+      } catch (error) {
+        debugPrint('webrtc screen capture: $error');
+        await _releaseScreen();
+      }
+      if (_closed) await _releaseScreen();
+      return _screen != null;
+    });
+    _screenOp = done.then<void>((_) {}, onError: (Object _) {});
+    return done;
+  }
+
+  Future<void> _releaseScreen() async {
+    final screen = _screen;
+    if (screen == null) return;
+    _screen = null;
+    try {
+      await _screenSender?.replaceTrack(null);
+    } catch (_) {}
+    // Stopping the track ends the native capture.
+    for (final track in screen.getTracks()) {
+      try {
+        await track.stop();
+      } catch (_) {}
+    }
+    try {
+      await screen.dispose();
+    } catch (_) {}
+  }
+
+  @override
+  Future<Map<String, Object?>> screenVideoStats() async => {
+    for (final report in await _pc?.getStats() ?? const <StatsReport>[])
+      if (report.type == 'outbound-rtp' && (report.values['kind'] ?? report.values['mediaType']) == 'video')
+        for (final key in const [
+          'frameWidth',
+          'frameHeight',
+          'framesPerSecond',
+          'framesSent',
+          'bytesSent',
+          'encoderImplementation',
+          'qualityLimitationReason',
+        ])
+          key: report.values[key],
+  };
 
   final List<MediaStreamTrack> _remoteAudio = [];
   bool _speakerEnabled = true;
@@ -256,6 +361,8 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
         _controlEvents.addError(error, stack);
       }
     };
+
+    if (options.screenVideo) await _addScreenLine(pc);
 
     final gathered = Completer<void>();
     pc.onIceGatheringState = (s) {
@@ -480,6 +587,8 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
     } catch (error) {
       debugPrint('webrtc capture close: $error');
     }
+    await shareScreen(false);
+    _screenSender = null;
     final pc = _pc;
     _pc = null;
     _mediaReady = false;

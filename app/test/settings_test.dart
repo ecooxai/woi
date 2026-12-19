@@ -124,6 +124,17 @@ void main() {
     expect(live.copyWith(replyDelayMs: 3000).liveEagerness, 'low');
     expect(live.copyWith(replyDelayMs: 3000).sessionDiffers(live), isTrue, reason: '1.2 takes it at session start');
     expect(live.copyWith(replyDelayMs: 1000).sessionDiffers(live.copyWith(replyDelayMs: 1400)), isFalse);
+    expect(live.copyWith(delegateModel: 'gpt-6-sol').sessionDiffers(live), isTrue, reason: 'it runs in the session');
+    expect(live.liveUsesApiKey, isFalse, reason: 'no key saved');
+    final keyed = live.copyWith(apiKey: 'synthetic-key');
+    expect(keyed.liveUsesApiKey, isTrue);
+    expect(keyed.sessionDiffers(live), isTrue);
+    expect(keyed.copyWith(apiKey: 'synthetic-key-2').sessionDiffers(keyed), isTrue);
+    final noVideo = keyed.copyWith(liveScreenVideo: false);
+    expect(noVideo.liveUsesApiKey, isFalse);
+    expect(keyed.copyWith(autoScreenshot: false).liveUsesApiKey, isFalse);
+    expect(AppSettings.fromJson(const {}).liveScreenVideo, isTrue);
+    expect(AppSettings.fromJson(noVideo.toJson()).liveScreenVideo, isFalse);
     final older = live.copyWith(voiceModel: 'gpt-live-1.1');
     expect(older.copyWith(replyDelayMs: 3000).sessionDiffers(older), isFalse, reason: '1.1 does not use it');
     final sel = createVoiceBackend(BackendContext(settings: longer, credentials: () async => null));

@@ -8,7 +8,7 @@ const _liveVideoNote =
 /// the screenshot to a Responses model, as the public API does with video.
 const _codexLiveNote =
     'GPT-Live screen test on the Codex login: GPT-Live hears the request and hands it '
-    'to $kLiveScreenModel inside the same session, which sees the screenshot and clicks.';
+    'to your selected text model inside the same session, which sees the screenshot and clicks.';
 const _liveInstructions =
     'You are a visual coordinate locator in a controlled button test. Speak English. '
     'You receive one still screenshot, as an image or as a video that never changes. '
@@ -171,7 +171,7 @@ extension _LiveClickLab on AppModelClickLabBackend {
             ? {
                 'type': 'responses',
                 'responses': {
-                  'model': kLiveScreenModel,
+                  'model': _settings().delegateModel,
                   'instructions': _instructions,
                   'tools': [_actionTool],
                 },
@@ -478,7 +478,7 @@ extension _LiveClickLab on AppModelClickLabBackend {
           live.fragments.clear();
           final errors = live.errors.length;
           if (live.codex) {
-            output['screen_model'] = kLiveScreenModel;
+            output['screen_model'] = _settings().delegateModel;
             return _liveCall(live, question, timing, output);
           }
           live.socket!.add(question);

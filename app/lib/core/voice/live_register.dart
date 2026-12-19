@@ -1,5 +1,6 @@
 import '../../platform/audio_io.dart';
 import '../../platform/live_audio_replay.dart';
+import '../auth/auth.dart';
 import 'backend_factory.dart';
 import 'live_rtc_flutter.dart';
 import 'live_rtc_transport.dart';
@@ -9,12 +10,14 @@ import 'live_webrtc_backend.dart';
 /// Linux leases the platform system-wide AEC source before WebRTC opens
 /// capture. Other platforms retain their native WebRTC processing.
 void registerGptLive() {
-  GptLiveHook.register(
-    (ctx) => LiveWebRtcBackend(
+  GptLiveHook.register((ctx) {
+    final byKey = screenVideoSupported && ctx.settings.liveUsesApiKey;
+    return LiveWebRtcBackend(
       transportFactory: () => FlutterLiveRtcTransport(
         options: LiveRtcOptions(
           echoCancellation: ctx.settings.echoCancellation,
           androidAudioRoute: ctx.settings.androidAudioRoute.name,
+          screenVideo: byKey,
         ),
         captureDeviceProvider: ctx.settings.echoCancellation && ctx.audio is ExternalEchoCapture
             ? (ctx.audio! as ExternalEchoCapture).acquireEchoCapture
@@ -22,10 +25,12 @@ void registerGptLive() {
       ),
       audioReplay: NativeLiveAudioReplay.forPlatform(),
       credentialsProvider: ctx.credentials,
+      sessionCredentials: byKey ? () => resolveCredentials(AuthMode.apiKey, ctx.settings.apiKey) : null,
+      sessionModel: ctx.settings.delegateModel,
       speechEagerness: ctx.settings.liveEagerness,
       delegationObserver: ctx.delegationObserver,
       delegationReasoningEffort: ctx.settings.textReasoningEffort,
       delegationReasoningEffortProvider: ctx.textReasoningEffort,
-    ),
-  );
+    );
+  });
 }

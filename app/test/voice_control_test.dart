@@ -145,6 +145,8 @@ void main() {
 
     expect(await set('auto_screenshot', 'off'), 'auto screenshot off');
     expect(c.settings.autoScreenshot, isFalse);
+    expect(await set('live_screen_video', 'off'), 'live screen video off');
+    expect(c.settings.liveScreenVideo, isFalse);
     expect(await set('screenshot_delay', '1.5'), 'screenshot delay 1.5 s');
     expect(c.settings.screenshotDelayMs, 1500);
     expect(await set('reply_delay', '2.5 seconds'), 'reply delay 2.5 s');

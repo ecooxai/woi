@@ -1,3 +1,5 @@
+import 'dart:io';
+
 /// Media transport for the gpt-live backend (research/REALTIME_API.md §3).
 ///
 /// gpt-live only accepts microphone audio over RTP, so the backend needs a
@@ -51,6 +53,32 @@ abstract interface class LiveRtcEventSource {
   Future<void> waitForControlReady();
 }
 
+/// Optional: the screen as live video. GPT-Live takes a video line only in the
+/// first offer, so the line is always made there and the picture starts later.
+abstract interface class LiveRtcScreenVideo {
+  /// Whether the offer has a video line (false: the call is voice only).
+  bool get offersScreenVideo;
+
+  /// Starts or stops sending the screen; returns whether it is being sent.
+  Future<bool> shareScreen(bool on);
+
+  /// What is really sent (size, frames, bytes), for diagnostics.
+  Future<Map<String, Object?>> screenVideoStats();
+}
+
+/// Whether this desktop can be streamed without asking: X11 gives the screen
+/// directly, Wayland shows a picker for every session.
+final bool screenVideoSupported =
+    Platform.isLinux &&
+    (Platform.environment['WAYLAND_DISPLAY'] ?? '').isEmpty &&
+    (Platform.environment['DISPLAY'] ?? '').isNotEmpty;
+
+/// How the screen is streamed: GPT-Live samples and shrinks the frames itself,
+/// and at this bitrate 720 lines stay as readable as 1080 (measured).
+const kScreenVideoFps = 8;
+const kScreenVideoKbps = 500;
+const kScreenVideoHeight = 720;
+
 /// Device and processing options for a WebRTC transport.
 class LiveRtcOptions {
   const LiveRtcOptions({
@@ -60,6 +88,7 @@ class LiveRtcOptions {
     this.androidAudioRoute = 'phone',
     this.noiseSuppression = true,
     this.autoGainControl = true,
+    this.screenVideo = false,
   });
 
   /// Case-insensitive substring of the input device label (null = default).
@@ -74,6 +103,9 @@ class LiveRtcOptions {
   final String androidAudioRoute;
   final bool noiseSuppression;
   final bool autoGainControl;
+
+  /// Offer a video line for [LiveRtcScreenVideo].
+  final bool screenVideo;
 }
 
 typedef LiveRtcTransportFactory = LiveRtcTransport Function();
