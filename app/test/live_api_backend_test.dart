@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/auth/auth.dart';
 import 'package:woi/core/voice/context_sync.dart';
-import 'package:woi/core/voice/live_rtc_transport.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
 
@@ -250,9 +249,11 @@ void main() {
   test('a replacement session takes over the screen only when it goes live', () async {
     final rig = _Rig(key: 'synthetic-key-d');
     await rig.connect();
+    rig.server.autoStart = false;
     final done = rig.backend.applySummary('User is Alice.', recentTurns: 'User: hi');
-    await _wait(() => rig.screens.length == 2);
+    await _wait(() => rig.server.sockets.length == 2);
     expect(rig.screens.last.shares, isEmpty);
+    rig.socket.push({'type': 'session.started', 'session': <String, Object?>{}});
     expect((await done).method, ContextApplyMethod.reconnected);
     expect(rig.screens.last.shares, [true]);
     await _wait(() => rig.screens.first.closed);

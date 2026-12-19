@@ -76,7 +76,8 @@ do not delegate is simply not done. Earlier frames are history; never guess a de
 const kLiveScreenFramesNote =
     'Video frames of the screen may also arrive, often smaller than the screenshots. Read points from the newest '
     'screenshot where you can, and give image_width with every point: the width in pixels of the very image you read it '
-    'from.';
+    "from. Act on the user's newest request only, also when it interrupted an answer. A request to click, type or scroll "
+    'is done only by calling the tool, again each time it is asked for, never by describing the screen.';
 
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '

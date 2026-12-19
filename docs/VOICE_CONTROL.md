@@ -113,6 +113,7 @@ All via `app_control set_setting key=... value=...`.
 | Delegate model | `delegate_model` | **added** |
 | Workspace folder | `workspace` (must exist; "default" clears) | **added** |
 | Auto-screenshot | `auto_screenshot` | **added** |
+| Live screen video (GPT-Live 1.2, Linux X11, saved API key) | `live_screen_video` (from the next connection) | **added** |
 | Screenshot delay | `screenshot_delay` (seconds, 0-4) | **added** |
 | Camera replaces screenshot | `camera_replaces_screenshot` | **added** |
 | Thinking chime | `thinking_chime` | **added** |
@@ -125,7 +126,7 @@ All via `app_control set_setting key=... value=...`.
 ## Counts
 
 - ✓ existing: 36
-- **added**: 19 (plus the matching tool-description and instruction updates)
+- **added**: 20 (plus the matching tool-description and instruction updates)
 - ✗ not possible / not useful: 13
 
 ## Confirmation and safety

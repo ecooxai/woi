@@ -213,6 +213,9 @@ void main() {
       // Filler, and a point outside the named image, say nothing about scale.
       expect(await click('{"x":640,"y":360,"image_width":0}'), [1280, 720]);
       expect(await click('{"x":640,"y":360,"image_width":576}'), [1280, 720]);
+      // The centre in screenshot pixels under the width of a video frame.
+      expect(await click('{"x":640,"y":360,"position":"center","image_width":1152}'), [1280, 720]);
+      expect(await click('{"x":576,"y":324,"position":"center","image_width":1152}'), [1280, 720]);
       final path = {
         'points': [
           {'x': 10, 'y': 20},

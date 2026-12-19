@@ -89,6 +89,11 @@ Map<String, Object?> pointsInShot(Map<String, Object?> args, Screenshot? shot) {
   if (width is! num || shot == null || !_usableShot(shot) || width < 160 || width == shot.width) return args;
   final scale = shot.width / width;
   if (args['x'] case final num x when x >= width) return args;
+  // "The centre of the screen" in screenshot pixels, named with the width of
+  // the video frame next to it: seen live, and the position settles it.
+  if (args['position'] == 'center' && _nearCentre(args['x'], shot.width) && _nearCentre(args['y'], shot.height)) {
+    return args;
+  }
   Object? fit(Object? v, int size) => v is num && v.isFinite ? (v * scale).round().clamp(0, size - 1) : v;
   Map<String, Object?> point(Map<String, Object?> p) => {
     ...p,
@@ -103,6 +108,8 @@ Map<String, Object?> pointsInShot(Map<String, Object?> args, Screenshot? shot) {
     if (distance is num && distance > 0) 'distance': (distance * scale).round(),
   };
 }
+
+bool _nearCentre(Object? v, int size) => v is num && (v - size / 2).abs() <= size * .01;
 
 /// A point of the latest screenshot as a screen point, or null when [x] and
 /// [y] are not whole pixels inside it.
