@@ -23,6 +23,10 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
   // configure them, otherwise older awaited calls can overwrite a newer route.
   static Future<void> _androidAudioConfig = Future<void>.value();
 
+  // Android transports between their first offer and their close.
+  static int _androidOpen = 0;
+  bool _countedOpen = false;
+
   final Future<EchoCaptureLease?> Function()? captureDeviceProvider;
   EchoCaptureLease? _captureLease;
   bool _closed = false;
@@ -161,6 +165,10 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
 
   Future<String> _createOffer() async {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      if (!_countedOpen) {
+        _countedOpen = true;
+        _androidOpen++;
+      }
       await _configureAndroidAudio();
     }
     final outputId = await _findDevice('audiooutput', options.outputDeviceMatch);
@@ -486,6 +494,16 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource {
       } catch (error) {
         debugPrint('webrtc close: $error');
       }
+    }
+    if (_countedOpen) {
+      _countedOpen = false;
+      _androidOpen--;
+      // Lets Woi leave the call mode it had handed to this call.
+      unawaited(
+        AndroidBridge.instance
+            .call<void>('liveAudioReleased', {'open': _androidOpen})
+            .catchError((Object error) => debugPrint('webrtc audio release: $error')),
+      );
     }
     _remoteAudio.clear();
     await _closeControlEvents();

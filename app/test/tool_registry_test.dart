@@ -63,6 +63,7 @@ void main() {
         'take_screenshot',
         'click_screen',
         'move_pointer',
+        'drag_pointer',
         'type_text',
         'key_combo',
         'run_bash',

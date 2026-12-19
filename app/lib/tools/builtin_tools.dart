@@ -279,6 +279,7 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ),
     if (p.input is ScreenScrollInput)
       scrollScreenTool(p.input as ScreenScrollInput, reference: () => env.lastScreenshot),
+    if (p.input is DragInput) dragPointerTool(p.input as DragInput, reference: () => env.lastScreenshot),
     if (p.input is TouchKeyboardInput) hideKeyboardTool((p.input as TouchKeyboardInput).hideKeyboard),
     ToolDefinition(
       spec: _spec(

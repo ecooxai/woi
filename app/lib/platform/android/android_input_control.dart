@@ -140,7 +140,8 @@ AndroidKeyOp? androidOpForName(String keys) => switch (keys.trim().toLowerCase()
 /// Coordinates are real screen pixels (screenshots map back with
 /// [Screenshot.toScreen]). If Woi is in front, the service sends it to the
 /// back first so the action lands in the app below.
-class AndroidInputControl implements InputControl, AcknowledgedTextInput, ScreenScrollInput, TouchKeyboardInput {
+class AndroidInputControl
+    implements InputControl, AcknowledgedTextInput, DragInput, ScreenScrollInput, TouchKeyboardInput {
   AndroidInputControl({AndroidBridge? bridge, this.control}) : _bridge = bridge ?? AndroidBridge.instance;
 
   final ControlGuard? control;
@@ -224,13 +225,38 @@ class AndroidInputControl implements InputControl, AcknowledgedTextInput, Screen
   }
 
   @override
+  Future<void> drag(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false}) async {
+    if (button != MouseButton.left) throw UnsupportedError('A touch screen has no ${button.name} button to drag with');
+    if (points.length < 2) throw ArgumentError('A drag needs at least two points');
+    await _visible(
+      'pointer',
+      () async {
+        await _call<bool>('drag', {
+          'points': [
+            for (final p in points) ...[p.x, p.y],
+          ],
+          'hold': hold,
+        });
+        _last = points.last;
+      },
+      x: points.first.x,
+      y: points.first.y,
+      keys: 'Drag',
+    );
+  }
+
+  @override
   Future<Map<String, Object?>> scroll({
     required ScrollDirection direction,
     double amount = 1,
+    int? distance,
     Point<int>? at,
     String strategy = 'auto',
   }) async {
-    if (!amount.isFinite || amount < 0.1 || amount > 5) {
+    if (distance != null && (distance < 1 || distance > 10000)) {
+      throw ArgumentError('Scroll distance must be between 1 and 10000 pixels');
+    }
+    if (distance == null && (!amount.isFinite || amount < 0.1 || amount > 5)) {
       throw ArgumentError('Scroll amount must be between 0.1 and 5 viewports');
     }
     if (!const {'auto', 'gesture'}.contains(strategy)) {
@@ -241,15 +267,16 @@ class AndroidInputControl implements InputControl, AcknowledgedTextInput, Screen
       () async {
         final reply = await _call<Object?>('scroll', {
           'direction': direction.name,
-          'amount': amount,
+          if (distance == null) 'amount': amount else 'distance': distance,
           'strategy': strategy,
           if (at != null) ...{'x': at.x, 'y': at.y},
         });
+        final done = reply is Map ? reply[distance == null ? 'completed_amount' : 'completed_distance'] : null;
         if (reply is! Map ||
             reply['direction'] != direction.name ||
-            reply['completed_amount'] is! num ||
-            !(reply['completed_amount'] as num).isFinite ||
-            ((reply['completed_amount'] as num) - amount).abs() > 0.0001 ||
+            done is! num ||
+            !done.isFinite ||
+            (done - (distance ?? amount)).abs() > (distance == null ? 0.0001 : 0.5) ||
             !const {'accepted', 'dispatched'}.contains(reply['delivery']) ||
             reply['backend'] is! String ||
             (reply['backend'] as String).isEmpty ||

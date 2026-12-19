@@ -527,8 +527,13 @@ class ContextManager extends ChangeNotifier {
     _retryTimer = null;
     _compressing = true;
     notifyListeners();
-    return _run(_conv!, batch, _contextGeneration);
+    return _running = _run(_conv!, batch, _contextGeneration);
   }
+
+  Future<void>? _running;
+
+  /// Compacts what can be compacted now, or waits for the running compaction.
+  Future<void> compactNow() async => await (maybeCompress(force: true) ?? (_compressing ? _running : null));
 
   Future<void> _run(Conversation conv, List<Message> batch, int generation, {int restart = 0}) async {
     // A late transcript, saved recording, edit or conversation switch must

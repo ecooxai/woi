@@ -19,6 +19,7 @@ import 'package:woi/core/pipeline/echo_guard.dart';
 import 'package:woi/core/pipeline/turn_pipeline.dart';
 import 'package:woi/core/settings/settings.dart';
 import 'package:woi/core/storage/history_store.dart';
+import 'package:woi/core/voice/context_sync.dart';
 import 'package:woi/core/voice/context_images.dart';
 import 'package:woi/core/voice/mock_voice_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
@@ -32,6 +33,21 @@ class _ShortCompressor implements Compressor {
   @override
   Future<CompressionResult> compress(List<Message> messages, {required String model, String? previousSummary}) async =>
       const CompressionResult(summary: 'Earlier: small talk.', tokensAfter: 5);
+}
+
+class _FailingCompressor implements Compressor {
+  @override
+  Future<CompressionResult> compress(List<Message> messages, {required String model, String? previousSummary}) async =>
+      throw StateError('offline');
+}
+
+class _SyncBackend extends ScriptedBackend implements LiveContextSync {
+  final applied = <(String, String?)>[];
+  @override
+  Future<ContextApplyResult> applySummary(String summary, {String? recentTurns}) async {
+    applied.add((summary, recentTurns));
+    return const ContextApplyResult(ContextApplyMethod.reconnected);
+  }
 }
 
 /// Wires a [TurnPipeline] to fakes; [backend] is created by [factory].
@@ -1841,6 +1857,43 @@ void main() {
     });
   });
 
+  group('a nearly full live session', () {
+    Future<(Harness, _SyncBackend)> talk(Compressor compressor, int turns) async {
+      final h = await Harness.create(backend: _SyncBackend.new, compressor: compressor);
+      for (var i = 0; i < turns; i++) {
+        h.pipeline.sendText('message number $i ${'x' * 200}');
+        h.scripted.emit(AssistantTranscriptDelta('reply $i ${'y' * 200}'));
+        h.scripted.emit(const ResponseDone());
+      }
+      return (h, h.scripted as _SyncBackend);
+    }
+
+    test('compacts below the threshold and continues once with the summary', () async {
+      final (h, b) = await talk(_ShortCompressor(), 5);
+      b.emit(const SessionHistoryLarge());
+      b.emit(const SessionHistoryLarge());
+      await waitFor(() => b.applied.isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(b.applied.single.$1, 'Earlier: small talk.');
+      expect(b.applied.single.$2, contains('message number 4'));
+      await h.dispose();
+    });
+
+    for (final (why, compressor, turns) in [
+      ('nothing can be compacted', _ShortCompressor() as Compressor, 1),
+      ('compaction fails', _FailingCompressor(), 5),
+    ]) {
+      test('still gets a new session when $why', () async {
+        final (h, b) = await talk(compressor, turns);
+        b.emit(const SessionHistoryLarge());
+        await waitFor(() => b.applied.isNotEmpty);
+        expect(b.applied.single.$1, '');
+        expect(b.applied.single.$2, contains('message number ${turns - 1}'));
+        await h.dispose();
+      });
+    }
+  });
+
   group('MockVoiceBackend integration', () {
     test('typed request triggers a tool call, result, and spoken reply', () async {
       late MockVoiceBackend mock;
@@ -2016,6 +2069,20 @@ void main() {
       expect(b.slots, isEmpty);
       await h.dispose();
     });
+  });
+
+  test('a tool card keeps who called it; without a name it was the voice model', () async {
+    final h = await Harness.create();
+    h.scripted
+      ..emit(const ToolCall('a', 'get_clipboard', '{}', caller: 'gpt-6-luna'))
+      ..emit(const ToolCall('b', 'get_clipboard', '{}'));
+    await waitFor(() => h.scripted.toolResults.length == 2);
+    final infos = [for (final m in ofKind(h.conv, MessageKind.tool)) m.tool!];
+    expect(infos.first.caller, 'gpt-6-luna');
+    expect(infos.last.caller, h.scripted.config!.model);
+    expect(ToolCallInfo.fromJson(infos.first.toJson()).caller, 'gpt-6-luna');
+    expect(ToolCallInfo.fromJson(infos.first.toJson()..remove('caller')).caller, isNull);
+    await h.dispose();
   });
 
   group('phase settles (iter6)', () {

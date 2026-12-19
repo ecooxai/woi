@@ -148,7 +148,7 @@ object WoiAudio {
         }
         recCallback = cb
         am().registerAudioRecordingCallback(cb, WoiBridge.main)
-        if (othersRecording(am().activeRecordingConfigurations)) {
+        if (!WoiLiveReplay.ownsMic && othersRecording(am().activeRecordingConfigurations)) {
             yield()
         } else {
             startRecord()
@@ -322,6 +322,8 @@ object WoiAudio {
 
     private fun evaluate(configs: List<AudioRecordingConfiguration>) {
         val sink = micSink ?: return
+        // The live call's own recorder runs beside this one during a replay.
+        if (WoiLiveReplay.ownsMic && !yielded) return
         val others = othersRecording(configs)
         if (others && !yielded) {
             yield()
@@ -343,6 +345,11 @@ object WoiAudio {
             val mine = configs.firstOrNull { it.clientAudioSessionId == ourSession }
             if (mine?.isClientSilenced == true) Log.w(WoiBridge.TAG, "mic silenced by the system")
         }
+    }
+
+    /** The live call no longer shares the mic: yield if an app records now. */
+    fun recheckOthers() {
+        if (!busy && micSink != null) evaluate(am().activeRecordingConfigurations)
     }
 
     /** Releases the recorder (and the call mode) while another app records. */

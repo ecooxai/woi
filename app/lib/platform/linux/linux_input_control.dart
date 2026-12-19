@@ -10,7 +10,7 @@ import 'exec_util.dart';
 import 'x11_key_target.dart';
 
 /// X11 input injection through xdotool.
-class LinuxInputControl implements InputControl {
+class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput {
   LinuxInputControl({X11Windows? windows, this.control}) : targets = KeyTargetResolver(windows ?? XpropWindows());
 
   final ControlGuard? control;
@@ -109,6 +109,124 @@ class LinuxInputControl implements InputControl {
     x: x,
     y: y,
   );
+
+  @override
+  Future<void> drag(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false}) async {
+    final args = dragArgs(points, button: button, hold: hold);
+    await _visible(
+      'pointer',
+      () async {
+        await _lease?.update(button: button.name);
+        try {
+          await _run(args);
+        } catch (_) {
+          // Stopped halfway: never leave the button pressed.
+          try {
+            await runChecked(_xdo, ['mouseup', _button(button)], environment: x11Env());
+          } catch (_) {
+            // The first error says more.
+          }
+          rethrow;
+        }
+      },
+      x: points.first.x,
+      y: points.first.y,
+    );
+  }
+
+  /// One xdotool run for the whole drag. Small steps, because apps only start
+  /// a drag (and drop targets only react) when they see the pointer travel.
+  static List<String> dragArgs(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false}) {
+    if (points.length < 2) throw ArgumentError('A drag needs at least two points');
+    var length = 0.0;
+    for (var i = 1; i < points.length; i++) {
+      length += points[i].distanceTo(points[i - 1]);
+    }
+    if (length == 0) throw ArgumentError('The drag points are all the same');
+    final stride = max(15.0, length / 200);
+    List<String> move(num x, num y) => ['mousemove', '${x.round()}', '${y.round()}'];
+    return [
+      ...move(points.first.x, points.first.y),
+      ...['sleep', '0.05', 'mousedown', _button(button), 'sleep', hold ? '0.6' : '0.05'],
+      for (var i = 1; i < points.length; i++)
+        for (var n = max(1, (points[i].distanceTo(points[i - 1]) / stride).ceil()), k = 1; k <= n; k++) ...[
+          ...move(
+            points[i - 1].x + (points[i].x - points[i - 1].x) * k / n,
+            points[i - 1].y + (points[i].y - points[i - 1].y) * k / n,
+          ),
+          // Windows merge fast motion: rest at each requested point so that corners are seen.
+          ...['sleep', k == n ? '0.03' : '0.008'],
+        ],
+      ...['sleep', '0.08', 'mouseup', _button(button)],
+    ];
+  }
+
+  /// What one wheel notch scrolls in common apps (browsers: 53 px). X11 has no
+  /// pixel scrolling for injected input, so a distance is only approximate.
+  static const wheelNotch = 53;
+
+  static List<String> wheelArgs(ScrollDirection direction, int distance) => [
+    'click',
+    '--repeat',
+    '${max(1, (distance / wheelNotch).round())}',
+    '--delay',
+    '8',
+    switch (direction) {
+      ScrollDirection.up => '4',
+      ScrollDirection.down => '5',
+      ScrollDirection.left => '6',
+      ScrollDirection.right => '7',
+    },
+  ];
+
+  @override
+  Future<Map<String, Object?>> scroll({
+    required ScrollDirection direction,
+    double amount = 1,
+    int? distance,
+    Point<int>? at,
+    String strategy = 'auto',
+  }) async {
+    if (distance == null ? !(amount >= 0.1 && amount <= 5) : distance < 1 || distance > 10000) {
+      throw ArgumentError('Scroll 0.1 to 5 viewports or 1 to 10000 pixels');
+    }
+    var point = at;
+    var pixels = distance;
+    if (point == null || pixels == null) {
+      // The window the user works in: its middle, its size.
+      final (win, active) = await targets.resolve(const KeyTarget());
+      if (point == null && active?.id != win.id) await _run(['windowactivate', '--sync', win.id]);
+      final out = await _run(['getwindowgeometry', '--shell', win.id]);
+      int read(String key) => int.parse(
+        RegExp('^$key=(-?\\d+)', multiLine: true).firstMatch(out)?[1] ?? (throw StateError('no window size')),
+      );
+      final width = read('WIDTH'), height = read('HEIGHT');
+      point ??= Point(max(0, read('X') + width ~/ 2), max(0, read('Y') + height ~/ 2));
+      final vertical = direction == ScrollDirection.up || direction == ScrollDirection.down;
+      // A little less than the window, so a line or two stays in view.
+      pixels ??= ((vertical ? height : width) * amount * 0.9).round();
+    }
+    final wheel = wheelArgs(direction, pixels);
+    final target = point;
+    await _visible(
+      'pointer',
+      () async {
+        await _run(['mousemove', '--sync', '${target.x}', '${target.y}']);
+        await _run(wheel);
+      },
+      x: target.x,
+      y: target.y,
+    );
+    final steps = int.parse(wheel[2]);
+    return {
+      'direction': direction.name,
+      if (distance == null) 'amount': amount else 'requested_distance': distance,
+      'wheel_steps': steps,
+      'approximate_distance': steps * wheelNotch,
+      'delivery': 'dispatched',
+      'backend': 'mouse_wheel',
+    };
+  }
 
   @override
   Future<void> typeText(String text) async {

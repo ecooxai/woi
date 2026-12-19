@@ -119,11 +119,18 @@ class AssistantAudioDelta extends BackendEvent {
   final Uint8List pcm16;
 }
 
+/// [ToolCall.caller] of a step the app took by itself, without a model.
+const kToolCallerApp = 'Woi';
+
 class ToolCall extends BackendEvent {
-  const ToolCall(this.callId, this.name, this.argsJson);
+  const ToolCall(this.callId, this.name, this.argsJson, {this.caller});
   final String callId;
   final String name;
   final String argsJson;
+
+  /// Who chose this call: a model, or [kToolCallerApp]. Null means the voice
+  /// model of the session.
+  final String? caller;
 }
 
 class Usage extends BackendEvent {
@@ -159,6 +166,13 @@ class BackendError extends BackendEvent {
   final String message;
   final String? code;
   final bool fatal;
+}
+
+/// The live session's history nears a fixed limit of the service: compact the
+/// conversation in the background, then continue in a new session
+/// ([LiveContextSync.applySummary]).
+class SessionHistoryLarge extends BackendEvent {
+  const SessionHistoryLarge();
 }
 
 class ResponseDone extends BackendEvent {

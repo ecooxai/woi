@@ -378,7 +378,7 @@ void main() {
       expect(h.pipeline.status, SessionStatus.disconnected);
       expect(first.closed, isTrue);
       expect(identical(h.fp.audio.mic, mic), isTrue, reason: 'the mic stays open in standby');
-      // 3 s of room noise: only the last ~1.5 s is kept as the lead-in.
+      // 3 s of room noise: only the last ~2.4 s is kept as the lead-in.
       for (var i = 0; i < 150; i++) {
         mic.push(quiet());
       }

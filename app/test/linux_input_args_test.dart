@@ -1,4 +1,7 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:woi/platform/input_control.dart';
 import 'package:woi/platform/linux/linux_input_control.dart';
 
 void main() {
@@ -17,6 +20,41 @@ void main() {
     expect(a.first, 'keyup');
     expect(a.sublist(a.indexOf('type')), ['type', '--delay', '12', '--', 'Hello, world']);
     expect(a, containsAll(['Shift_L', 'Control_L', 'Alt_L', 'Super_L']));
+  });
+
+  test('a drag presses once, passes every point in small steps and releases once', () {
+    final a = LinuxInputControl.dragArgs(const [Point(10, 10), Point(10, 110), Point(210, 110)]);
+    expect(a.take(8), ['mousemove', '10', '10', 'sleep', '0.05', 'mousedown', '1', 'sleep']);
+    expect(a.sublist(a.length - 2), ['mouseup', '1']);
+    expect(a.where((s) => s == 'mousedown' || s == 'mouseup'), hasLength(2));
+    final moves = [
+      for (final (i, s) in a.indexed)
+        if (s == 'mousemove') Point(int.parse(a[i + 1]), int.parse(a[i + 2])),
+    ];
+    expect(moves, containsAllInOrder(const [Point(10, 10), Point(10, 110), Point(210, 110)]));
+    expect(
+      [
+        for (final (i, s) in a.indexed)
+          if (s == '0.03') '${a[i - 3]} ${a[i - 2]}',
+      ],
+      ['10 110', '210 110'],
+    );
+    for (var i = 1; i < moves.length; i++) {
+      expect(moves[i].distanceTo(moves[i - 1]), lessThanOrEqualTo(16));
+    }
+    final far = LinuxInputControl.dragArgs(const [Point(0, 0), Point(9000, 0)], button: MouseButton.right, hold: true);
+    expect(far.where((s) => s == 'mousemove').length, lessThan(250));
+    expect(far, containsAllInOrder(['mousedown', '3', 'sleep', '0.6']));
+    expect(() => LinuxInputControl.dragArgs(const [Point(1, 1)]), throwsArgumentError);
+    expect(() => LinuxInputControl.dragArgs(const [Point(1, 1), Point(1, 1)]), throwsArgumentError);
+  });
+
+  test('a scroll distance becomes the nearest number of wheel notches', () {
+    expect(LinuxInputControl.wheelArgs(ScrollDirection.down, 50), ['click', '--repeat', '1', '--delay', '8', '5']);
+    expect(LinuxInputControl.wheelArgs(ScrollDirection.up, 530)[2], '10');
+    expect(LinuxInputControl.wheelArgs(ScrollDirection.up, 1), contains('4'));
+    expect(LinuxInputControl.wheelArgs(ScrollDirection.left, 1).last, '6');
+    expect(LinuxInputControl.wheelArgs(ScrollDirection.right, 1).last, '7');
   });
 
   test('text starting with a dash is not parsed as an option', () {

@@ -44,7 +44,7 @@ void main() {
         final args = call.arguments as Map;
         return {
           'direction': args['direction'],
-          'completed_amount': args['amount'],
+          if (args['distance'] == null) 'completed_amount': args['amount'] else 'completed_distance': args['distance'],
           'delivery': 'dispatched',
           'backend': 'android_accessibility_gesture',
           'scroll_event_observed': false,
@@ -133,6 +133,48 @@ void main() {
     expect(calls, isEmpty);
   });
 
+  test('drag and scroll distance map screenshot pixels to the screen', () async {
+    env.lastScreenshot = Screenshot(
+      png: Uint8List(0),
+      width: 540,
+      height: 1080,
+      originalWidth: 1080,
+      originalHeight: 2160,
+      originX: 16,
+      originY: 48,
+    );
+    // A live model fills in every parameter.
+    final scroll = await tools.dispatch(
+      'scroll_screen',
+      '{"direction":"down","amount":0,"distance":50,"x":100,"y":200,"strategy":"auto"}',
+    );
+    expect(scroll.ok, isTrue, reason: scroll.json);
+    expect(calls.last.arguments, {'direction': 'down', 'distance': 100, 'x': 216, 'y': 448, 'strategy': 'auto'});
+    final filler = await tools.dispatch('scroll_screen', '{"direction":"down","amount":2,"distance":0,"x":0,"y":0}');
+    expect(filler.ok, isTrue, reason: filler.json);
+    expect(calls.last.arguments, {'direction': 'down', 'amount': 2.0, 'strategy': 'auto'});
+    final drag = await tools.dispatch(
+      'drag_pointer',
+      '{"points":[{"x":100,"y":200},{"x":100,"y":300},{"x":200,"y":300}]}',
+    );
+    expect(drag.ok, isTrue, reason: drag.json);
+    expect(calls.last.method, 'drag');
+    expect((calls.last.arguments as Map)['points'], [216, 448, 216, 648, 416, 648]);
+    calls.clear();
+    for (final (tool, args) in [
+      ('drag_pointer', '{"points":[{"x":1,"y":2}]}'),
+      ('drag_pointer', '{"points":[{"x":1,"y":2},{"x":1,"y":2}]}'),
+      ('drag_pointer', '{"points":[{"x":1,"y":2},{"x":540,"y":2}]}'),
+      ('scroll_screen', '{"direction":"down","distance":-5}'),
+      ('scroll_screen', '{"direction":"down","distance":10001}'),
+    ]) {
+      expect((await tools.dispatch(tool, args)).ok, false, reason: args);
+    }
+    env.lastScreenshot = null;
+    expect((await tools.dispatch('drag_pointer', '{"points":[{"x":1,"y":2},{"x":3,"y":2}]}')).ok, false);
+    expect(calls, isEmpty);
+  });
+
   test('unambiguous scroll and keyboard requests use production tools with Luna still enabled', () async {
     final executor = DelegationExecutor(
       model: FakeDelegationModel(const []),
@@ -154,6 +196,9 @@ void main() {
 
   test('scroll parser leaves mixed, conditional and targeted requests to the planner', () {
     expect(scrollAction('scroll up half a page'), {'direction': 'up', 'amount': 0.5});
+    expect(scrollAction('scroll down by 50 px'), {'direction': 'down', 'distance': 50});
+    expect(scrollAction('scroll the page up 300 pixels.'), {'direction': 'up', 'distance': 300});
+    expect(scrollAction('scroll down 20000 px'), isNull);
     expect(scrollAction('scroll down a little'), {'direction': 'down', 'amount': 0.25});
     for (final text in [
       'scroll down then click Save',

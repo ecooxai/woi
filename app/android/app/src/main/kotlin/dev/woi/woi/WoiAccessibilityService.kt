@@ -157,6 +157,38 @@ class WoiAccessibilityService : AccessibilityService() {
         if (!ok) { control.gestureFinished(); result.error("failed", "dispatchGesture refused", null) }
     }
 
+    /** One finger down through all points of [request]; the overlay follows the start. */
+    private fun drag(request: WoiDragRequest, result: MethodChannel.Result) {
+        control.check()
+        val (x, y) = request.points.first()
+        control.update(null, x, y, "left")
+        control.injecting()
+        val path = Path().apply {
+            moveTo(x, y)
+            request.points.drop(1).forEach { (px, py) -> lineTo(px, py) }
+        }
+        val holdMs = if (request.hold) ViewConfiguration.getLongPressTimeout().toLong() + 150L else 0L
+        val held = if (holdMs > 0 && Build.VERSION.SDK_INT >= 26)
+            GestureDescription.StrokeDescription(Path().apply { moveTo(x, y) }, 0, holdMs, true) else null
+        fun send(stroke: GestureDescription.StrokeDescription, next: (() -> Unit)?) {
+            val sent = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) = safe("drag") {
+                    if (next == null) { control.gestureFinished(); result.success(true) }
+                    else try { next() } catch (e: Throwable) { control.gestureFinished(); result.error("failed", e.message ?: "$e", null) }
+                }
+                override fun onCancelled(g: GestureDescription?) = safe("drag") {
+                    control.gestureFinished(); control.cancel()
+                    result.error("cancelled", "User took control; drag cancelled", null)
+                }
+            }, null)
+            if (!sent) { control.gestureFinished(); result.error("failed", "dispatchGesture refused", null) }
+        }
+        try {
+            if (held == null || Build.VERSION.SDK_INT < 26) send(GestureDescription.StrokeDescription(path, 0, request.durationMs), null)
+            else send(held) { send(held.continueStroke(path, 0, request.durationMs, false), null) }
+        } catch (e: Throwable) { control.gestureFinished(); throw e }
+    }
+
     private fun focused(): AccessibilityNodeInfo? =
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
 
@@ -974,6 +1006,13 @@ class WoiAccessibilityService : AccessibilityService() {
                     val y = (call.argument<Number>("y") ?: 0).toFloat()
                     s.aside(350, result) { r -> s.tap(x, y, if (call.method == "doubleClick") 2 else 1, button, r) }
                 }
+                "drag" -> {
+                    val request = try { WoiDragRequest.parse(call.argument<List<*>>("points"), call.argument<Boolean>("hold") ?: false) }
+                        catch (error: IllegalArgumentException) { return result.error("invalid_drag", error.message, null) }
+                    if (request.hold && Build.VERSION.SDK_INT < 26)
+                        return result.error("unsupported_hold", "Holding before a drag needs Android 8 or newer", null)
+                    s.aside(350, result) { r -> s.drag(request, r) }
+                }
                 "typeText" -> {
                     val text = call.argument<String>("text") ?: ""
                     if (text.length > 100000) return result.error("invalid_text", "Text insertion is limited to 100000 UTF-16 units per request", null)
@@ -1010,7 +1049,8 @@ class WoiAccessibilityService : AccessibilityService() {
                         call.argument<String>("direction") ?: "",
                         call.argument<Number>("amount")?.toDouble() ?: 1.0,
                         call.argument<Number>("x")?.toFloat(), call.argument<Number>("y")?.toFloat(),
-                        call.argument<String>("strategy") ?: "auto")
+                        call.argument<String>("strategy") ?: "auto",
+                        call.argument<Number>("distance")?.toFloat())
                     } catch (error: IllegalArgumentException) { return result.error("invalid_scroll", error.message, null) }
                     val epoch = s.keyboardEpoch.capture()
                     s.aside(150, result, visual = true) { r ->

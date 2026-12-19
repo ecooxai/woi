@@ -82,6 +82,48 @@ void main() {
     await expectLater(input.scroll(direction: ScrollDirection.down, amount: 2), throwsStateError);
   });
 
+  test('a pixel distance replaces the amount and must be completed', () async {
+    var completed = 50.0;
+    messenger.setMockMethodCallHandler(AndroidBridge.method, (call) async {
+      calls.add(call);
+      return {
+        'direction': 'down',
+        'completed_distance': completed,
+        'delivery': 'dispatched',
+        'backend': 'android_accessibility_gesture',
+        'scroll_event_observed': false,
+      };
+    });
+    final input = AndroidInputControl();
+    Future<Object?> scroll(int distance) =>
+        input.scroll(direction: ScrollDirection.down, distance: distance, at: const Point(420, 700));
+    await scroll(50);
+    expect(calls.single.arguments, {'direction': 'down', 'distance': 50, 'x': 420, 'y': 700, 'strategy': 'auto'});
+    completed = 20;
+    await expectLater(scroll(50), throwsStateError);
+    calls.clear();
+    await expectLater(scroll(0), throwsArgumentError);
+    await expectLater(scroll(10001), throwsArgumentError);
+    expect(calls, isEmpty);
+  });
+
+  test('a drag sends all points and stays a left touch', () async {
+    messenger.setMockMethodCallHandler(AndroidBridge.method, (call) async {
+      calls.add(call);
+      return true;
+    });
+    final input = AndroidInputControl();
+    await input.drag(const [Point(1, 2), Point(3, 4), Point(5, 6)], hold: true);
+    expect(calls.single.method, 'drag');
+    expect(calls.single.arguments, {
+      'points': [1, 2, 3, 4, 5, 6],
+      'hold': true,
+    });
+    expect(await input.mouseLocation(), const Point(5, 6));
+    await expectLater(input.drag(const [Point(1, 2), Point(3, 4)], button: MouseButton.right), throwsUnsupportedError);
+    expect(calls, hasLength(1));
+  });
+
   test('keyboard visibility retains truthful receiving capabilities and dismissal', () async {
     messenger.setMockMethodCallHandler(AndroidBridge.method, (call) async {
       calls.add(call);

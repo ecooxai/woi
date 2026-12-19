@@ -17,6 +17,7 @@ import 'package:woi/core/voice/voice_backend.dart';
 import 'package:woi/platform/audio_io.dart';
 import 'package:woi/tools/tool_registry.dart';
 
+import 'fakes/fake_live_replay.dart';
 import 'fakes/fakes.dart';
 import 'fakes/live_fakes.dart';
 
@@ -60,7 +61,8 @@ class _Transport extends FakeLiveTransport {
 }
 
 class _Harness {
-  _Harness(this.platform);
+  _Harness(this.platform, this.replay);
+  final FakeLiveReplay? replay;
   final FakePlatform platform;
   final audio = _Audio();
   final transports = <_Transport>[];
@@ -83,8 +85,9 @@ class _Harness {
     MicMode micMode = MicMode.handsFree,
     bool acknowledgeContext = true,
     String delegatedText = 'Finished.',
+    FakeLiveReplay? replay,
   }) async {
-    final h = _Harness(await FakePlatform.create());
+    final h = _Harness(await FakePlatform.create(), replay);
     // Normal provider sessions acknowledge each accepted append. Missing-receipt
     // behavior is exercised explicitly below, not by every standby fixture.
     h.server.autoAcknowledgeContext = acknowledgeContext;
@@ -112,7 +115,9 @@ class _Harness {
           transportFactory: () {
             final transport = _Transport();
             transport.beforeOffer = () {
-              if (h.audio.microphones.any((m) => !m.closed)) h.violations.add('Live capture opened before local close');
+              if (replay == null && h.audio.microphones.any((m) => !m.closed)) {
+                h.violations.add('Live capture opened before local close');
+              }
               if (h.transports.any((t) => !identical(t, transport) && !t.closed)) {
                 h.violations.add('Live captures overlap');
               }
@@ -120,6 +125,7 @@ class _Harness {
             h.transports.add(transport);
             return transport;
           },
+          audioReplay: replay,
           sideband: h.server.connect,
           createCall: (uri, headers, body) async {
             if (h.failConnect) throw StateError('fixture connect failed');
@@ -584,6 +590,145 @@ void main() {
       reason: 'WebRTC cannot inject pre-roll; wake audio must not become a fabricated partial request',
     );
     expect(h.violations, isEmpty);
+  });
+
+  group('wake audio replay', () {
+    Uint8List tagged(int i) => pcm(20, amplitude: 4000 + i);
+    Uint8List cat(Iterable<Uint8List> chunks) => Uint8List.fromList([for (final c in chunks) ...c]);
+
+    test('the call hears 2 s before the speech, the connect gap and the live mic, in order', () async {
+      final replay = FakeLiveReplay();
+      final h = await _Harness.create(replay: replay);
+      addTearDown(h.close);
+      await h.asleep();
+      final local = h.audio.mic!;
+      final gate = h.configGate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      // Numbered noise: which part of it was kept is visible in the result.
+      final noise = [for (var i = 0; i < 200; i++) pcm(20, amplitude: 4 + i % 8)];
+      noise.forEach(local.push);
+      expect(h.pipeline.standby, isTrue);
+      final speech = [for (var i = 0; i < 100; i++) tagged(i)];
+      speech.take(40).forEach(local.push);
+      await waitFor(() => h.pipeline.status == SessionStatus.connecting && replay.active);
+      expect(local.closed, isFalse, reason: 'it records until the call can hear the user itself');
+      expect(h.pipeline.capturingWhileConnecting, isTrue);
+      speech.skip(40).take(30).forEach(local.push);
+      gate.complete();
+      await waitFor(() => h.pipeline.status == SessionStatus.connected && replay.playing);
+      expect(h.transports.last.micEnabled, isTrue);
+      speech.skip(70).take(20).forEach(local.push);
+      // The call's own capture starts; its first blocks overlap the local mic.
+      speech.skip(86).take(4).forEach(replay.live);
+      local.push(speech[90]);
+      replay.live(speech[90]);
+      await waitFor(() => local.closed);
+      // Joined with 40 ms of live audio: the blocks spoken meanwhile.
+      speech.skip(91).forEach(replay.live);
+      final all = cat(speech);
+      final sent = Uint8List.fromList(replay.sent);
+      final first = cat(speech.take(91));
+      final at = sent.length - first.length - 2 * speech[0].length - cat(speech.skip(91)).length;
+      expect(at, greaterThanOrEqualTo(kVoiceBytesPerSecond * 2), reason: '2 s before the first word');
+      expect(at, lessThanOrEqualTo(kVoiceBytesPerSecond * 24 ~/ 10));
+      expect(sent.sublist(at, at + first.length), first, reason: 'no gap, no repeat');
+      expect(sent.sublist(sent.length - cat(speech.skip(91)).length), cat(speech.skip(91)));
+      expect(all.length, greaterThan(first.length));
+      expect(replay.ends, 0);
+    });
+
+    test('without a delay line on this device the wake mic closes first, as before', () async {
+      final replay = FakeLiveReplay(available: false);
+      final h = await _Harness.create(replay: replay);
+      addTearDown(h.close);
+      await h.asleep();
+      final local = h.audio.mic!;
+      h.wakeBySpeech();
+      await waitFor(() => local.closed);
+      await waitFor(() => h.pipeline.status == SessionStatus.connected);
+      expect(replay.sent, isEmpty);
+      expect(h.transports.last.micEnabled, isTrue);
+    });
+
+    for (final stop in ['mute', 'push-to-talk', 'recording', 'suspend', 'failure']) {
+      for (final connected in [false, true]) {
+        if (stop == 'failure' && !connected) continue;
+        test('$stop ${connected ? 'while replaying' : 'while connecting'} drops the recording', () async {
+          final replay = FakeLiveReplay();
+          final h = await _Harness.create(replay: replay);
+          addTearDown(h.close);
+          await h.asleep();
+          final local = h.audio.mic!;
+          final gate = h.configGate = Completer<void>();
+          addTearDown(() {
+            if (!gate.isCompleted) gate.complete();
+          });
+          h.wakeBySpeech();
+          await waitFor(() => replay.active);
+          if (connected) {
+            gate.complete();
+            await waitFor(() => h.pipeline.status == SessionStatus.connected && replay.playing);
+          }
+          switch (stop) {
+            case 'mute':
+              await h.pipeline.setMicMode(MicMode.muted);
+            case 'push-to-talk':
+              await h.pipeline.setMicMode(MicMode.pushToTalk);
+            case 'recording':
+              await h.pipeline.suspendForRecording();
+            case 'suspend':
+              await h.pipeline.suspend();
+            case 'failure':
+              replay.pushError = StateError('fixture');
+              local.push(tagged(0));
+          }
+          await waitFor(() => local.closed && !replay.active);
+          if (!gate.isCompleted) gate.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+          expect(replay.active, isFalse);
+          if (!connected) expect(replay.sent, isEmpty);
+        });
+      }
+    }
+
+    test('a failed wake keeps recording and the retry sends all of it', () async {
+      final replay = FakeLiveReplay();
+      final h = await _Harness.create(replay: replay);
+      addTearDown(h.close);
+      await h.asleep();
+      final local = h.audio.mic!;
+      h.failConnect = true;
+      h.wakeBySpeech();
+      await waitFor(() => h.pipeline.status == SessionStatus.error);
+      expect(local.closed, isFalse);
+      h.failConnect = false;
+      final during = tagged(77);
+      local.push(during);
+      await waitFor(
+        () => h.pipeline.status == SessionStatus.connected && replay.playing,
+        timeout: const Duration(seconds: 8),
+      );
+      final sent = replay.sent;
+      expect(sent.sublist(sent.length - during.length), during);
+      expect(sent.length, greaterThan(15 * during.length));
+    });
+
+    test('when the recorder stalls all live audio is used', () async {
+      final replay = FakeLiveReplay();
+      final h = await _Harness.create(replay: replay);
+      addTearDown(h.close);
+      await h.asleep();
+      final local = h.audio.mic!;
+      h.wakeBySpeech();
+      await waitFor(() => h.pipeline.status == SessionStatus.connected && replay.playing);
+      final live = [for (var i = 0; i < 40; i++) tagged(i)];
+      live.forEach(replay.live);
+      await waitFor(() => local.closed, timeout: const Duration(seconds: 3));
+      final tail = cat(live);
+      expect(replay.sent.sublist(replay.sent.length - tail.length), tail);
+    });
   });
 
   test('typed wake waits for native close, queues once, and Stop does not reopen a sleeping call', () async {

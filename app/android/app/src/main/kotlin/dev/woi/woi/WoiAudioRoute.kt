@@ -38,6 +38,9 @@ object WoiAudioRoute {
     @Volatile private var commActive = false
     @Volatile private var savedMode = AudioManager.MODE_NORMAL
     @Volatile private var savedSpeaker = false
+    // Left while a live call owned mode and device: not restored yet, the
+    // saved values above still hold.
+    @Volatile private var leaveSkipped = false
 
     private fun am(): AudioManager = WoiBridge.appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -63,9 +66,13 @@ object WoiAudioRoute {
         if (!isPhone || commActive) return
         val am = am()
         commActive = true
-        savedMode = am.mode
-        @Suppress("DEPRECATION")
-        savedSpeaker = am.isSpeakerphoneOn
+        if (leaveSkipped) {
+            leaveSkipped = false
+        } else {
+            savedMode = am.mode
+            @Suppress("DEPRECATION")
+            savedSpeaker = am.isSpeakerphoneOn
+        }
         val t0 = android.os.SystemClock.elapsedRealtime()
         try {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -98,6 +105,25 @@ object WoiAudioRoute {
     fun leaveCommunication() {
         if (!commActive) return
         commActive = false
+        if (WoiLiveReplay.callOwnsAudio) {
+            leaveSkipped = true
+            Log.i(WoiBridge.TAG, "audio route: left to the live call")
+            return
+        }
+        restore()
+    }
+
+    /**
+     * The live call that kept [leaveCommunication] from restoring is over.
+     * AudioSwitch went back to the mode it found, which was our call mode.
+     */
+    fun finishSkippedLeave() {
+        if (!leaveSkipped || commActive) return
+        leaveSkipped = false
+        if (am().mode == AudioManager.MODE_IN_COMMUNICATION) restore()
+    }
+
+    private fun restore() {
         val am = am()
         try {
             if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()

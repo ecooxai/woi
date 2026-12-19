@@ -62,10 +62,8 @@ class AudioClip {
   final int durationMs;
 
   Map<String, Object?> toJson() => {'path': path, 'ms': durationMs};
-  factory AudioClip.fromJson(Map<String, Object?> j) => AudioClip(
-    path: j['path'] as String,
-    durationMs: (j['ms'] as num?)?.toInt() ?? 0,
-  );
+  factory AudioClip.fromJson(Map<String, Object?> j) =>
+      AudioClip(path: j['path'] as String, durationMs: (j['ms'] as num?)?.toInt() ?? 0);
 }
 
 class ToolCallInfo {
@@ -73,6 +71,7 @@ class ToolCallInfo {
     required this.callId,
     required this.name,
     required this.argsJson,
+    this.caller,
     this.status = ToolStatus.pending,
     this.resultJson,
     DateTime? startedAt,
@@ -82,6 +81,10 @@ class ToolCallInfo {
   final String callId;
   final String name;
   final String argsJson;
+
+  /// The model that chose this call, or the app's name when it did so itself.
+  /// Null in conversations saved before this was recorded.
+  final String? caller;
   ToolStatus status;
   String? resultJson;
   final DateTime startedAt;
@@ -91,6 +94,7 @@ class ToolCallInfo {
     'callId': callId,
     'name': name,
     'args': argsJson,
+    'caller': ?caller,
     'status': status.name,
     if (resultJson != null) 'result': resultJson,
     'startedAt': startedAt.toIso8601String(),
@@ -101,6 +105,7 @@ class ToolCallInfo {
     callId: j['callId'] as String,
     name: j['name'] as String,
     argsJson: j['args'] as String? ?? '{}',
+    caller: j['caller'] as String?,
     status: ToolStatus.values.asNameMap()[j['status']] ?? ToolStatus.error,
     resultJson: j['result'] as String?,
     startedAt: DateTime.tryParse(j['startedAt'] as String? ?? ''),
@@ -172,15 +177,9 @@ class Message {
     id: j['id'] as String?,
     kind: MessageKind.values.asNameMap()[j['kind']] ?? MessageKind.system,
     text: j['text'] as String? ?? '',
-    image: j['image'] is Map
-        ? ImageAttachment.fromJson((j['image'] as Map).cast<String, Object?>())
-        : null,
-    audio: j['audio'] is Map
-        ? AudioClip.fromJson((j['audio'] as Map).cast<String, Object?>())
-        : null,
-    tool: j['tool'] is Map
-        ? ToolCallInfo.fromJson((j['tool'] as Map).cast<String, Object?>())
-        : null,
+    image: j['image'] is Map ? ImageAttachment.fromJson((j['image'] as Map).cast<String, Object?>()) : null,
+    audio: j['audio'] is Map ? AudioClip.fromJson((j['audio'] as Map).cast<String, Object?>()) : null,
+    tool: j['tool'] is Map ? ToolCallInfo.fromJson((j['tool'] as Map).cast<String, Object?>()) : null,
     createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
     interrupted: j['interrupted'] == true,
     compacted: j['compacted'] == true,
