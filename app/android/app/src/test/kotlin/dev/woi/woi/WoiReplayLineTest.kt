@@ -136,7 +136,8 @@ class WoiReplayLineTest {
         line.push(frames(recorded))
         line.handover(-1)
         line.play()
-        val out = (0 until 600).map { flat(48000, 9000)[10] }
+        // Anything under 1/16 of the loudest sound counts as the room.
+        val out = (0 until 600).map { flat(48000, 1500)[10] }
         assertEquals(List(300) { 100f + it % 7 }, out.dropWhile { it < 90f }.take(300))
     }
 
