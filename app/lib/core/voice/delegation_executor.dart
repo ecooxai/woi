@@ -64,6 +64,9 @@ abstract class DelegationModel {
 abstract class SessionDelegation {
   String get id;
 
+  /// The model that answers, as the service reports it.
+  String? get model;
+
   /// The running response. [onToolCall] fires as each call is complete.
   Future<DelegationModelTurn> nextTurn(void Function(DelegationToolCall call) onToolCall);
 
@@ -170,7 +173,10 @@ abstract class DelegationObserver {
 }
 
 class DelegationToolRun {
-  DelegationToolRun(this.name, this.argsJson, this.startedAt, {this.callId = ''});
+  DelegationToolRun(this.name, this.argsJson, this.startedAt, {this.callId = '', this.caller});
+
+  /// The model that chose this call; null when the app did.
+  final String? caller;
   final String callId;
   final String name;
   final String argsJson;
@@ -232,7 +238,7 @@ class DelegationReport {
   bool get ok => error == null;
 
   static const _controlTools = {
-    'click_screen', 'control_pointer', 'move_pointer', 'scroll_screen', 'type_text', 'send_keys', //
+    'click_screen', 'control_pointer', 'move_pointer', 'drag_pointer', 'scroll_screen', 'type_text', 'send_keys', //
     'clipboard', 'show_keyboard', 'hide_keyboard',
   };
   static final _bareDone = RegExp(r'^(?:done\W*)?$', caseSensitive: false);
@@ -385,8 +391,10 @@ class DelegationExecutor {
   static const controlInstructions =
       'Pointer and keyboard requests: your first output is the tool call, with no text before it. '
       'When up to five pointer or keyboard steps finish the request, do them yourself with click_screen, '
-      'move_pointer, scroll_screen, type_text, send_keys and clipboard; never use delegate_task, run_bash or python '
-      'for them. Call the tools of all steps you already know in parallel in your first reply; they run one after '
+      'move_pointer, drag_pointer, scroll_screen, type_text, send_keys and clipboard; never use delegate_task, '
+      'run_bash or python for them. Holding the button while moving (dragging items, sliders, selecting, drawing) is '
+      'drag_pointer with the points of the path. A scroll by pixels is scroll_screen with distance, at x and y when '
+      'the user names a place. Call the tools of all steps you already know in parallel in your first reply; they run one after '
       'another in the order you list them, so never wait for one result before the next call. Example: "click Search, '
       'type cats and press enter" is one reply with three calls: click_screen, type_text, send_keys. '
       'The results of pointer and keyboard calls come with a picture of the screen taken one second later. When a '
@@ -400,7 +408,7 @@ class DelegationExecutor {
   static final _controlRequest = RegExp(
     '^$_actionLeadIn'
     r'(?:(?:double|right|left|middle)[\s-]*)?'
-    r'(?:click|tap|press|hit|type|enter|scroll|paste|select|move\s+the\s+(?:mouse|pointer|cursor))\b',
+    r'(?:click|tap|press|hit|type|enter|scroll|drag|paste|select|move\s+the\s+(?:mouse|pointer|cursor))\b',
     caseSensitive: false,
   );
 
@@ -438,7 +446,7 @@ class DelegationExecutor {
 
   // Only these planner-driven input operations may need dependent UI steps.
   // Direct shortcuts and unrelated mutation tools keep their existing paths.
-  static const _inputTools = {'control_pointer', 'click_screen', 'send_keys', 'type_text'};
+  static const _inputTools = {'control_pointer', 'click_screen', 'drag_pointer', 'send_keys', 'type_text'};
 
   /// Read-only shell commands (locating / inspecting files).
   static final _lookupCommand = RegExp(
@@ -1117,7 +1125,7 @@ class DelegationExecutor {
             if (isInput && !dispatchedInputIds.add(c.callId)) {
               throw StateError('A repeated input call was suppressed; remaining work may be incomplete.');
             }
-            await _exec(report, sw, c.name, c.arguments, c.callId);
+            await _exec(report, sw, c.name, c.arguments, c.callId, caller: report.model);
             // A failed focus must not release already-queued typing into an
             // unknown target, even when both calls arrived in one reply.
             if (isInput && !report.tools.last.ok) failedInput = true;
@@ -1204,11 +1212,12 @@ class DelegationExecutor {
     report.resultText = _summarize(report, texts);
   }
 
-  static const _pointTools = {'click_screen', 'move_pointer'};
+  static const _pointTools = {'click_screen', 'move_pointer', 'drag_pointer'};
 
   /// Whether [call] can change what the screen shows.
   static bool _changesScreen(DelegationToolCall call) => switch (call.name) {
-    'click_screen' || 'control_pointer' || 'move_pointer' || 'scroll_screen' || 'type_text' || 'send_keys' => true,
+    'click_screen' || 'control_pointer' || 'move_pointer' || 'drag_pointer' => true,
+    'scroll_screen' || 'type_text' || 'send_keys' => true,
     'clipboard' => RegExp(r'"action"\s*:\s*"paste"').hasMatch(call.arguments),
     _ => false,
   };
@@ -1243,7 +1252,7 @@ class DelegationExecutor {
     instructions,
     controlInstructions,
     'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. '
-        'To click or move the pointer, find the center of the element in that picture and pass it as x and y. '
+        'To click, drag or move the pointer, find the center of the element in that picture and pass it as x and y. '
         'Without a screen picture, or when the screen changed by something other than your own calls, call '
         'take_screenshot first. '
         'Never guess a point.',
@@ -1308,7 +1317,8 @@ class DelegationExecutor {
           await _settle(report);
           screenChanged = false;
         }
-        await _exec(report, sw, call.name, call.arguments, call.callId);
+        report.model = session.model ?? report.model;
+        await _exec(report, sw, call.name, call.arguments, call.callId, caller: report.model);
         final result = report.tools.last;
         if (result.ok && _changesScreen(call)) screenChanged = true;
         if (isInput && !result.ok) {
@@ -1422,9 +1432,26 @@ class DelegationExecutor {
     };
   }
 
-  Future<void> _exec(DelegationReport report, Stopwatch sw, String name, String args, String callId) async {
+  /// The model that chose the running call [callId]; null when the app did.
+  String? callerOf(String callId) {
+    for (final report in _activeExecutions) {
+      for (final run in report.tools) {
+        if (run.callId == callId && run.doneAt == null) return run.caller;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _exec(
+    DelegationReport report,
+    Stopwatch sw,
+    String name,
+    String args,
+    String callId, {
+    String? caller,
+  }) async {
     _checkActive(report);
-    final run = DelegationToolRun(name, args, sw.elapsed, callId: callId);
+    final run = DelegationToolRun(name, args, sw.elapsed, callId: callId, caller: caller);
     report.tools.add(run);
     if (report._plannerObserved) observer?.toolStarted(report, run);
     try {

@@ -5,7 +5,9 @@ import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -20,10 +22,13 @@ internal data class WoiScrollRequest(
     val x: Float? = null,
     val y: Float? = null,
     val strategy: String = "auto",
+    /** Screen pixels the content should move; replaces [amount] when set. */
+    val distance: Float? = null,
 ) {
     init {
         require(direction in setOf("up", "down", "left", "right")) { "Scroll direction must be up, down, left or right" }
         require(amount.isFinite() && amount in 0.1..5.0) { "Scroll amount must be between 0.1 and 5 viewports" }
+        require(distance == null || (distance.isFinite() && distance in 1f..10000f)) { "Scroll distance must be 1 to 10000 pixels" }
         require((x == null) == (y == null) && (x == null || (x.isFinite() && y!!.isFinite()))) {
             "Give both finite screen coordinates, or neither"
         }
@@ -43,7 +48,12 @@ internal data class WoiScrollStroke(val fromX: Float, val fromY: Float, val toX:
 /** Pure geometry, shared with unit checks. Leave room for system gestures and
  * keep the entire path in the selected visible pane, including offset windows. */
 internal object WoiScrollPlan {
-    fun stroke(bounds: WoiScrollBounds, direction: String, amount: Double, x: Float? = null, y: Float? = null): WoiScrollStroke {
+    /** The longest finger travel that stays inside the pane. */
+    fun reach(bounds: WoiScrollBounds, direction: String) =
+        (if (direction == "up" || direction == "down") bounds.height else bounds.width) * 0.84f * 0.85f
+
+    /** [travel] (finger pixels) replaces the part of a viewport given by [amount]. */
+    fun stroke(bounds: WoiScrollBounds, direction: String, amount: Double, x: Float? = null, y: Float? = null, travel: Float? = null): WoiScrollStroke {
         WoiScrollRequest(direction, amount, x, y)
         require(amount <= 1.0) { "Plan one viewport at a time" }
         require(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom).all { it.isFinite() } &&
@@ -52,7 +62,7 @@ internal object WoiScrollPlan {
         val vertical = direction == "up" || direction == "down"
         val low = if (vertical) bounds.top + bounds.height * 0.08f else bounds.left + bounds.width * 0.08f
         val high = if (vertical) bounds.bottom - bounds.height * 0.08f else bounds.right - bounds.width * 0.08f
-        val distance = (high - low) * 0.85f * amount.toFloat()
+        val distance = travel?.coerceAtMost(reach(bounds, direction)) ?: ((high - low) * 0.85f * amount.toFloat())
         val requestedCenter = if (vertical) y ?: (low + high) / 2 else x ?: (low + high) / 2
         val center = requestedCenter.coerceIn(low + distance / 2, high - distance / 2)
         val forward = direction == "down" || direction == "right"
@@ -60,7 +70,8 @@ internal object WoiScrollPlan {
         val end = center - (if (forward) 1 else -1) * distance / 2
         val cross = if (vertical) (x ?: (bounds.left + bounds.right) / 2).coerceIn(bounds.left + bounds.width * 0.08f, bounds.right - bounds.width * 0.08f)
             else (y ?: (bounds.top + bounds.bottom) / 2).coerceIn(bounds.top + bounds.height * 0.08f, bounds.bottom - bounds.height * 0.08f)
-        val duration = (500 * amount).toLong().coerceIn(220, 500)
+        val duration = if (travel == null) (500 * amount).toLong().coerceIn(220, 500)
+            else (500 * distance / reach(bounds, direction)).toLong().coerceIn(220, 500)
         return if (vertical) WoiScrollStroke(cross, start, cross, end, duration)
             else WoiScrollStroke(start, cross, end, cross, duration)
     }
@@ -196,6 +207,9 @@ internal class WoiScrollController(
         busy = true
         val started = SystemClock.uptimeMillis()
         var completed = 0.0
+        // Counted in pixels for a distance, else in viewports.
+        val total = request.distance?.toDouble() ?: request.amount
+        val unit = if (request.distance == null) "viewports" else "pixels"
         val backends = linkedSetOf<String>()
         val gestures = mutableListOf<List<Int>>()
         var lastBounds: WoiScrollBounds? = null
@@ -204,8 +218,8 @@ internal class WoiScrollController(
             if (done) return
             done = true
             busy = false
-            result.error("scroll_stopped", "$message (completed $completed/${request.amount} viewports; do not retry automatically)",
-                mapOf("completed_amount" to completed, "retry_safe" to false))
+            result.error("scroll_stopped", "$message (completed $completed/$total $unit; do not retry automatically)",
+                mapOf((if (request.distance == null) "completed_amount" else "completed_distance") to completed, "retry_safe" to false))
         }
         fun checkTarget() {
             checkInput()
@@ -216,7 +230,9 @@ internal class WoiScrollController(
             done = true
             busy = false
             result.success(mapOf(
-                "direction" to request.direction, "amount" to request.amount, "completed_amount" to completed,
+                "direction" to request.direction,
+                *(if (request.distance == null) arrayOf("amount" to request.amount, "completed_amount" to completed)
+                    else arrayOf("distance" to request.distance, "completed_distance" to completed)),
                 "package" to app.packageName, "backend" to backends.joinToString("+"),
                 "delivery" to if (gestures.isEmpty()) "accepted" else "dispatched",
                 "scroll_event_observed" to (lastEventAt >= started && lastEventTarget == app),
@@ -227,12 +243,12 @@ internal class WoiScrollController(
             if (done) return
             try {
                 checkTarget()
-                if (request.amount - completed < 0.0001) return finish()
-                val amount = min(1.0, request.amount - completed)
+                if (total - completed < 0.0001) return finish()
+                val amount = min(1.0, total - completed)
                 val pane = pane(app, request)
                 lastBounds = pane.bounds
                 val accepted = try {
-                    request.strategy == "auto" && abs(amount - 1.0) < 0.0001 && pane.action != null &&
+                    request.distance == null && request.strategy == "auto" && abs(amount - 1.0) < 0.0001 && pane.action != null &&
                         pane.node?.performAction(pane.action) == true
                 } finally { WoiAccessibilityService.recycle(pane.node) }
                 if (accepted) {
@@ -242,15 +258,34 @@ internal class WoiScrollController(
                     return
                 }
                 checkTarget()
-                val stroke = WoiScrollPlan.stroke(pane.bounds, request.direction, amount, request.x, request.y)
+                // Apps ignore the first few pixels of a touch, so the finger travels that much more.
+                val slop = ViewConfiguration.get(service).scaledTouchSlop.toFloat()
+                val part = if (request.distance == null) amount
+                    else min(total - completed, (WoiScrollPlan.reach(pane.bounds, request.direction) - slop).toDouble())
+                check(part > 0) { "The scroll area is too small" }
+                val stroke = if (request.distance == null) WoiScrollPlan.stroke(pane.bounds, request.direction, amount, request.x, request.y)
+                    else WoiScrollPlan.stroke(pane.bounds, request.direction, 1.0, request.x, request.y, part.toFloat() + slop)
                 gestureStart(stroke.fromX, stroke.fromY)
                 val path = Path().apply { moveTo(stroke.fromX, stroke.fromY); lineTo(stroke.toX, stroke.toY) }
-                val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, stroke.durationMs)).build()
-                val acceptedGesture = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+                // An exact distance ends with the finger at rest, or the page would fling on.
+                val rest = request.distance != null && Build.VERSION.SDK_INT >= 26
+                val move = if (rest) GestureDescription.StrokeDescription(path, 0, stroke.durationMs, true)
+                    else GestureDescription.StrokeDescription(path, 0, stroke.durationMs)
+                fun send(part: GestureDescription.StrokeDescription, callback: AccessibilityService.GestureResultCallback) =
+                    service.dispatchGesture(GestureDescription.Builder().addStroke(part).build(), callback, WoiBridge.main)
+                var resting = !rest
+                val acceptedGesture = send(move, object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (!resting && Build.VERSION.SDK_INT >= 26) {
+                            resting = true
+                            val still = Path().apply { moveTo(stroke.toX, stroke.toY) }
+                            val sent = try { send(move.continueStroke(still, 0, 120, false), this) } catch (_: Throwable) { false }
+                            if (!sent) { gestureEnd(); fail("Android refused to finish the scroll gesture") }
+                            return
+                        }
                         gestureEnd()
                         if (done) return
-                        completed += amount
+                        completed += part
                         backends.add("android_accessibility_gesture")
                         gestures.add(listOf(stroke.fromX.toInt(), stroke.fromY.toInt(), stroke.toX.toInt(), stroke.toY.toInt()))
                         WoiBridge.main.postDelayed(::step, 180)
@@ -260,13 +295,13 @@ internal class WoiScrollController(
                         gestureCancelled()
                         fail("The scroll gesture was cancelled; do not retry automatically")
                     }
-                }, WoiBridge.main)
+                })
                 if (!acceptedGesture) { gestureEnd(); fail("Android refused the scroll gesture; no automatic retry") }
             } catch (error: Throwable) { fail(error.message ?: "Scroll failed") }
         }
         WoiBridge.main.postDelayed({
             if (!done) { gestureEnd(); fail("Android did not finish the scroll in time") }
-        }, 8000)
+        }, if (request.distance == null) 8000 else 15000)
         step()
     }
 }

@@ -129,6 +129,52 @@ void main() {
       expect(find.text('exit 0'), findsOneWidget);
     });
 
+    test('drag and scroll cards name the points and the distance', () {
+      String drag(List<int> xs, [Map<String, Object?> more = const {}]) => toolArgSummary(
+        'drag_pointer',
+        jsonEncode({
+          'points': [
+            for (final x in xs) {'x': x, 'y': 5},
+          ],
+          ...more,
+        }),
+      );
+      expect(drag([1, 2, 3]), '(1, 5) → (2, 5) → (3, 5)');
+      expect(drag([1, 2], {'button': 'right'}), '(1, 5) → (2, 5) right');
+      expect(drag([1, 2, 3, 4, 5, 6]), '(1, 5) → 4 points → (6, 5)');
+      String scroll(Map<String, Object?> a) => toolArgSummary('scroll_screen', jsonEncode(a));
+      expect(scroll({'direction': 'down', 'distance': 50, 'amount': 0, 'x': 3, 'y': 4}), 'down 50 px at (3, 4)');
+      expect(scroll({'direction': 'up', 'distance': 0, 'amount': 0.5, 'x': 0, 'y': 0}), 'up 0.5 pages');
+      expect(scroll({'direction': 'up'}), 'up');
+    });
+
+    testWidgets('the card says which model called the tool', (tester) async {
+      Future<void> show(String name, String? caller, Map<String, Object?> result) => tester.pumpWidget(
+        _app(
+          ToolCallCard(
+            message: Message(
+              kind: MessageKind.tool,
+              tool: ToolCallInfo(
+                callId: 'c1',
+                name: name,
+                argsJson: '{}',
+                caller: caller,
+                resultJson: jsonEncode(result),
+                status: ToolStatus.success,
+              ),
+            ),
+          ),
+        ),
+      );
+      await show('click_screen', 'gpt-6-astra', {'ok': true});
+      expect(find.text('by gpt-6-astra'), findsOneWidget);
+      // The pointer agent chose the point, whoever asked for it.
+      await show('control_pointer', 'gpt-realtime', {'ok': true, 'model': 'gpt-6-luna'});
+      expect(find.text('by gpt-6-luna'), findsOneWidget);
+      await show('click_screen', null, {'ok': true});
+      expect(find.textContaining('by '), findsNothing);
+    });
+
     testWidgets('status change animates from running to failed', (tester) async {
       final m = tool('read_file', {'path': '/etc/x'}, null);
       await tester.pumpWidget(_app(ToolCallCard(key: const ValueKey('t'), message: m)));
@@ -145,8 +191,16 @@ void main() {
     testWidgets('click card marks the click on the prior screenshot', (tester) async {
       final viewer = FakeViewer();
       final m = tool('click_screen', {'x': 120, 'y': 80, 'button': 'left'}, {'ok': true, 'screen_xy': '240,160'});
-      const shot = ImageAttachment(path: '/nope.png', width: 640, height: 360, originalWidth: 1280, originalHeight: 720);
-      await tester.pumpWidget(_app(ToolCallCard(message: m, screenshot: shot, viewer: viewer, initiallyExpanded: true)));
+      const shot = ImageAttachment(
+        path: '/nope.png',
+        width: 640,
+        height: 360,
+        originalWidth: 1280,
+        originalHeight: 720,
+      );
+      await tester.pumpWidget(
+        _app(ToolCallCard(message: m, screenshot: shot, viewer: viewer, initiallyExpanded: true)),
+      );
       await tester.pump();
       expect(find.text('(120, 80)'), findsOneWidget);
       expect(find.byType(ClickMarker), findsOneWidget);

@@ -188,7 +188,7 @@ object WoiBridge {
                 result.success(keyboard || clipboard)
             }
             "controlBegin", "controlInterrupted", "controlUpdate", "controlEnd", "controlReset",
-            "click", "doubleClick", "typeText", "sendKeys", "scroll", "showKeyboard", "hideKeyboard", "global", "node", "a11yScreenshot", "focusTarget", "elements" ->
+            "click", "doubleClick", "drag", "typeText", "sendKeys", "scroll", "showKeyboard", "hideKeyboard", "global", "node", "a11yScreenshot", "focusTarget", "elements" ->
                 WoiAccessibilityService.handle(call, result)
             // --- screen share ---
             "shareStart" -> result.success(WoiMediaCapture.start(WoiMediaCapture.SCREEN))

@@ -751,7 +751,13 @@ class LiveWebRtcBackend extends VoiceBackend
           Uri.parse(usesApi ? '$sessionsSidebandBase/${call.callId}/attach' : '$sidebandBase/${call.callId}'),
           headers,
         );
-        ws = usesApi ? (s.api = LiveApiSocket(socket)..startNote = note) : socket;
+        if (usesApi) {
+          ws = s.api = LiveApiSocket(socket)
+            ..startNote = note
+            ..onHistoryLarge = () => _askRenewal(s);
+        } else {
+          ws = socket;
+        }
       } catch (e) {
         throw LiveCallException(
           'sideband rejected: ${redactSecrets('$e')} (an invalid session config kills the call silently)',
@@ -947,6 +953,22 @@ class LiveWebRtcBackend extends VoiceBackend
     _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'input context retired'));
   }
 
+  Timer? _renewalTimer;
+
+  /// Asks for a compacted new call; again every [renewalRetry] while the old
+  /// one is still in use (a busy conversation can delay the swap).
+  @visibleForTesting
+  Duration renewalRetry = const Duration(seconds: 30);
+
+  void _askRenewal(_LiveSession s) {
+    final api = s.api;
+    if (_closed || api == null || !identical(_session, s) || (_renewalTimer?.isActive ?? false)) return;
+    _renewalTimer = Timer(renewalRetry, () => _askRenewal(s));
+    if (_pendingApply != null) return; // A new call is already on its way.
+    debugPrint('gpt-live: session history ${api.historyItems} items, ${api.historyBytes} bytes; renewing');
+    _emit(const SessionHistoryLarge());
+  }
+
   void _noteActivity() {
     _activity++;
     _lastActivity = DateTime.now();
@@ -1087,6 +1109,7 @@ class LiveWebRtcBackend extends VoiceBackend
   void _swapTo(_LiveSession next) {
     final old = _session;
     _session = next;
+    _renewalTimer?.cancel();
     _requiresFreshReplyContext = false;
     _discardRetiredReplies = false;
     _voiceRecoveryNoticeSent = false;
@@ -1439,6 +1462,14 @@ class LiveWebRtcBackend extends VoiceBackend
         // GPT-Live already has this result and speaks it by itself.
         report.appended = sw.elapsed;
         debugPrint('live session delegation "$text": ${report.timingSummary()}');
+        if (session.api?.historyFull ?? false) {
+          // Nothing more comes from this session; make way for the new one.
+          _emit(BackendError('${report.error ?? report.resultText}'));
+          _controlFinished(silent: false);
+          _reportDelegation(id);
+          _settleLater();
+          return;
+        }
         final silent = report.silentControl && !_userSpeaking && _runningActions == 0;
         _controlFinished(silent: silent);
         if (silent) {
@@ -1502,7 +1533,7 @@ class LiveWebRtcBackend extends VoiceBackend
     final id = 'dlg_${++_toolSeq}_$callId';
     final c = Completer<String>();
     _pendingTools[id] = c;
-    _emit(ToolCall(id, name, argsJson));
+    _emit(ToolCall(id, name, argsJson, caller: _executor?.callerOf(callId) ?? kToolCallerApp));
     return c.future.timeout(
       const Duration(minutes: 6),
       onTimeout: () {
@@ -2021,6 +2052,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _executor?.cancelPending();
     _ackTimer?.cancel();
     _closeTimer?.cancel();
+    _renewalTimer?.cancel();
     _applyTimer?.cancel();
     _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'closed'));
     for (final c in _pendingTools.values) {

@@ -57,6 +57,83 @@ String? pointerAction(String request) {
   return null;
 }
 
+bool _usableShot(Screenshot? s) =>
+    s != null && s.width > 0 && s.height > 0 && s.originalWidth > 0 && s.originalHeight > 0;
+
+/// A point of the latest screenshot as a screen point, or null when [x] and
+/// [y] are not whole pixels inside it.
+Point<int>? _screenPoint(Screenshot shot, Object? x, Object? y) {
+  if (x is! num || y is! num || !x.isFinite || !y.isFinite || x != x.roundToDouble() || y != y.roundToDouble()) {
+    return null;
+  }
+  if (x < 0 || x >= shot.width || y < 0 || y >= shot.height) return null;
+  return shot.toScreen(x, y);
+}
+
+ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function() reference}) => ToolDefinition(
+  spec: const ToolSpec(
+    name: 'drag_pointer',
+    description:
+        'Press at the first point, move through every point in order while holding, and release at the last point. '
+        'For dragging and dropping items, sliders, selecting text or an area, resizing, and drawing a line. '
+        'points are in pixels of the latest screenshot: two for a straight drag, more for a path. '
+        'Set hold to keep still for a long press first, which phones need to pick up an icon or list item; '
+        'it is not needed with a mouse.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'points': {
+          'type': 'array',
+          'minItems': 2,
+          'maxItems': 100,
+          'description': 'The path: start, any points between, end.',
+          'items': {
+            'type': 'object',
+            'properties': {
+              'x': {'type': 'integer', 'description': 'X in screenshot pixels'},
+              'y': {'type': 'integer', 'description': 'Y in screenshot pixels'},
+            },
+            'required': ['x', 'y'],
+            'additionalProperties': false,
+          },
+        },
+        'button': {
+          'type': 'string',
+          'enum': ['left', 'middle', 'right'],
+          'description': 'Default left.',
+        },
+        'hold': {'type': 'boolean', 'description': 'Long press before moving. Default false.'},
+      },
+      'required': ['points'],
+      'additionalProperties': false,
+    },
+  ),
+  handler: (args, call) async {
+    final raw = args['points'];
+    if (raw is! List || raw.length < 2 || raw.length > 100) throw ToolFailure('Give 2 to 100 points.');
+    final button = MouseButton.values.asNameMap()[args.str('button', 'left')];
+    if (button == null) throw ToolFailure('The button must be left, middle or right.');
+    final shot = reference();
+    if (shot == null || !_usableShot(shot)) throw ToolFailure('Take a screenshot before dragging.');
+    final points = <Point<int>>[];
+    for (final (i, p) in raw.indexed) {
+      final point = p is Map ? _screenPoint(shot, p['x'], p['y']) : null;
+      if (point == null) {
+        throw ToolFailure('Point ${i + 1} is not a whole pixel inside the ${shot.width}x${shot.height} screenshot.');
+      }
+      points.add(point);
+    }
+    if (points.every((p) => p == points.first)) throw ToolFailure('The points are all the same; a drag must move.');
+    await input.drag(points, button: button, hold: args.boolean('hold'));
+    return {
+      'ok': true,
+      'screen_points': [
+        for (final p in points) [p.x, p.y],
+      ],
+    };
+  },
+);
+
 /// Scrolling has a deterministic viewport default, so it does not need a
 /// guessed click target or an image-model round trip. Optional pane anchors
 /// still use the exact screenshot coordinate transform used by clicks.
@@ -64,11 +141,12 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
   spec: const ToolSpec(
     name: 'scroll_screen',
     description:
-        'Scroll the visible app or page up, down, left or right. Works in Android browsers and other apps. '
-        'Direction means where to read next: down reveals later content (the finger moves upward). '
-        'amount is 0.1 to 5 viewports, default 1. Optionally give x AND y inside a specific scroll pane, '
+        'Scroll the visible app or page up, down, left or right. '
+        'Direction means where to read next: down reveals later content. '
+        'How far: distance in pixels of the latest screenshot, or amount, 0.1 to 5 viewports, default 1. A mouse wheel '
+        'only comes close to a pixel distance. Optionally give x AND y, the place to scroll at, '
         'in pixels of the latest screenshot. Omit coordinates to use the current main viewport. '
-        'auto uses supported accessibility actions and falls back to a bounded gesture when refused; '
+        'On Android auto uses supported accessibility actions and falls back to a bounded gesture when refused; '
         'gesture explicitly swipes the viewport. A dispatched result proves delivery, not that content moved '
         '(the page may be at an edge); inspect the screen if needed. Never retry after user takeover without a new request.',
     parameters: {
@@ -79,6 +157,10 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
           'enum': ['up', 'down', 'left', 'right'],
         },
         'amount': {'type': 'number', 'minimum': 0.1, 'maximum': 5, 'description': 'Viewport amounts; default 1.'},
+        'distance': {
+          'type': 'integer',
+          'description': 'Pixels of the latest screenshot to scroll, 1 to 10000; replaces amount.',
+        },
         'x': {'type': 'integer', 'description': 'Optional pane anchor X in latest screenshot pixels; requires y.'},
         'y': {'type': 'integer', 'description': 'Optional pane anchor Y in latest screenshot pixels; requires x.'},
         'strategy': {
@@ -93,7 +175,19 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
   handler: (args, call) async {
     final direction = ScrollDirection.values.asNameMap()[args.str('direction')];
     if (direction == null) throw ToolFailure('Scroll direction must be up, down, left or right.');
-    final amount = args['amount'] ?? 1;
+    final shot = reference();
+    // A live model fills in every parameter: 0 means it gave no distance.
+    final wanted = args['distance'] == 0 ? null : args['distance'];
+    int? distance;
+    if (wanted != null) {
+      if (wanted is! num || !(wanted >= 1 && wanted <= 10000)) {
+        throw ToolFailure('Scroll distance must be 1 to 10000 pixels.');
+      }
+      final vertical = direction == ScrollDirection.up || direction == ScrollDirection.down;
+      final scale = shot != null && _usableShot(shot) ? (vertical ? shot.scaleY : shot.scaleX) : 1.0;
+      distance = (wanted * scale).round().clamp(1, 10000);
+    }
+    final amount = distance == null ? args['amount'] ?? 1 : 1;
     if (amount is! num || !amount.isFinite || amount < 0.1 || amount > 5) {
       throw ToolFailure('Scroll amount must be between 0.1 and 5 viewports.');
     }
@@ -101,22 +195,26 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
     if (!const {'auto', 'gesture'}.contains(strategy)) throw ToolFailure('Scroll strategy must be auto or gesture.');
     final x = args['x'], y = args['y'];
     Point<int>? point;
-    if (x != null || y != null) {
-      final shot = reference();
+    // Likewise 0, 0: no pane is anchored at the corner of the screen.
+    if ((x != null || y != null) && !(x == 0 && y == 0)) {
       if (x is! num || y is! num || !x.isFinite || !y.isFinite || x != x.roundToDouble() || y != y.roundToDouble()) {
         throw ToolFailure('Give both integer x and y screenshot coordinates, or omit both.');
       }
-      if (shot == null || shot.width <= 0 || shot.height <= 0 || shot.originalWidth <= 0 || shot.originalHeight <= 0) {
+      if (shot == null || !_usableShot(shot)) {
         throw ToolFailure(
           'Take a screenshot before selecting a scroll pane, or omit coordinates for the current viewport.',
         );
       }
-      if (x < 0 || x >= shot.width || y < 0 || y >= shot.height) {
-        throw ToolFailure('The scroll anchor is outside the latest screenshot.');
-      }
-      point = shot.toScreen(x, y);
+      point = _screenPoint(shot, x, y);
+      if (point == null) throw ToolFailure('The scroll anchor is outside the latest screenshot.');
     }
-    final result = await input.scroll(direction: direction, amount: amount.toDouble(), at: point, strategy: strategy);
+    final result = await input.scroll(
+      direction: direction,
+      amount: amount.toDouble(),
+      distance: distance,
+      at: point,
+      strategy: strategy,
+    );
     return {
       'ok': true,
       ...result,
@@ -132,6 +230,13 @@ Map<String, Object?>? scrollAction(String request) {
   text = text.replaceFirst(RegExp(r'^(?:(?:ok(?:ay)?|hey|woi|please|now)[\s,]+)*'), '');
   text = text.replaceFirst(RegExp(r'^(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|go\s+ahead\s+and\s+)'), '');
   text = text.replaceFirst(RegExp(r'\s+please$'), '').trim();
+  final pixels = RegExp(
+    r'^scroll(?:\s+(?:the\s+)?(?:page|screen))?\s+(up|down|left|right)\s+(?:by\s+)?([0-9]{1,5})\s*(?:px|pixels?)$',
+  ).firstMatch(text);
+  if (pixels != null) {
+    final distance = int.parse(pixels.group(2)!);
+    return distance < 1 || distance > 10000 ? null : {'direction': pixels.group(1), 'distance': distance};
+  }
   final match = RegExp(
     r'^scroll(?:\s+(?:the\s+)?(?:page|screen))?\s+(up|down|left|right)'
     r'(?:\s+(?:by\s+)?(?:(a|one|two|three|four|five|half|[0-9]+(?:\.[0-9]+)?)\s+(?:a\s+)?(?:page|screen|viewport)s?|(a little|a bit)))?$',

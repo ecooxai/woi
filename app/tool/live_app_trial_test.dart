@@ -4,6 +4,12 @@
 //
 //   WOI_LIVE_TRIAL=DIR flutter test tool/live_app_trial_test.dart
 //
+// To compare settings of the session's tool model, WOI_LIVE_RESPONSES holds JSON
+// merged into its configuration and WOI_LIVE_REPEAT the number of runs.
+//
+// WOI_LIVE_WAV is another spoken request to use instead; its run only checks that
+// WOI_LIVE_TOOL was called (default click_screen) and prints what happened.
+//
 // DIR holds speech.wav ("click the Save button") and screen.png (1280x720).
 import 'dart:async';
 import 'dart:convert';
@@ -17,13 +23,20 @@ import 'package:woi/core/settings/settings.dart';
 import 'package:woi/core/voice/live_rtc_transport.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
+import 'package:woi/platform/input_control.dart';
 import 'package:woi/tools/builtin_tools.dart';
 import 'package:woi/tools/clipboard_tool.dart';
+import 'package:woi/tools/pointer_tools.dart';
 import 'package:woi/tools/send_keys_tool.dart';
 
 import '../test/fakes/fakes.dart';
 
 class _NoDelegate implements DelegateBackend {
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _NoScroll implements ScreenScrollInput {
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -71,13 +84,30 @@ void main() {
   // (name, typed text or null for the recorded speech, tool expected, spoken answer wanted)
   final long = List.filled(12, 'All work and no play makes a dull day.').join(' ');
   final only = Platform.environment['WOI_LIVE_CASE'];
-  for (final (name, text, tool, speaks) in [
-    ('spoken click', null, 'click_screen', false),
-    ('typed click', 'Click the Save button.', 'click_screen', false),
-    ('typed steps', 'Click the Save button, then type "good morning everyone" and press enter.', 'send_keys', false),
-    ('typed long text', 'Type the text "$long"', 'type_text', false),
-    ('typed click with answer', 'Click the Save button and tell me what the button says.', 'click_screen', true),
-  ].where((c) => only == null || c.$1 == only)) {
+  final change = jsonDecode(Platform.environment['WOI_LIVE_RESPONSES'] ?? '{}') as Map;
+  final repeat = int.parse(Platform.environment['WOI_LIVE_REPEAT'] ?? '1');
+  final wav = Platform.environment['WOI_LIVE_WAV'];
+  for (final (name, text, tool, speaks)
+      in [
+            if (wav != null) ('own wav', null, Platform.environment['WOI_LIVE_TOOL'] ?? 'click_screen', false),
+            ('spoken click', null, 'click_screen', false),
+            ('typed click', 'Click the Save button.', 'click_screen', false),
+            (
+              'typed steps',
+              'Click the Save button, then type "good morning everyone" and press enter.',
+              'send_keys',
+              false,
+            ),
+            ('typed long text', 'Type the text "$long"', 'type_text', false),
+            (
+              'typed click with answer',
+              'Click the Save button and tell me what the button says.',
+              'click_screen',
+              true,
+            ),
+          ]
+          .where((c) => wav != null ? c.$1 == 'own wav' : only == null || c.$1 == only)
+          .expand((c) => List.filled(repeat, c))) {
     test(
       name,
       () async {
@@ -97,6 +127,8 @@ void main() {
         // The app's own keyboard tools.
         final tools = [
           ...builtinTools(toolEnv).where((t) => t.name != 'key_combo'),
+          if (!builtinTools(toolEnv).any((t) => t.name == 'scroll_screen'))
+            scrollScreenTool(_NoScroll(), reference: () => null),
           sendKeysTool(platform.services.input),
           clipboardTool(platform.services.clipboard, platform.services.input),
         ];
@@ -112,7 +144,13 @@ void main() {
           note: "Screenshot of the user's screen. Image is 1280x720; use its pixel coordinates.",
         );
         backend = LiveWebRtcBackend(
-          transportFactory: () => transport = _HelperTransport('$dir/speech.wav'),
+          createCall: (uri, headers, body) {
+            final changed = (jsonDecode(jsonEncode(body)) as Map).cast<String, Object?>();
+            final delegation = (changed['session']! as Map)['delegation'] as Map;
+            (delegation['responses'] as Map).addAll(change);
+            return createLiveCallHttp(uri, headers, changed);
+          },
+          transportFactory: () => transport = _HelperTransport(wav ?? '$dir/speech.wav'),
           toolRunner: (id, name, args) async {
             log('TOOL $name $args');
             calls.add((name, args));
@@ -136,6 +174,9 @@ void main() {
             default:
           }
         });
+        final reports = backend.delegations.listen((r) {
+          log('REPORT silent=${r.silentControl} final=${jsonEncode(r.answerText)}');
+        });
         await backend.connect(
           SessionConfig(
             model: 'gpt-live-1.2',
@@ -156,9 +197,11 @@ void main() {
         await Future<void>.delayed(const Duration(seconds: 7));
         await backend.close();
         await sub.cancel();
+        await reports.cancel();
         expect(errors, isEmpty);
         expect(calls.map((c) => c.$1), contains(tool));
         expect(calls.map((c) => c.$1), isNot(contains('delegate_task')));
+        if (wav != null) return;
         if (name == 'typed long text') {
           expect((jsonDecode(calls.singleWhere((c) => c.$1 == 'type_text').$2) as Map)['text'], long);
         } else {

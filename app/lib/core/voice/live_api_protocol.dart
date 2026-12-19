@@ -47,6 +47,39 @@ class LiveApiSocket implements RealtimeSocket {
   late final _assistant = _Turn('assistant', _emit);
   int _items = 0;
 
+  // ------------------------------------------------- size of the session history
+
+  /// The service refuses more than 128 items or 4194304 bytes of input history
+  /// per session, and nothing can be removed. From these sizes on
+  /// [onHistoryLarge] asks for a new session, which leaves room to finish.
+  static const renewItems = 100, renewBytes = 3000000;
+  static const _pictureItems = 120, _pictureBytes = 4000000;
+
+  int historyItems = 0;
+  int historyBytes = 0;
+
+  /// The service refused an item: this session can do no more tool work.
+  bool historyFull = false;
+  bool get historyLarge => historyFull || historyItems >= renewItems || historyBytes >= renewBytes;
+  void Function()? onHistoryLarge;
+
+  void _grow(Object? item) {
+    historyItems++;
+    historyBytes += utf8.encode(jsonEncode(item)).length;
+    if (historyLarge) onHistoryLarge?.call();
+  }
+
+  bool _fits(DelegationImage image) =>
+      !historyFull && historyItems < _pictureItems && historyBytes + image.png.length * 4 / 3 < _pictureBytes;
+
+  void _refused() {
+    historyFull = true;
+    for (final d in _delegations.values) {
+      d._fail('The live session was full. It is being renewed; ask again in a moment.');
+    }
+    onHistoryLarge?.call();
+  }
+
   LiveSessionDelegation? delegation(String id) => _delegations[id];
 
   /// The user's latest words, and the number of the turn they belong to.
@@ -75,7 +108,7 @@ class LiveApiSocket implements RealtimeSocket {
 
   /// Queues [image] for the next delegation.
   void offerPicture(DelegationImage image, String text) {
-    if (!hasSeen(image)) sendItem(pictureItem(image, text));
+    if (!hasSeen(image) && _fits(image)) sendItem(pictureItem(image, text));
   }
 
   /// The note the session started with; [offerNote] sends later versions.
@@ -97,8 +130,11 @@ class LiveApiSocket implements RealtimeSocket {
     'content': content,
   };
 
-  void sendItem(Map<String, Object?> item) =>
-      _socket.send(jsonEncode({'type': 'response.item.create', 'event_id': 'woi_item_${++_items}', 'item': item}));
+  void sendItem(Map<String, Object?> item) {
+    if (historyFull) return;
+    _socket.send(jsonEncode({'type': 'response.item.create', 'event_id': 'woi_item_${++_items}', 'item': item}));
+    _grow(item);
+  }
 
   void createResponse() => _socket.send(jsonEncode({'type': 'response.create', 'event_id': 'woi_run_${++_items}'}));
 
@@ -168,6 +204,7 @@ class LiveApiSocket implements RealtimeSocket {
         if (id is! String || delegation['target'] != 'responses' || _delegations.containsKey(id)) return;
         _delegations.removeWhere((_, d) => d.finished);
         _delegations[id] = LiveSessionDelegation(id, this);
+        _grow(_user.text);
         if (_user.open) _user.endAfter(userQuietAnswered);
         _emit({
           'type': 'delegation.created',
@@ -180,9 +217,13 @@ class LiveApiSocket implements RealtimeSocket {
           },
         });
       case 'response.event':
-        _delegations[event['delegation_id']]?._onEvent(_map(event['event']));
+        final inner = _map(event['event']);
+        // What the model writes becomes input of its next response.
+        if (inner['type'] == 'response.output_item.done') _grow(inner['item']);
+        _delegations[event['delegation_id']]?._onEvent(inner);
       case 'error':
         final error = _map(event['error']);
+        if ('${error['message']}'.contains('input history is limited')) return _refused();
         _emit({
           'type': 'error',
           'error': {...error, 'event_id': error['client_event_id'] ?? error['event_id']},
@@ -272,12 +313,16 @@ class LiveSessionDelegation implements SessionDelegation {
   bool _abandoned = false;
   int _declined = 0;
 
+  @override
+  String? model;
+
   /// The last response ended without open tool calls (or failed).
   bool finished = false;
 
   void _onEvent(Map<String, Object?> event) {
     if (finished) return;
     final turn = _turns.last;
+    if (LiveApiSocket._map(event['response'])['model'] case final String name) model = name;
     switch (event['type']) {
       case 'response.output_item.done':
         turn.firstEvent ??= turn.watch.elapsed;
@@ -339,9 +384,18 @@ class LiveSessionDelegation implements SessionDelegation {
       _socket.sendItem({'type': 'function_call_output', 'call_id': key, 'output': value});
     }
     for (final (image, text) in pictures) {
+      if (!_socket._fits(image)) continue;
       _socket.sendItem(_socket.pictureItem(image, text));
     }
+    if (_socket.historyFull) return _fail('The live session was full. It is being renewed; ask again in a moment.');
     _socket.createResponse();
+  }
+
+  void _fail(String why) {
+    if (finished) return;
+    final turn = _turns.last..error = DelegationModelException(why);
+    _unanswered.clear();
+    _end(turn);
   }
 
   /// Every call needs a result or the session cannot go on, so calls nobody

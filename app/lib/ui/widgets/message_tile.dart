@@ -1163,6 +1163,9 @@ const _toolIcons = <String, IconData>{
   'take_screenshot': Icons.screenshot_monitor,
   'click_screen': Icons.ads_click,
   'control_pointer': Icons.mouse_outlined,
+  'move_pointer': Icons.mouse_outlined,
+  'drag_pointer': Icons.open_with,
+  'scroll_screen': Icons.swap_vert,
   'type_text': Icons.keyboard,
   'key_combo': Icons.keyboard_command_key,
   'send_keys': Icons.keyboard_command_key,
@@ -1183,6 +1186,9 @@ String toolTitle(String name) => switch (name) {
   'take_screenshot' => 'Screenshot',
   'click_screen' => 'Click',
   'control_pointer' => 'Pointer',
+  'move_pointer' => 'Move pointer',
+  'drag_pointer' => 'Drag',
+  'scroll_screen' => 'Scroll',
   'type_text' => 'Type text',
   'key_combo' => 'Key combo',
   'send_keys' => 'Send keys',
@@ -1210,6 +1216,35 @@ Map<String, Object?> _decode(String? s) {
   }
 }
 
+String _dragSummary(Map<String, Object?> a) {
+  final points = [
+    for (final p in a['points'] is List ? a['points'] as List : const [])
+      if (p is Map) '(${p['x']}, ${p['y']})',
+  ];
+  final button = a['button'] ?? 'left';
+  return [
+    if (points.length > 5)
+      '${points.first} → ${points.length - 2} points → ${points.last}'
+    else
+      points.join(' → '),
+    if (button != 'left') '$button',
+  ].join(' ');
+}
+
+String _scrollSummary(Map<String, Object?> a) {
+  final distance = a['distance'], amount = a['amount'];
+  final x = a['x'] ?? 0, y = a['y'] ?? 0;
+  return [
+    '${a['direction'] ?? ''}',
+    // 0 is how a live model leaves a number out.
+    if (distance is num && distance > 0)
+      '$distance px'
+    else if (amount is num && amount > 0 && amount != 1)
+      '$amount pages',
+    if (x != 0 || y != 0) 'at ($x, $y)',
+  ].join(' ');
+}
+
 String toolArgSummary(String name, String argsJson) {
   final a = _decode(argsJson);
   if (a.containsKey('raw')) return argsJson;
@@ -1229,6 +1264,9 @@ String toolArgSummary(String name, String argsJson) {
     ].join(' '),
     'click_screen' =>
       '(${a['x']}, ${a['y']})${a['double'] == true ? ' ×2' : ''}${a['button'] != null && a['button'] != 'left' ? ' ${a['button']}' : ''}',
+    'move_pointer' when a['x'] != null => '(${a['x']}, ${a['y']})',
+    'drag_pointer' => _dragSummary(a),
+    'scroll_screen' => _scrollSummary(a),
     'delegate_task' => a['task'],
     'read_note' => '',
     'note_control' || 'app_control' => [
@@ -1339,6 +1377,9 @@ class _ToolCallCardState extends State<ToolCallCard> {
     final args = _decode(t.argsJson);
     final result = _decode(t.resultJson);
     final click = _executedClickPoint(t, args, result);
+    // The pointer agent picks the point itself and names its own model.
+    final pointer = t.name == 'control_pointer' ? result['model'] : null;
+    final caller = pointer is String ? pointer : t.caller;
 
     final statusBadge = AnimatedSwitcher(
       duration: WoiMotion.medium,
@@ -1364,7 +1405,8 @@ class _ToolCallCardState extends State<ToolCallCard> {
       container: true,
       button: true,
       expanded: _open,
-      label: '${toolTitle(t.name)} $summary, $label',
+      label:
+          '${toolTitle(t.name)} $summary, $label${caller == null ? '' : ', by $caller'}',
       child: Padding(
         padding: const EdgeInsets.only(left: 38, top: 4, bottom: 4),
         child: Align(
@@ -1417,11 +1459,28 @@ class _ToolCallCardState extends State<ToolCallCard> {
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                summary,
-                                style: mono(12, color: WoiColors.textDim),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (summary.isNotEmpty)
+                                    Text(
+                                      summary,
+                                      style: mono(12, color: WoiColors.textDim),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  if (caller != null)
+                                    Text(
+                                      'by $caller',
+                                      style: mono(
+                                        11,
+                                        color: WoiColors.textFaint,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 8),

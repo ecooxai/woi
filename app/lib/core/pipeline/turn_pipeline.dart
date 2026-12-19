@@ -3297,12 +3297,12 @@ class TurnPipeline extends ChangeNotifier {
         _awaitingResponse = false;
         _play(pcm16);
         _assistantPcm.add(pcm16);
-      case ToolCall(:final callId, :final name, :final argsJson):
+      case ToolCall(:final callId, :final name, :final argsJson, :final caller):
         if (_holding && _echoSuspects.containsKey(_holdMsg?.id)) {
           _held.add(e); // no action before we know the turn was not echo
           return;
         }
-        _runTool(callId, name, argsJson);
+        _runTool(callId, name, argsJson, caller);
       case Usage(:final totalContextTokens):
         context.onUsage(totalContextTokens);
       case BackendError(:final message, :final fatal, :final code):
@@ -3340,6 +3340,8 @@ class TurnPipeline extends ChangeNotifier {
         }
         _awaitingResponse = false;
         _changed();
+      case SessionHistoryLarge():
+        unawaited(_renewLiveSession());
       case ResponseDone():
         if (_discardUntilDone) {
           _discardUntilDone = false;
@@ -3411,8 +3413,8 @@ class TurnPipeline extends ChangeNotifier {
     _persistSoon();
   }
 
-  Future<void> _runTool(String callId, String name, String argsJson) async {
-    final info = ToolCallInfo(callId: callId, name: name, argsJson: argsJson);
+  Future<void> _runTool(String callId, String name, String argsJson, String? caller) async {
+    final info = ToolCallInfo(callId: callId, name: name, argsJson: argsJson, caller: caller ?? _sessionModel);
     _addMessage(Message(kind: MessageKind.tool, tool: info));
     _toolsRunning++;
     _awaitingResponse = true;
@@ -3453,7 +3455,30 @@ class TurnPipeline extends ChangeNotifier {
     );
     _compactionEvents.add(c);
     _persistNow();
-    _applyCompactionToSession(c);
+    _compactions++;
+    _applyCompactionToSession(c.summary);
+  }
+
+  int _compactions = 0;
+  bool _renewing = false;
+
+  /// The live session is nearly full: compact in the background, then let the
+  /// backend continue in a new call. Without anything to compact (or when that
+  /// fails) the new call starts from the current summary and recent turns.
+  Future<void> _renewLiveSession() async {
+    if (_renewing) return;
+    _renewing = true;
+    final b = _backend;
+    final conv = _conv;
+    final before = _compactions;
+    try {
+      await context.compactNow();
+      await Future<void>.delayed(Duration.zero);
+      if (_disposed || !identical(b, _backend) || !identical(conv, _conv) || _compactions != before) return;
+      _applyCompactionToSession(_conv.summary ?? '');
+    } finally {
+      _renewing = false;
+    }
   }
 
   /// A failed background compaction: one non-blocking note per failure
@@ -3469,11 +3494,11 @@ class TurnPipeline extends ChangeNotifier {
   /// Replaces the compacted turns in the live session too. The backend
   /// defers this to the next moment with no active response, so it never
   /// interrupts playback or a reply.
-  void _applyCompactionToSession(ContextCompacted c) {
+  void _applyCompactionToSession(String summary) {
     final Object? b = _backend;
     if (b is! LiveContextSync) return;
     b
-        .applySummary(c.summary, recentTurns: context.recentTurns())
+        .applySummary(summary, recentTurns: context.recentTurns())
         .then((r) {
           lastContextApply = r;
           debugPrint('compaction applied to live session: $r');

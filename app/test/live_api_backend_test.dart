@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/auth/auth.dart';
 import 'package:woi/core/settings/settings.dart';
+import 'package:woi/core/voice/context_sync.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
 
@@ -22,19 +23,33 @@ Future<void> _wait(bool Function() ready) async {
 }
 
 class _Rig {
-  _Rig({this.model = 'gpt-live-1.2', this.toolResult, Duration look = const Duration(milliseconds: 20)}) {
+  _Rig({
+    this.model = 'gpt-live-1.2',
+    this.toolResult,
+    bool toChat = false,
+    Duration look = const Duration(milliseconds: 20),
+  }) {
     backend = LiveWebRtcBackend(
+      swapQuiet: const Duration(milliseconds: 60),
       transportFactory: () => FakeLiveTransport(),
       sideband: server.connect,
       createCall: server.createCall,
       delegationModelFactory: (_) => planner,
-      toolRunner: (id, name, args) async {
-        tools.add((name, args));
-        if (name == 'take_screenshot') picture(9);
-        return await toolResult?.call(name) ?? '{"ok":true}';
-      },
+      toolRunner: toChat
+          ? null
+          : (id, name, args) async {
+              tools.add((name, args));
+              if (name == 'take_screenshot') picture(9);
+              return await toolResult?.call(name) ?? '{"ok":true}';
+            },
     )..lookAfterInput = look;
-    sub = backend.events.listen(events.add);
+    sub = backend.events.listen((e) {
+      events.add(e);
+      if (e is ToolCall) {
+        if (e.name == 'take_screenshot') picture(9);
+        backend.sendToolResult(e.callId, '{"ok":true}');
+      }
+    });
   }
   final String model;
   final Future<String>? Function(String name)? toolResult;
@@ -307,6 +322,137 @@ void main() {
     expect(rig.socket.ofType('session.context.append'), isEmpty);
     expect(rig.socket.sent.map((e) => '${e['content']}').join(), contains('Hello there.'));
     await rig.dispose();
+  });
+
+  test('a tool call names the model that answered; the look after it names the app', () async {
+    final rig = _Rig(toChat: true);
+    await rig.connect();
+    rig.picture(1);
+    rig.heard('Click Save.');
+    rig.delegate('d1');
+    rig.response('d1', 'response.created', {
+      'response': {'model': 'gpt-6-luna'},
+    });
+    rig.calls('d1', [
+      ('c1', 'click_screen', {'x': 5, 'y': 6}),
+    ]);
+    await _wait(() => rig.continues == 1);
+    expect(
+      [for (final c in rig.events.whereType<ToolCall>()) (c.name, c.caller)],
+      [('click_screen', 'gpt-6-luna'), ('take_screenshot', kToolCallerApp)],
+    );
+    rig.answer('d1', 'Done.');
+    await rig.dispose();
+  });
+
+  group('session history limit', () {
+    int asked(_Rig rig) => rig.events.whereType<SessionHistoryLarge>().length;
+    // What the session's model writes counts too, and is not rate limited as pictures are.
+    void fill(_Rig rig, int items, [int size = 5]) {
+      for (var i = 0; i < items; i++) {
+        rig.response('earlier', 'response.output_item.done', {
+          'item': {'type': 'message', 'content': 'x' * size},
+        });
+      }
+    }
+
+    void refuse(_Rig rig) => rig.push({
+      'type': 'error',
+      'error': {
+        'message': 'Backend response input history is limited to 128 items and 4194304 UTF-8 bytes per session.',
+      },
+    });
+
+    test('item 100 asks once for a new session, which then serves from zero', () async {
+      final rig = _Rig();
+      await rig.connect();
+      fill(rig, 99);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(asked(rig), 0);
+      rig.picture(99);
+      fill(rig, 1);
+      await _wait(() => asked(rig) > 0);
+      expect(asked(rig), 1);
+      final old = rig.socket;
+      final result = await rig.backend.applySummary('User is Alice.', recentTurns: 'User: hi');
+      expect(result.method, ContextApplyMethod.reconnected);
+      expect(rig.server.calls, hasLength(2));
+      expect(jsonEncode(rig.server.calls.last.$3), allOf(contains('User is Alice.'), contains('User: hi')));
+      expect(identical(rig.socket, old), isFalse);
+      rig.picture(101);
+      expect(rig.pictures, isNotEmpty);
+      rig.heard('Click Save.');
+      rig.delegate('n1');
+      rig.calls('n1', [
+        ('c1', 'click_screen', {'x': 9, 'y': 4}),
+      ]);
+      await _wait(() => rig.continues == 1);
+      expect(rig.outputs['c1']!['ok'], true);
+      expect(asked(rig), 1);
+      await rig.dispose();
+    });
+
+    test('is asked for again while the old session stays in use', () async {
+      final rig = _Rig();
+      rig.backend.renewalRetry = const Duration(milliseconds: 30);
+      await rig.connect();
+      fill(rig, 100);
+      await _wait(() => asked(rig) >= 3);
+      await rig.dispose();
+    });
+
+    test('large pictures count by size and stop before the byte limit', () async {
+      final rig = _Rig();
+      await rig.connect();
+      fill(rig, 2, 1400000);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(asked(rig), 0);
+      fill(rig, 1, 400000);
+      await _wait(() => asked(rig) == 1);
+      rig.backend.sendImage(Uint8List(1200000)..setAll(0, [0x89, 0x50, 0x4e, 0x47]));
+      expect(rig.pictures, isEmpty);
+      await rig.dispose();
+    });
+
+    test('pictures stop near the item limit but results still go', () async {
+      final rig = _Rig();
+      await rig.connect();
+      fill(rig, 120);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      rig.picture(1);
+      expect(rig.items, isEmpty);
+      rig.delegate('d1');
+      rig.calls('d1', [
+        ('c1', 'click_screen', {'x': 9, 'y': 4}),
+      ]);
+      await _wait(() => rig.continues == 1);
+      expect(rig.outputs.keys, ['c1']);
+      expect(rig.pictures, isEmpty);
+      await rig.dispose();
+    });
+
+    test('a refusal ends the open request, shows no raw error and allows the swap', () async {
+      final rig = _Rig();
+      await rig.connect();
+      rig.heard('Click Save.');
+      rig.delegate('d1');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      refuse(rig);
+      refuse(rig);
+      await _wait(() => asked(rig) == 1);
+      final sent = rig.items.length;
+      rig.picture(1);
+      expect(rig.items, hasLength(sent));
+      final result = await rig.backend.applySummary('').timeout(const Duration(seconds: 4));
+      expect(result.method, ContextApplyMethod.reconnected);
+      expect(
+        rig.events.whereType<BackendError>().where((e) => e.message.contains('input history is limited')),
+        isEmpty,
+      );
+      rig.picture(2);
+      expect(rig.pictures, isNotEmpty);
+      await rig.dispose();
+    });
   });
 
   group('clicks and typing without a word', () {

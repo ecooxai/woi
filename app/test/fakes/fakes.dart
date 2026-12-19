@@ -233,7 +233,7 @@ class FakeScreen implements ScreenCapture {
 
 // ------------------------------------------------------------------ input
 
-class FakeInput implements InputControl {
+class FakeInput implements InputControl, DragInput {
   final log = <String>[];
   Point<int> location = const Point(10, 20);
 
@@ -245,6 +245,9 @@ class FakeInput implements InputControl {
   @override
   Future<void> doubleClick(int x, int y, {MouseButton button = MouseButton.left}) async =>
       log.add('dblclick $x $y ${button.name}');
+  @override
+  Future<void> drag(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false}) async =>
+      log.add('drag ${[for (final p in points) '${p.x} ${p.y}'].join(' > ')} ${button.name}${hold ? ' hold' : ''}');
   @override
   Future<void> typeText(String text) async => log.add('type $text');
   @override

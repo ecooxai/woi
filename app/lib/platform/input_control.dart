@@ -26,12 +26,21 @@ abstract interface class AcknowledgedTextInput {
 
 enum ScrollDirection { up, down, left, right }
 
+/// Optional press-and-move: the button goes down at the first of [points],
+/// moves through all of them in order and is released at the last one.
+/// [hold] waits for a long press before moving (picking up an item on a phone).
+abstract interface class DragInput {
+  Future<void> drag(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false});
+}
+
 /// Optional viewport scrolling capability. Direction names where to read
 /// next (down reveals later content); the platform owns the opposite gesture.
+/// [distance] (screen pixels) replaces [amount] (viewports) when given.
 abstract interface class ScreenScrollInput {
   Future<Map<String, Object?>> scroll({
     required ScrollDirection direction,
     double amount = 1,
+    int? distance,
     Point<int>? at,
     String strategy = 'auto',
   });

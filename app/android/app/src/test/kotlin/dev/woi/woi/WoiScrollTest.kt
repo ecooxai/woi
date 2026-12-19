@@ -57,6 +57,17 @@ class WoiScrollTest {
         }
     }
 
+    @Test fun aDistanceMovesTheFingerByThatManyPixels() {
+        val stroke = WoiScrollPlan.stroke(viewport, "down", 1.0, 320f, 800f, 50f)
+        assertEquals(50f, stroke.fromY - stroke.toY, 0.01f)
+        assertEquals(320f, stroke.fromX, 0.01f)
+        assertEquals(800f, (stroke.fromY + stroke.toY) / 2, 0.01f)
+        val far = WoiScrollPlan.stroke(viewport, "down", 1.0, travel = 9000f)
+        assertEquals(WoiScrollPlan.reach(viewport, "down"), far.fromY - far.toY, 0.01f)
+        assertThrows(IllegalArgumentException::class.java) { WoiScrollRequest("down", distance = 0f) }
+        assertThrows(IllegalArgumentException::class.java) { WoiScrollRequest("down", distance = Float.NaN) }
+    }
+
     @Test fun onlyBareNavigationKeysMayBecomePageScrolling() {
         assertEquals(WoiScrollRequest("down"), WoiScrollPlan.fromKey("pagedown", emptySet()))
         assertEquals(WoiScrollRequest("up", 0.25), WoiScrollPlan.fromKey("up", emptySet()))
