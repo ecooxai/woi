@@ -19,6 +19,7 @@ class _NativeAudio {
   Completer<void>? helperGate;
   Completer<void>? routeGate;
   String? activeRoute;
+  final released = <int>[];
 
   void record(String value) {
     calls.add(value);
@@ -62,6 +63,10 @@ class _NativeAudio {
       }
     });
     messenger.setMockMethodCallHandler(android, (call) async {
+      if (call.method == 'liveAudioReleased') {
+        released.add((call.arguments as Map)['open'] as int);
+        return null;
+      }
       if (call.method != 'liveAudioConfigure') {
         throw StateError('Unexpected Android call: ${call.method}');
       }
@@ -163,6 +168,8 @@ void main() {
     ]);
     expect(native.activeRoute, 'media');
     await next.close();
+    await Future<void>.delayed(Duration.zero);
+    expect(native.released, [0, 0]);
   });
 
   test('in-flight ADM mutation completes before next route applies', () async {

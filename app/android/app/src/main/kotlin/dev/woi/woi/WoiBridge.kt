@@ -140,6 +140,24 @@ object WoiBridge {
             // --- audio ---
             "aecStatus" -> result.success(WoiAudio.status)
             "liveAudioConfigure" -> result.success(WoiLiveAudio.configure(call.argument<String>("route")))
+            "liveAudioReleased" -> {
+                WoiLiveReplay.callReleased(call.argument<Int>("open") ?: 0)
+                result.success(null)
+            }
+            "liveReplayBegin" -> result.success(WoiLiveReplay.begin())
+            "liveReplayPush" -> result.success(WoiLiveReplay.push(call.arguments as ByteArray))
+            "liveReplayHandover" -> {
+                WoiLiveReplay.handover(call.argument<Int>("keepMs") ?: -1)
+                result.success(null)
+            }
+            "liveReplayPlay" -> {
+                WoiLiveReplay.play()
+                result.success(null)
+            }
+            "liveReplayEnd" -> {
+                WoiLiveReplay.end()
+                result.success(null)
+            }
             "liveAudioStatus" -> result.success(WoiLiveAudio.status())
             "playerOpen" -> result.success(WoiAudio.playerOpen())
             "playerWrite" -> {

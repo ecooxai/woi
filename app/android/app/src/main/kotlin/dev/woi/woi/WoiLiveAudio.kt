@@ -14,6 +14,7 @@ object WoiLiveAudio {
             ?: throw IllegalStateException("WebRTC audio is not initialized")
         selectedRoute = if (route == "media") "media" else "phone"
         WoiAudioRouteAccess.configure(module, selectedRoute == "media")
+        WoiLiveReplay.callOpened()
         return status()
     }
 
