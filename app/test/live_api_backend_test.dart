@@ -146,8 +146,29 @@ void main() {
     });
     final responses = (session['delegation'] as Map)['responses'] as Map;
     expect(responses['model'], kLiveScreenModel);
+    expect(session['speech_eagerness'], 'high');
+    expect(responses['service_tier'], 'priority');
     expect([for (final t in responses['tools'] as List) (t as Map)['name']], ['click_screen', 'take_screenshot']);
     expect(rig.socket.uri.path, endsWith('/live/sessions/rtc_test1/attach'));
+    await rig.dispose();
+  });
+
+  test('a refused speed option is left out and the session still opens', () async {
+    final rig = _Rig();
+    rig.server.refuse = (body) => jsonEncode(body).contains('service_tier') ? 'Unsupported: service_tier' : null;
+    await rig.connect();
+    Map session(int i) => rig.server.calls[i].$3['session']! as Map;
+    expect(rig.server.calls, hasLength(2));
+    expect(session(1)['speech_eagerness'], 'high');
+    expect(((session(1)['delegation'] as Map)['responses'] as Map).containsKey('service_tier'), isFalse);
+    await rig.dispose();
+  });
+
+  test('another rejection is reported after one retry', () async {
+    final rig = _Rig();
+    rig.server.refuse = (_) => 'model not available';
+    await expectLater(rig.connect(), throwsA(isA<LiveCallException>()));
+    expect(rig.server.calls, hasLength(2));
     await rig.dispose();
   });
 
@@ -157,6 +178,7 @@ void main() {
     final (uri, _, body) = rig.server.calls.single;
     expect(uri.path, '/backend-api/codex/realtime/calls');
     expect((body['session']! as Map)['delegation'], {'type': 'client'});
+    expect((body['session']! as Map).containsKey('speech_eagerness'), isFalse);
     rig.picture(1);
     expect(rig.items, isEmpty);
     await rig.dispose();

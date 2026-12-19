@@ -1249,8 +1249,8 @@ class DelegationExecutor {
 
   /// Instructions for the model that works inside a live session.
   static String sessionInstructions({String? environment, String? pinnedNote, String? memory}) => [
-    instructions,
     controlInstructions,
+    instructions,
     'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. '
         'To click, drag or move the pointer, find the center of the element in that picture and pass it as x and y. '
         'Without a screen picture, or when the screen changed by something other than your own calls, call '

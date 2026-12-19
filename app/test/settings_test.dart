@@ -118,13 +118,14 @@ void main() {
     final longer = d.copyWith(replyDelayMs: 3000);
     expect(AppSettings.fromJson(longer.toJson()).replyDelayMs, 3000);
     expect(longer.sessionDiffers(d), isTrue, reason: 'Direct reconnects with the new turn detection');
-    expect(
-      const AppSettings(backendMode: BackendMode.gptLive)
-          .copyWith(replyDelayMs: 3000)
-          .sessionDiffers(const AppSettings(backendMode: BackendMode.gptLive)),
-      isFalse,
-      reason: 'gpt-live does not use it',
-    );
+    const live = AppSettings(backendMode: BackendMode.gptLive, voiceModel: 'gpt-live-1.2');
+    expect(live.liveEagerness, 'high');
+    expect(live.copyWith(replyDelayMs: 1000).liveEagerness, 'medium');
+    expect(live.copyWith(replyDelayMs: 3000).liveEagerness, 'low');
+    expect(live.copyWith(replyDelayMs: 3000).sessionDiffers(live), isTrue, reason: '1.2 takes it at session start');
+    expect(live.copyWith(replyDelayMs: 1000).sessionDiffers(live.copyWith(replyDelayMs: 1400)), isFalse);
+    final older = live.copyWith(voiceModel: 'gpt-live-1.1');
+    expect(older.copyWith(replyDelayMs: 3000).sessionDiffers(older), isFalse, reason: '1.1 does not use it');
     final sel = createVoiceBackend(BackendContext(settings: longer, credentials: () async => null));
     final b = sel.backend as RealtimeWsBackend;
     expect(b.vadSilenceMs, 3000);

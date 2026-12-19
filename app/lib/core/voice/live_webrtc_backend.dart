@@ -162,6 +162,7 @@ class LiveWebRtcBackend extends VoiceBackend
     this.delegationFastModel = 'gpt-6-luna',
     this.delegationReasoningEffort = 'medium',
     this.delegationReasoningEffortProvider,
+    this.speechEagerness = 'high',
     this.vadStopMs = 550,
     this.swapQuiet = const Duration(milliseconds: 1500),
     this.swapPoll = const Duration(milliseconds: 250),
@@ -198,6 +199,13 @@ class LiveWebRtcBackend extends VoiceBackend
   final String sessionsSidebandBase;
   final Duration sessionStartTimeout;
   final String delegationFastModel;
+
+  /// How readily GPT-Live 1.2 starts to reply in a pause: low, medium (the
+  /// server's default) or high. Fixed for the length of a session.
+  final String speechEagerness;
+
+  /// Speed options this account or server turned down; not sent again.
+  final _refusedOptions = <String>{};
 
   /// Thinking for text delegations. Pointer control has its own none effort.
   final String? delegationReasoningEffort;
@@ -562,7 +570,10 @@ class LiveWebRtcBackend extends VoiceBackend
     );
     timings.sessionStarted = total.elapsed;
     s.rtc.setMicEnabled(_inputEnabled);
-    debugPrint('gpt-live connected: ${s.model} voice=${s.voice} call=${s.callId} $timings via ${s.rtc.description}');
+    debugPrint(
+      'gpt-live connected: ${s.model} voice=${s.voice} call=${s.callId} $timings '
+      'eagerness=${s.eagerness ?? '-'} via ${s.rtc.description}',
+    );
 
     final api = liveModelSeesVideo(config.model);
     final dm =
@@ -627,6 +638,8 @@ class LiveWebRtcBackend extends VoiceBackend
     // Either bootstrap notification can establish startup. Native controls
     // still wait for their own channel before this call accepts input.
     if (event['type'] == 'session.started' && !session.started.isCompleted) {
+      final level = _map(event['session'])[_eagernessOption];
+      if (level is String) session.eagerness = level;
       session.started.complete();
     }
     if (!identical(_session, session)) return;
@@ -656,6 +669,20 @@ class LiveWebRtcBackend extends VoiceBackend
       _onConnectionLost(code, reason, controlFailure: controlFailure);
     }
     unawaited(session.close());
+  }
+
+  static const _eagernessOption = 'speech_eagerness';
+  static const _tierOption = 'service_tier';
+
+  /// Whether a rejected call is worth one more try without the options that
+  /// only make replies faster: the one the error names, else all of them.
+  bool _refuseOptions(LiveCallException e) {
+    if (e.status != 400 && e.status != 403 && e.status != 422) return false;
+    final left = {_eagernessOption, _tierOption}.difference(_refusedOptions);
+    if (left.isEmpty) return false;
+    final named = left.where(e.message.contains);
+    _refusedOptions.addAll(named.isEmpty ? left : named.toList());
+    return true;
   }
 
   /// Creates a call (offer → call → answer → sideband → session.started).
@@ -717,7 +744,7 @@ class LiveWebRtcBackend extends VoiceBackend
       if (timed) timings.offer = sw.elapsed;
       sw = Stopwatch()..start();
       final note = _pinnedNote;
-      final call = await _createCall(Uri.parse(usesApi ? sessionsUrl : callsUrl), headers, {
+      Map<String, Object?> request() => {
         if (usesApi) 'transport': {'type': 'webrtc', 'sdp': offer} else 'sdp': offer,
         'session': {
           'model': model,
@@ -725,6 +752,7 @@ class LiveWebRtcBackend extends VoiceBackend
           'audio': {
             'output': {'voice': voice},
           },
+          if (usesApi && !_refusedOptions.contains(_eagernessOption)) _eagernessOption: speechEagerness,
           'delegation': usesApi
               ? {
                   'type': 'responses',
@@ -732,6 +760,7 @@ class LiveWebRtcBackend extends VoiceBackend
                     'model': kLiveScreenModel,
                     // Choosing a point or a key needs no long thinking; the click should be instant.
                     'reasoning': ?textReasoning(kLiveScreenModel, 'low'),
+                    if (!_refusedOptions.contains(_tierOption)) _tierOption: 'priority',
                     'instructions': DelegationExecutor.sessionInstructions(
                       environment: config.environment,
                       pinnedNote: note,
@@ -742,7 +771,16 @@ class LiveWebRtcBackend extends VoiceBackend
                 }
               : {'type': 'client'},
         },
-      });
+      };
+      final callUri = Uri.parse(usesApi ? sessionsUrl : callsUrl);
+      LiveCall call;
+      try {
+        call = await _createCall(callUri, headers, request());
+      } on LiveCallException catch (e) {
+        if (!usesApi || !_refuseOptions(e)) rethrow;
+        debugPrint('gpt-live: server refused ${_refusedOptions.join(', ')}; connecting without');
+        call = await _createCall(callUri, headers, request());
+      }
       if (timed) timings.callCreate = sw.elapsed;
       s.callId = call.callId;
       if (activate) callId = call.callId;
@@ -1434,6 +1472,7 @@ class LiveWebRtcBackend extends VoiceBackend
       return;
     }
     _dropAck();
+    debugPrint('gpt-live delegation started t=${DateTime.now().millisecondsSinceEpoch}');
     final sw = Stopwatch()..start();
     final generation = _actionGeneration;
     final typedGeneration = _typedInputGeneration;
@@ -2125,6 +2164,9 @@ class _LiveSession {
   StreamSubscription<String>? controlSub;
   bool connectionLost = false;
   String? callId;
+
+  /// What the server reports it uses.
+  String? eagerness;
   final started = Completer<void>();
   bool closed = false;
   void Function()? onClosed;

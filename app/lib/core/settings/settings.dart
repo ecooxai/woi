@@ -313,8 +313,16 @@ class AppSettings {
 
   /// Direct realtime: extra silence (ms) that ends the user's spoken turn.
   /// Shorter pauses stay in the same message; 0 answers as soon as the server
-  /// hears the speech end. GPT-Live decides that by itself.
+  /// hears the speech end. GPT-Live takes it as [liveEagerness].
   final int replyDelayMs;
+
+  /// GPT-Live 1.2 has no silence time, only three levels of how readily it
+  /// replies in a pause ('medium' is the server's own default).
+  String get liveEagerness => switch (replyDelayMs) {
+    0 => 'high',
+    <= 1500 => 'medium',
+    _ => 'low',
+  };
 
   /// After this many idle seconds, hands-free and gpt-live push-to-talk close
   /// the session. Hands-free wakes on speech; push-to-talk waits for a press.
@@ -496,8 +504,9 @@ class AppSettings {
       o.realtimeModel != realtimeModel ||
       o.voice != voice ||
       o.liveVoice != liveVoice ||
-      // Only the realtime WebSocket backends use it.
-      (backendMode != BackendMode.gptLive && o.replyDelayMs != replyDelayMs);
+      (backendMode == BackendMode.gptLive
+          ? liveModelSeesVideo(voiceModel) && o.liveEagerness != liveEagerness
+          : o.replyDelayMs != replyDelayMs);
 
   Map<String, Object?> toJson() => {
     'backendMode': backendMode.name,
