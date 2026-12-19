@@ -1,55 +1,53 @@
-# WOI continuation: 0.22.7, faster GPT-Live 1.2 actions (2026-12-19)
+# WOI continuation: 0.22.8, faster wake and exact message times (2026-12-19)
 
-Previous state: `agent/archive/continue-late-replies-icon-20261219.md`. Built source revision: 5aac9ae.
+Previous state: `agent/archive/continue-faster-live-actions-20261219.md`. Built source revision: da1a1e3.
 
 ## Done
-- 1.2 sessions ask for `speech_eagerness: high` (Reply delay 0 → high, up to 1.5 s → medium, longer → low) and
-  `delegation.responses.service_tier: priority`. If the server refuses an option, Woi retries once without it.
-- The session and tool prompts start with a speed rule: call pointer and keyboard tools first, say nothing before them.
-- Late replies after a wake in the user's room: the log of 0.22.6 shows the call catching up only after 19-28 s. Echo
-  cancelling blanks some microphone frames; they pulled the noise floor to zero and the room counted as speech. Quiet is
-  now also anything under 1/16 of the loudest speech (`IsQuiet` in `runner/replay_line.h`, `WoiReplayLine.kt`).
-- `qa/live_command_latency.sh` times a spoken command in a connected session; the log shows when a delegation starts.
+- Clicking a user or AI message shows "Started 2026-12-19 09:02:05"; clicking again goes back to the short time. An
+  open tool card shows its start and finish with seconds ("not yet" while running, "not recorded" for old ones).
+- A message that woke the call starts at the wake, not when the call had caught up.
+- Recorded speech is sent about 1.7 times as fast at the same pitch after a wake: cherry-pick of ad89737 from
+  `claude-opus-5-5/live-fast-catchup-20261219` (another session, worktree `../woi-catchup`).
+- Both hosts of a GPT-Live call are connected to while the offer is made (`core/net/early_connection.dart`).
+- The log shows `t=` for the wake and for the moment the call has caught up.
 
 ## Observed
-- Live service, nested display, quiet room, busy machine, 3 runs each, new prompt in all. Median ms after speech end:
+- Why replies feel late: the app does not wait for the transcript (`held=false`). The user's standby setting is 15 s
+  (default 60), so most turns wake a sleeping call: about 3.1 s to connect plus 1.7-14.3 s to catch up in the log of
+  0.22.7. In a connected call GPT-Live itself starts about 1.7 s after the last sound. The setting was not changed.
+- `qa/live_wake_replay.sh`, live service, nested display, noise 0.004 rms. One 0.22.7 run, two 0.22.8 runs, in ms:
 
-  | options | delegated | tool called | done |
-  |---|---|---|---|
-  | none | 2512 | 3926 | 4597 |
-  | eagerness high | 2058 | 3475 | 4082 |
-  | eagerness high + priority | 1710 | 2455 | 2908 |
+  | | 0.22.7 | 0.22.8 |
+  |---|---|---|
+  | first reply after a wake | 5209 | 4067, 3934 |
+  | caught up | 2079 | 1439, 1413 |
+  | second reply, connected | 1396 | 1804, 1394 |
 
-  The step that picks the click took 1034-2633 ms without priority and 745-945 ms with it. The gain from eagerness
-  alone is within the spread of 3 runs. The time to a spoken answer hardly changed (medians 1647, 1638, 1588).
-- Woi does not wait for the transcript: it arrives 0.1-0.3 s after the speech ends, and GPT-Live starts about 1.5-2.3 s
-  later. That wait is on the service's side; the API docs describe no option that removes it.
-- The model still says "Got it" or "Done." at times despite the prompt; Woi mutes these.
-- Analyze clean. Full suite in 3 shards: 567 s at 98 % CPU (over five minutes because a build ran at the same time).
-  9 failures: the 8 known ones and a help text test, since updated and passing (its file was rerun, not the suite).
-- App in the trials: CPU average 50-53 %, peak 141 %; RAM peak 429 MB.
-- Replies are not held for the transcript: in the user's log all had held=false, some opened before it was done.
-- Catching up, simulated with 52 of the user's recordings and their own room noise (local, not committed): on average
-  11.6 s after the recording's length with the old rule, 3.1 s now, no loud frame lost. 1/12 or more cut loud frames.
-- `qa/live_wake_replay.sh`, 1 run, noise 0.004 rms: caught up after 2.1 s, first reply 5.2 s, second 1.4 s after speech.
-- C++ replay tests (address) pass. All 48 Kotlin tests pass; one test of soft speech now uses a
-  smaller gap to the loudest sound, see below. The Dart suite was not rerun: no Dart change since.
-- Linux build 385 s and APK 396 s side by side, over five minutes because they were clean or shared the machine: CPU
-  average 80 %, least free RAM 22.5 GB. Secret scan: only the known strings in libffmpeg and the bundled codex, both
-  identical to 0.22.6. Installed and restarted on :0.
+  App in the trial: CPU average 34 %, peak 161 %; RAM 335 MB.
+- Control connection without login: 395 ms when opened early, 586 ms otherwise.
+- The real Linux build, offline on a nested display: clicks on a user message, an AI message and a tool call show the
+  right times.
+- Analyze clean. Full Dart suite in 3 shards at b5ccb40: 549 s, CPU 97 % (other programs were busy too), 1642 passed,
+  16 skipped, 9 failed: the 8 known ones and a sideband test, fixed in 3b6b195. After that fix 264 connection tests
+  passed, after da1a1e3 111. The full suite was not rerun after these two fixes.
+- C++ replay tests pass with the address, undefined and thread sanitizers.
+- All 50 Kotlin tests pass (151 s): `./gradlew -PwoiTestBuildType=release :app:testArm64ReleaseUnitTest`. Without the
+  property the task does not exist, and old result files can look like a pass.
+- APK build 189 s at da1a1e3, CPU average 59 %, least free RAM 19.9 GB; version 0.22.8 and signature checked.
+- Linux build 166 s. Secret scan: only the known strings in libffmpeg and the bundled codex, identical to 0.22.7; in the APK
+  only libffmpeg.
 
 ## Outstanding
-- Limit of the quiet rule: during the catch-up after a wake, a pause-long stretch softer than 1/16 (24 dB) of the
-  loudest sound so far counts as the room and is shortened, so a loud bang could cost very soft speech.
+- The first reply after a wake still waits for connecting (about 2.3 s) and the catch-up. Raising "standby" in
+  Settings avoids most wakes but uses more quota: the user's choice.
+- Limit of the quiet rule: during the catch-up, a pause-long stretch softer than 1/16 (24 dB) of the loudest sound so
+  far counts as the room and is shortened.
 - Ideas for faster clicks: Woi acting on the transcript itself for simple clicks; Luna as the clicking model.
-- `claude-opus-5-5/live-fast-catchup-20261219` (another session, worktree `../woi-catchup`) plays the wake recording
-  about 1.7 times as fast at the same pitch. Not merged: waiting for the user's decision.
-- The first reply after a wake still waits for connecting (about 2.5-3.2 s) and the recorded sentence playing out.
 - Not tested: a real microphone in the user's room, a real phone, history renewal live at 100 items.
 - The Android launcher icon is still Flutter's default. Android below 10 has no wake replay.
-- Every after-action picture is also added to the chat. The 8 failing tests. No GitHub release.
-- Do not run a build and the full tests together. After stopping a Linux build, check that its ninja is gone before
-  starting another in the same folder: stopped ones kept running and wrote to the same output.
+- The 8 failing tests: edit_cancellation 3, home_layout 2, note_control 2, context_document 1. No GitHub release.
+- Dart's WebSocket asks a custom HttpClient for https with port 0: test early connections through a real WebSocket.
+- Do not run a build and the full tests together. After stopping a Linux build, check that its ninja is gone.
 - Live trials use the same quota as the app: keep them few.
 - `../woi-live` is the worktree used by `qa/live_restart.sh`; keep it.
   `claude-opus-5-5/live-still-video-wip` stays unmerged on purpose.
