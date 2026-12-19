@@ -117,16 +117,26 @@ void main() {
     expect(await get(client, uri), greaterThan(0));
   });
 
-  test('wss addresses are opened as https on port 443', () async {
+  test('a wss address without a port uses 443, early and on a retry', () async {
     final asked = <String>[];
-    EarlyConnection(
+    // The fixture speaks plain HTTP: only the address is looked at here.
+    final early = EarlyConnection(
       Uri.parse('wss://example.invalid/v1/live'),
       open: (host, port) {
         asked.add('$host:$port');
-        return Future.error(const SocketException('fixture'));
+        return Socket.connect(InternetAddress.loopbackIPv4, server.port);
       },
     );
-    await Future<void>.delayed(Duration.zero);
-    expect(asked, ['example.invalid:443']);
+    for (var i = 1; i <= 2; i++) {
+      final socket = await IoRealtimeSocket.connect(
+        Uri.parse('wss://example.invalid/v1/live/call'),
+        const {},
+        pingInterval: null,
+        client: early.client(),
+      );
+      expect(await socket.messages.first, 'hello');
+      await socket.close();
+      expect(asked, List.filled(i, 'example.invalid:443'));
+    }
   });
 }

@@ -46,7 +46,13 @@ class EarlyConnection {
         : ConnectionTask.fromSocket(_take(url), () {});
 
   Future<Socket> _take(Uri url) async {
-    final early = url.host == uri.host && url.port == uri.port ? _socket : null;
+    // WebSocket.connect passes a wss address on as https with port 0.
+    final port = url.port != 0
+        ? url.port
+        : url.isScheme('https')
+        ? HttpClient.defaultHttpsPort
+        : HttpClient.defaultHttpPort;
+    final early = url.host == uri.host && port == uri.port ? _socket : null;
     if (early != null) {
       _socket = null;
       try {
@@ -57,7 +63,7 @@ class EarlyConnection {
         // Try once more; a second failure is the request's own.
       }
     }
-    return _open(url.host, url.port);
+    return _open(url.host, port);
   }
 
   /// Closes the connection if no request took it.
