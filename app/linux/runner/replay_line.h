@@ -273,11 +273,14 @@ class ReplayLine {
     floor_ = risen < kMinFloor ? kMinFloor : risen;
   }
 
-  // Near the room's noise, and far below the loudest speech so far: a fixed
-  // limit would take a noisy room for speech and never catch up.
+  // Near the room's noise, or far below the loudest speech so far: a fixed
+  // limit would take a noisy room for speech and never catch up. The noise
+  // alone is not enough: echo cancelling blanks some frames, and the floor
+  // then says nothing about the room.
   bool IsQuiet(float rms) const {
     const float limit = std::max(327.0f, peak_ / 5.0f);
-    return rms < std::min(std::max(2.0f * floor_, 30.0f), limit);
+    const float noise = std::max(std::max(2.0f * floor_, 30.0f), peak_ / 16.0f);
+    return rms < std::min(noise, limit);
   }
 
   // Renders the next frame at `at` into scratch_; false if it is not quiet.

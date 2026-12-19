@@ -156,6 +156,21 @@ class WoiReplayLineTest {
         }
     }
 
+    /** Echo cancelling blanks some frames, which hides the noise of the room. */
+    @Test fun catchesUpWhenSomeFramesAreBlank() {
+        for (noise in listOf(60, 150, 300)) {
+            line.begin()
+            val room = { i: Int -> if (i % 15 == 0) 0 else noise }
+            line.push(frames(List(50, room) + List(400) { 9000 }))
+            line.handover(-1)
+            line.play()
+            val out = ArrayList<Float>()
+            while (line.active && out.size < 1500) out += flat(48000, room(out.size))[100]
+            assertEquals(400, out.count { it == 9000f })
+            assertTrue("$noise: caught up after ${out.size}", out.size < 560)
+        }
+    }
+
     @Test fun recordingThatStartsInSpeechIsSentWhole() {
         line.begin()
         val recorded = List(60) { 4000 + it } + List(15) { 700 } + List(60) { 3500 + it }

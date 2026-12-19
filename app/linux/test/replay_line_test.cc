@@ -259,6 +259,36 @@ static void TestNoisyRoom() {
   }
 }
 
+// Echo cancelling blanks some frames, which hides the noise of the room.
+static void TestBlankedFrames() {
+  for (double noise : {60.0, 150.0, 300.0}) {
+    auto room = [noise](double seconds) {
+      Samples s = Noise(24000, seconds, noise);
+      for (size_t i = 0; i < s.size(); ++i) {
+        if (i / 240 % 15 == 0) s[i] = 0;
+      }
+      return s;
+    };
+    woi::ReplayLine line;
+    line.Begin();
+    Samples rec = room(0.5);
+    Add(&rec, Tone(24000, 4, 9000));
+    Push(&line, rec);
+    line.Handover(-1);
+    line.Play();
+    int loud = 0, frames = 0;
+    const Samples live = room(0.15);  // one blank frame in 15
+    while (line.active() && frames < 1500) {
+      const auto at = live.begin() + frames % 15 * 240;
+      if (Rms(Run(&line, Samples(at, at + 240), 24000), 0, 240) > 2500) ++loud;
+      ++frames;
+    }
+    std::printf("blanked noise %.0f: caught up after %d0 ms\n", noise, frames);
+    CHECK(loud == 400);
+    CHECK(frames < 560);
+  }
+}
+
 // The recording starts in the middle of a word, with a soft end.
 static void TestStartsInSpeech() {
   woi::ReplayLine line;
@@ -332,6 +362,7 @@ int main() {
   TestRateChange();
   TestCatchUpAndAutoEnd();
   TestNoisyRoom();
+  TestBlankedFrames();
   TestStartsInSpeech();
   TestNeverDrops();
   TestCap();
