@@ -385,7 +385,7 @@ void main() {
     expect(find.textContaining('private-account-id'), findsNothing);
     await _show(tester, find.text('Reply delay'));
     expect(
-      find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').contains('GPT-Live never waits')),
+      find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').contains('0 replies as early as it can')),
       findsOneWidget,
     );
     final advanced = find.byKey(const ValueKey('advanced-settings'));

@@ -211,9 +211,11 @@ class WoiReplayLine {
         main.units -= FRAME
         val rms = sqrt(energy / frame.size).toFloat()
         floor = minOf(rms, if (floor == Float.MAX_VALUE) rms else maxOf(floor, 1f) * FLOOR_RISE)
-        // Near the room's noise, and far below the loudest speech so far: a
+        // Near the room's noise, or far below the loudest speech so far: a
         // fixed limit would take a noisy room for speech and never catch up.
-        val quiet = rms < (2 * floor).coerceIn(QUIET_MIN, maxOf(QUIET_MAX, peak / 5))
+        // The noise alone is not enough: echo cancelling blanks some frames,
+        // and the floor then says nothing about the room.
+        val quiet = rms < maxOf(2 * floor, peak / 16).coerceIn(QUIET_MIN, maxOf(QUIET_MAX, peak / 5))
         lookQuiet[slot] = quiet
         if (!quiet) lookLoud++
         lookSize++

@@ -366,7 +366,8 @@ class _SettingsViewState extends State<SettingsView> {
         'Reply delay',
         '',
         detail: _s.backendMode == BackendMode.gptLive
-            ? 'Silence to wait for after you stop speaking. GPT-Live never waits for it; only Realtime mode does.'
+            ? 'GPT-Live 1.2 picks the moment itself: 0 replies as early as it can, up to 1.5 s is normal, '
+                  'longer lets you pause. Earlier versions ignore this.'
             : 'Silence to wait for after you stop speaking. At 0 a short pause can end your turn.',
         (w) => _slider(
           value: _s.replyDelayMs.toDouble(),

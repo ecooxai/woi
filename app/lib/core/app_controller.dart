@@ -166,6 +166,15 @@ the camera, starting/stopping screen sharing, and checking capture status go to 
 permission_pending/starting result as pending; only active confirms that capture has started.
 ''';
 
+/// gpt-live 1.2 and later, before everything else: the general rules ask for
+/// spoken confirmations, which delay a click.
+const kLiveFastInstructions = '''
+Top rule, above everything below: speed. When the user asks to click, tap, drag, scroll, move the pointer, type, paste
+or press keys, start the delegation the moment the request is clear, as your very first output. Say nothing before it,
+nothing while it runs and nothing after it worked. Speak only if it failed or the user also asked for an answer.
+For anything else start your reply at once, with the answer itself: no filler and no repeating of the question.
+''';
+
 /// gpt-live 1.2 and later: a model inside the same session gets the pictures,
 /// chooses the click point and calls the app's tools itself.
 const kLiveVideoInstructions = '''
@@ -829,9 +838,7 @@ class AppController extends ChangeNotifier {
     autoScreenshot: _settings.autoScreenshot && platform.autoScreenshot(),
     // gpt-live 1.2 clicks from this picture, often within a second: it must
     // be there before the request ends.
-    screenshotDelay: _settings.liveModelClicks
-        ? Duration.zero
-        : Duration(milliseconds: _settings.screenshotDelayMs),
+    screenshotDelay: _settings.liveModelClicks ? Duration.zero : Duration(milliseconds: _settings.screenshotDelayMs),
     screenshotScale: _settings.screenshotScale,
     screenshotJpegQuality: _settings.screenshotJpegQuality,
     micMode: _settings.micMode,
@@ -852,6 +859,7 @@ class AppController extends ChangeNotifier {
 
   /// Instructions used by the next live session, without loading credentials.
   String get contextInstructions => [
+    if (activeBackendMode == BackendMode.gptLive && liveModelSeesVideo(activeVoiceModel)) kLiveFastInstructions,
     kAssistantInstructions,
     if (_settings.lunaPointerActive)
       'Use control_pointer for every requested click or pointer movement. Pass the action and a clear '

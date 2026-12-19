@@ -22,6 +22,7 @@ void registerGptLive() {
       ),
       audioReplay: NativeLiveAudioReplay.forPlatform(),
       credentialsProvider: ctx.credentials,
+      speechEagerness: ctx.settings.liveEagerness,
       delegationObserver: ctx.delegationObserver,
       delegationReasoningEffort: ctx.settings.textReasoningEffort,
       delegationReasoningEffortProvider: ctx.textReasoningEffort,

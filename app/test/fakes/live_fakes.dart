@@ -159,8 +159,12 @@ class FakeLiveServer {
 
   FakeSideband get socket => sockets.last;
 
+  /// Returns why the server rejects a call (HTTP 400), or null to accept it.
+  String? Function(Map<String, Object?> body)? refuse;
+
   Future<LiveCall> createCall(Uri uri, Map<String, String> headers, Map<String, Object?> body) async {
     calls.add((uri, headers, body));
+    if (refuse?.call(body) case final why?) throw LiveCallException(why, status: 400);
     return LiveCall(callId: 'rtc_test${calls.length}', answerSdp: 'v=0\r\nanswer\r\n');
   }
 

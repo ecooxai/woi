@@ -136,7 +136,8 @@ class WoiReplayLineTest {
         line.push(frames(recorded))
         line.handover(-1)
         line.play()
-        val out = (0 until 600).map { flat(48000, 9000)[10] }
+        // Anything under 1/16 of the loudest sound counts as the room.
+        val out = (0 until 600).map { flat(48000, 1500)[10] }
         assertEquals(List(300) { 100f + it % 7 }, out.dropWhile { it < 90f }.take(300))
     }
 
@@ -153,6 +154,21 @@ class WoiReplayLineTest {
             assertEquals(150, out.count { it == 4000f })
             assertTrue("$noise: speech at ${out.indexOf(4000f)}", out.indexOf(4000f) in 25..90)
             assertTrue("$noise: caught up after ${out.size}", out.size < 350)
+        }
+    }
+
+    /** Echo cancelling blanks some frames, which hides the noise of the room. */
+    @Test fun catchesUpWhenSomeFramesAreBlank() {
+        for (noise in listOf(60, 150, 300)) {
+            line.begin()
+            val room = { i: Int -> if (i % 15 == 0) 0 else noise }
+            line.push(frames(List(50, room) + List(400) { 9000 }))
+            line.handover(-1)
+            line.play()
+            val out = ArrayList<Float>()
+            while (line.active && out.size < 1500) out += flat(48000, room(out.size))[100]
+            assertEquals(400, out.count { it == 9000f })
+            assertTrue("$noise: caught up after ${out.size}", out.size < 560)
         }
     }
 
