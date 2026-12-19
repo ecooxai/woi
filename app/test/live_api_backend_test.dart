@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/auth/auth.dart';
 import 'package:woi/core/voice/context_sync.dart';
+import 'package:woi/core/voice/live_rtc_transport.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
 
@@ -207,6 +208,16 @@ void main() {
     expect(rig.socket.sent.where((e) => '${e['type']}'.endsWith('.append')), isEmpty);
     await rig.dispose();
     expect(rig.screens.single.closed, isTrue);
+  });
+
+  test('only the H.264 line of the answer gets the start bitrate', () {
+    const answer =
+        'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\na=rtpmap:102 H264/90000\r\n'
+        'a=fmtp:102 packetization-mode=1\r\na=fmtp:103 apt=102\r\n';
+    expect(
+      withScreenVideoStart(answer),
+      answer.replaceFirst('mode=1', 'mode=1;x-google-start-bitrate=$kScreenVideoKbps'),
+    );
   });
 
   for (final status in [401, 429]) {

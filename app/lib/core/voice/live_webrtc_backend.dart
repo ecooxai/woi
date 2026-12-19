@@ -68,7 +68,8 @@ const kLiveScreenVideoNote = '''
 You now see the user's screen yourself, as live video. This replaces the rule above about delegating every question on
 what is on the screen: answer those directly from the newest frames, at once. Do not announce or mention the video.
 Still delegate at once: every click, pointer move, scroll, typing or key press, small text you cannot read for certain,
-and everything else your backend does. Earlier frames are history; never guess a detail you cannot see.''';
+and everything else your backend does. Seeing the screen does not let you act on it: a request to click or type that you
+do not delegate is simply not done. Earlier frames are history; never guess a detail you cannot see.''';
 
 /// Added for the text model in the same session, which gets sampled frames.
 const kLiveScreenFramesNote =

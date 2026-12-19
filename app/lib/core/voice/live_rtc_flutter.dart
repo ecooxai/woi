@@ -102,10 +102,6 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
         ),
       );
       _screenSender = line.sender;
-      // Fewer frames, never a smaller picture, when bandwidth is short.
-      await line.sender.setParameters(
-        line.sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION,
-      );
     } catch (error) {
       debugPrint('webrtc screen video: $error');
     }
@@ -132,10 +128,12 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
           'audio': false,
         });
         if (!_closed) await sender.replaceTrack(screen.getVideoTracks().single);
-        Timer(const Duration(seconds: 8), () async {
-          if (_closed || !identical(_screen, screen)) return;
-          debugPrint('webrtc screen video after 8 s: ${await screenVideoStats()}');
-        });
+        for (final seconds in const [8, 40]) {
+          Timer(Duration(seconds: seconds), () async {
+            if (_closed || !identical(_screen, screen)) return;
+            debugPrint('webrtc screen video after $seconds s: ${await screenVideoStats()}');
+          });
+        }
       } catch (error) {
         debugPrint('webrtc screen capture: $error');
         await _releaseScreen();
@@ -388,7 +386,19 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
   @override
   Future<void> setAnswer(String sdp) async {
     final pc = _pc ?? (throw StateError('createOffer() first'));
-    await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+    final screen = _screenSender;
+    await pc.setRemoteDescription(RTCSessionDescription(screen == null ? sdp : withScreenVideoStart(sdp), 'answer'));
+    if (screen == null) return;
+    try {
+      // Fewer frames, never a smaller picture, when bandwidth is short. Before
+      // the answer this is not kept.
+      final kept = await screen.setParameters(
+        screen.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION,
+      );
+      if (!kept) debugPrint('webrtc screen video: resolution preference refused');
+    } catch (error) {
+      debugPrint('webrtc screen video: $error');
+    }
   }
 
   /// How long the mic must stay off before recording stops (push-to-talk

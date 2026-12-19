@@ -70,6 +70,16 @@ const kScreenVideoFps = 8;
 const kScreenVideoKbps = 500;
 const kScreenVideoHeight = 720;
 
+/// The encoder starts at the full bitrate: from WebRTC's own cautious start it
+/// halves the picture, and small text is gone.
+String withScreenVideoStart(String answer) {
+  final h264 = {for (final m in RegExp(r'^a=rtpmap:(\d+) H264/', multiLine: true).allMatches(answer)) m[1]};
+  return answer.replaceAllMapped(
+    RegExp(r'^a=fmtp:(\d+) [^\r\n]+', multiLine: true),
+    (m) => h264.contains(m[1]) ? '${m[0]};x-google-start-bitrate=$kScreenVideoKbps' : m[0]!,
+  );
+}
+
 /// Device and processing options for a WebRTC transport.
 class LiveRtcOptions {
   const LiveRtcOptions({
