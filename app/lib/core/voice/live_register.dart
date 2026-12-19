@@ -1,4 +1,5 @@
 import '../../platform/audio_io.dart';
+import '../../platform/live_audio_replay.dart';
 import 'backend_factory.dart';
 import 'live_rtc_flutter.dart';
 import 'live_rtc_transport.dart';
@@ -19,6 +20,7 @@ void registerGptLive() {
             ? (ctx.audio! as ExternalEchoCapture).acquireEchoCapture
             : null,
       ),
+      audioReplay: NativeLiveAudioReplay.forPlatform(),
       credentialsProvider: ctx.credentials,
       delegationObserver: ctx.delegationObserver,
       delegationReasoningEffort: ctx.settings.textReasoningEffort,

@@ -24,10 +24,12 @@ import '../storage/history_store.dart';
 import '../voice/context_images.dart';
 import '../voice/context_sync.dart';
 import '../voice/delegation_executor.dart';
+import '../voice/live_audio_replay.dart';
 import '../voice/voice_backend.dart';
 import 'barge_in.dart';
 import 'echo_guard.dart';
 import 'echo_transcript.dart';
+import 'live_replay_pump.dart';
 import 'pre_connect_buffer.dart';
 import 'vad.dart';
 
@@ -720,8 +722,9 @@ class TurnPipeline extends ChangeNotifier {
     }
   }
 
-  /// Audio kept in standby before the wake onset (the start of the words).
-  static const int standbyLeadBytes = kVoiceBytesPerSecond * 3 ~/ 2;
+  /// Audio kept in standby: 2 s before the speech began, plus the time the
+  /// wake detector needs to notice it.
+  static const int standbyLeadBytes = kVoiceBytesPerSecond * 24 ~/ 10;
 
   /// Standby wake detector: sensitive (quiet desktop mics peak ~0.015), a
   /// false wake only costs a connect that idles out again.
@@ -773,6 +776,7 @@ class TurnPipeline extends ChangeNotifier {
       _preparingTypedSend != null ||
       _queuedTexts.isNotEmpty ||
       _pttHeld ||
+      (_replay?.recording ?? false) ||
       _userSpeaking ||
       _toolsRunning > 0 ||
       _assistantAudible ||
@@ -868,8 +872,12 @@ class TurnPipeline extends ChangeNotifier {
   void _wake(String why) {
     if (!_standby || _disposed) return;
     debugPrint('voice: waking from standby ($why)');
-    unawaited(_connect(allowFallback: true).then((_) => _retryIfFailed()));
+    // A retry follows a failed connect: the recording goes on until then.
+    _waking = maxAutoReconnects > 0;
+    unawaited(_connect(allowFallback: true).whenComplete(() => _waking = false).then((_) => _retryIfFailed()));
   }
+
+  bool _waking = false;
 
   void _leaveStandby() {
     _standby = false;
@@ -1083,10 +1091,11 @@ class TurnPipeline extends ChangeNotifier {
       // Open the platform mic now, not after the handshake (1-3 s): what the
       // user says meanwhile is buffered and flushed once the session is ready.
       // WebRTC captures through its own media track, created by connect; its
-      // mic opens as soon as the call is up (the handshake gap stays there).
+      // mic opens as soon as the call is up. A platform mic that is already
+      // open (wake from standby, retry) keeps recording when its audio can be
+      // put in front of that track; otherwise it goes now.
       if (b is ManagedAudioBackend) {
-        // Switching to WebRTC: the platform mic kept from before goes.
-        if (_mic != null) await _closeMic();
+        if (_mic != null && !await _beginReplay(b) && identical(_backend, b)) await _closeMic();
         if (!identical(_backend, b)) return;
       } else if (_micMode != MicMode.muted) {
         // Concurrently with the handshake: connect never waits for the mic (a
@@ -1129,7 +1138,7 @@ class TurnPipeline extends ChangeNotifier {
         _flushPendingGeneratedImages();
         _flushPendingImages();
         _pushScreenMemory();
-        _flushPreConnect(b);
+        if (!_startReplay()) _flushPreConnect(b);
         // The mic only runs while connected (offline it would capture for
         // nothing): the backend's own (WebRTC), or the platform capture, whose
         // open (started with connect) is not awaited: a slow one must not hold
@@ -1164,7 +1173,7 @@ class TurnPipeline extends ChangeNotifier {
         // A failed session must not keep its media alive (a half-built WebRTC
         // call keeps the audio device module recording). The platform mic
         // keeps buffering only while an automatic reconnect follows.
-        await _releaseBackend(keepMic: _reconnecting && limit == null);
+        await _releaseBackend(keepMic: (_reconnecting || _waking) && limit == null);
         _status = SessionStatus.error;
         statusDetail = limit?.message ?? '$e';
         debugPrint('voice session failed: $e');
@@ -1193,6 +1202,7 @@ class TurnPipeline extends ChangeNotifier {
     _backend = null;
     _eventSub = null;
     final eventsClosed = sub?.cancel();
+    final replayClosed = _endReplay();
     final micClosed = !keepMic || _micManaged ? _closeMic() : null;
     final closing = () async {
       Object? failure;
@@ -1208,6 +1218,7 @@ class TurnPipeline extends ChangeNotifier {
 
       if (previous != null) await finish(previous);
       if (eventsClosed != null) await finish(eventsClosed);
+      if (replayClosed != null) await finish(replayClosed);
       if (micClosed != null) await finish(micClosed);
       if (b != null) {
         try {
@@ -1716,6 +1727,14 @@ class TurnPipeline extends ChangeNotifier {
       await transition;
       if (_disposed || _suspended || _micMode != mode) return;
     }
+    if (mode == MicMode.pushToTalk) {
+      // What was said before the switch is not held for a button press.
+      if (_managed != null && _mic != null && !_micManaged) {
+        await _closeMic();
+      } else {
+        await _endReplay();
+      }
+    }
     if (mode == MicMode.muted) {
       await _closeMic();
       if (_userSpeaking) _onSpeechStopped();
@@ -1810,7 +1829,11 @@ class TurnPipeline extends ChangeNotifier {
       _mic = mic;
       _micSub = mic.chunks.listen(_onMicChunk);
       _levelsChanged.value++;
-      if (managed != null && options().onsetMicWithManagedAudio) unawaited(_openOnsetMic());
+      if (managed != null && options().onsetMicWithManagedAudio) {
+        // One platform mic at a time: the wake recording's closes first.
+        final replay = _replay;
+        unawaited(replay == null ? _openOnsetMic() : replay.micReleased.then((_) => _openOnsetMic()));
+      }
       if (managed == null) unawaited(_openKwsRawMic());
     } catch (e) {
       _addSystem('Microphone unavailable: $e', meta: {'type': 'error'});
@@ -1818,7 +1841,7 @@ class TurnPipeline extends ChangeNotifier {
   }
 
   Future<void> _openOnsetMic() async {
-    if (_onsetMic != null || !options().localBargeIn) return;
+    if (_onsetMic != null || _mic == null || !_micManaged || !options().localBargeIn) return;
     try {
       final m = await audio.openMic();
       if (_mic == null || !_micManaged || _onsetMic != null) {
@@ -1857,7 +1880,55 @@ class TurnPipeline extends ChangeNotifier {
     }
   }
 
+  // ---- wake audio for a WebRTC session
+
+  LiveReplayPump? _replay;
+
+  /// Prepares [b] to send the platform mic's recording first. False when it
+  /// cannot, or a newer action took over.
+  Future<bool> _beginReplay(VoiceBackend b) async {
+    final replay = b is ReplayableAudioBackend ? (b as ReplayableAudioBackend).audioReplay : null;
+    if (replay == null || _micManaged || _micMode != MicMode.handsFree || _recordingHold || _idleWarm) return false;
+    final pump = _replay = LiveReplayPump(replay);
+    if (await pump.begin() && identical(_replay, pump)) return true;
+    if (identical(_replay, pump)) unawaited(_endReplay());
+    return false;
+  }
+
+  /// The session is up: hands the recording and the platform mic to the
+  /// replay, synchronously, so no chunk is lost or sent twice.
+  bool _startReplay() {
+    final pump = _replay, mic = _mic, sub = _micSub;
+    if (pump == null) return false;
+    if (mic == null || sub == null || _micManaged || !_forwarding) {
+      unawaited(_endReplay());
+      return false;
+    }
+    debugPrint('live replay: buffer ${_pending.describe()}');
+    _mic = null;
+    _micSub = null;
+    final rawSub = _kwsRawSub, raw = _kwsRawMic;
+    _kwsRawSub = null;
+    _kwsRawMic = null;
+    unawaited(rawSub?.cancel().then((_) => raw?.close()));
+    preConnectFlushedBytes += _pending.bytes;
+    pump.start(_pending.take(), mic, sub);
+    // The turn that follows uses the screenshot taken at the first words; its
+    // clip comes from the session itself.
+    _flushedClip = null;
+    _flushedAt = DateTime.now();
+    _levelsChanged.value++;
+    return true;
+  }
+
+  Future<void>? _endReplay() {
+    final pump = _replay;
+    _replay = null;
+    return pump?.end();
+  }
+
   Future<void> _closeMic() async {
+    final replayClosed = _endReplay();
     _micGen++;
     _micOpening = null;
     _pending.clear();
@@ -1878,6 +1949,7 @@ class TurnPipeline extends ChangeNotifier {
     await o?.close();
     await ks?.cancel();
     await r?.close();
+    await replayClosed;
     _levelsChanged.value++;
   }
 

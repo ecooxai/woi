@@ -21,6 +21,7 @@ import 'context_images.dart';
 import 'context_sync.dart';
 import 'delegation_executor.dart';
 import 'live_api_protocol.dart';
+import 'live_audio_replay.dart';
 import 'live_context_delivery.dart';
 import 'live_rtc_transport.dart';
 import 'pinned_context.dart';
@@ -143,7 +144,7 @@ class LiveConnectTimings {
 ///   session gets the pictures, chooses click points and calls the app's
 ///   tools, which the same [DelegationExecutor] runs.
 class LiveWebRtcBackend extends VoiceBackend
-    implements ManagedAudioBackend, LiveContextSync, PinnedNoteSync, ContextImageSink {
+    implements ManagedAudioBackend, ReplayableAudioBackend, LiveContextSync, PinnedNoteSync, ContextImageSink {
   LiveWebRtcBackend({
     required this.transportFactory,
     RealtimeConnector? sideband,
@@ -151,6 +152,7 @@ class LiveWebRtcBackend extends VoiceBackend
     this.delegationModelFactory,
     this.credentialsProvider,
     this.toolRunner,
+    this.audioReplay,
     this.delegationObserver,
     this.callsUrl = 'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas',
     this.sidebandBase = 'wss://api.openai.com/v1/live',
@@ -186,6 +188,9 @@ class LiveWebRtcBackend extends VoiceBackend
   /// Runs tools directly instead of round-tripping through the pipeline
   /// ([ToolCall] → [sendToolResult]). Used by headless tests.
   final DelegationToolRunner? toolRunner;
+
+  @override
+  final LiveAudioReplay? audioReplay;
   final DelegationObserver? delegationObserver;
   final String callsUrl;
   final String sidebandBase;
