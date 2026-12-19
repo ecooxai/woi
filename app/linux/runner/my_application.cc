@@ -1,6 +1,7 @@
 #include "my_application.h"
 #include "control_overlay.h"
 #include "clipboard_files.h"
+#include "live_replay.h"
 
 
 #include <dlfcn.h>
@@ -202,7 +203,9 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
 }
 
 // Registers "woi/window" (setTitle, present, close) on the engine of [registry].
-static FlView* register_window_channel(FlPluginRegistry* registry) {
+// The main window also gets "woi/live_audio": flutter_webrtc only lives there.
+static FlView* register_window_channel(FlPluginRegistry* registry,
+                                       gboolean main_window) {
   g_autoptr(FlPluginRegistrar) registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "WoiWindow");
   FlView* view = fl_plugin_registrar_get_view(registrar);
@@ -215,6 +218,7 @@ static FlView* register_window_channel(FlPluginRegistry* registry) {
                                             nullptr);
   woi_register_control_overlay(registrar, GTK_WIDGET(view));
   woi_register_clipboard_files(registrar, GTK_WIDGET(view));
+  if (main_window) woi_register_live_replay(registrar, GTK_WIDGET(view));
   // The channel lives as long as the view.
   g_object_set_data_full(G_OBJECT(view), "woi-window-channel", channel,
                          g_object_unref);
@@ -240,7 +244,7 @@ static void register_viewer_plugins(FlPluginRegistry* registry) {
 static void secondary_window_created(FlPluginRegistry* registry) {
   register_viewer_plugins(registry);
 
-  FlView* view = register_window_channel(registry);
+  FlView* view = register_window_channel(registry, FALSE);
   if (view == nullptr) return;
 
   GdkRGBA background_color;
@@ -414,7 +418,7 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-  register_window_channel(FL_PLUGIN_REGISTRY(view));
+  register_window_channel(FL_PLUGIN_REGISTRY(view), TRUE);
 #ifdef GDK_WINDOWING_X11
   install_x_error_handler();
 #endif
