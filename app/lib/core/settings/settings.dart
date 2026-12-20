@@ -14,6 +14,22 @@ enum MicMode {
   final String label;
 }
 
+/// Who does pointer and keyboard work in a GPT-Live session with live screen
+/// video. GPT-Live has no tools there; it writes the action with its position
+/// and the app carries it out.
+enum LivePointerControl {
+  textModel('Text model'),
+
+  /// GPT-Live does what it sees at once; the text model does longer tasks.
+  both('GPT-Live first'),
+
+  /// The text model gets no pointer and keyboard tools.
+  liveOnly('GPT-Live only');
+
+  const LivePointerControl(this.label);
+  final String label;
+}
+
 /// Colour theme of the UI.
 enum AppTheme {
   light('Light'),
@@ -200,6 +216,7 @@ class AppSettings {
     this.screenshotDelayMs = 1200,
     this.autoScreenshot = true,
     this.liveScreenVideo = true,
+    this.livePointerControl = LivePointerControl.both,
     this.screenVideoKbps = kDefaultScreenVideoKbps,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = kDefaultScreenshotJpegQuality,
@@ -301,6 +318,11 @@ class AppSettings {
   /// does not pass video on, so this opens the session with the saved API key.
   final bool liveScreenVideo;
 
+  /// Who clicks and types while GPT-Live sees the screen as video. See
+  /// [livePointerActive]. In live tests at 1000 kbit/s GPT-Live hit the target as
+  /// surely as the text model, in half the time.
+  final LivePointerControl livePointerControl;
+
   /// The most the live screen video may use, in kbit/s.
   final int screenVideoKbps;
 
@@ -311,6 +333,9 @@ class AppSettings {
   /// GPT-Live gets the screen as video.
   bool get liveSeesScreenVideo =>
       screenVideoSupported && liveVideoModel && liveScreenVideo && autoScreenshot && hasLiveKey;
+
+  /// GPT-Live itself clicks and types, as far as [livePointerControl] says.
+  bool get livePointerActive => liveSeesScreenVideo && livePointerControl != LivePointerControl.textModel;
 
   /// GPT-Live sessions are opened with, and billed to, the API key.
   bool get liveUsesApiKey => backendMode == BackendMode.apiKeyLive || liveSeesScreenVideo;
@@ -508,6 +533,7 @@ class AppSettings {
     int? screenshotDelayMs,
     bool? autoScreenshot,
     bool? liveScreenVideo,
+    LivePointerControl? livePointerControl,
     int? screenVideoKbps,
     double? screenshotScale,
     int? screenshotJpegQuality,
@@ -560,6 +586,7 @@ class AppSettings {
     screenshotDelayMs: screenshotDelayMs ?? this.screenshotDelayMs,
     autoScreenshot: autoScreenshot ?? this.autoScreenshot,
     liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
+    livePointerControl: livePointerControl ?? this.livePointerControl,
     screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
@@ -615,7 +642,8 @@ class AppSettings {
                     o.textReasoningEffort != textReasoningEffort ||
                     o.liveUsesApiKey != liveUsesApiKey ||
                     o.liveSeesScreenVideo != liveSeesScreenVideo ||
-                    (liveSeesScreenVideo && o.screenVideoKbps != screenVideoKbps) ||
+                    (liveSeesScreenVideo &&
+                        (o.screenVideoKbps != screenVideoKbps || o.livePointerControl != livePointerControl)) ||
                     (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
 
@@ -640,6 +668,7 @@ class AppSettings {
     'screenshotDelayMs': screenshotDelayMs,
     'autoScreenshot': autoScreenshot,
     'liveScreenVideo': liveScreenVideo,
+    'livePointerControl': livePointerControl.name,
     'screenVideoKbps': screenVideoKbps,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
@@ -716,6 +745,7 @@ class AppSettings {
       screenshotDelayMs: i('screenshotDelayMs', d.screenshotDelayMs).clamp(0, 10000),
       autoScreenshot: b('autoScreenshot', d.autoScreenshot),
       liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),
+      livePointerControl: LivePointerControl.values.asNameMap()[j['livePointerControl']] ?? d.livePointerControl,
       screenVideoKbps: i('screenVideoKbps', d.screenVideoKbps).clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps),
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,

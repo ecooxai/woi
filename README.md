@@ -170,6 +170,25 @@ tool call without prose; the app validates the target and coordinates, maps them
 through that same screenshot, and cancels pending actions on interruption or chat
 changes.
 
+**Clicks and typing with GPT-Live** (Preferences, Linux) says who uses the pointer and
+the keyboard in a GPT-Live 1.2 session that sees the screen as live video, which needs
+an API key. This API gives GPT-Live no tools of its own, so it writes the action at the
+start of its reply, for example `<click>(250,667)` with positions from 0 to 1000. The
+app runs it as soon as the last number has arrived, hides it from the chat text and
+mutes it.
+
+- *Text model*: all of it is delegated, as before.
+- *GPT-Live first* (default): GPT-Live clicks, double-clicks, drags, scrolls, types and
+  presses keys itself. The text model does tasks with steps that depend on what appears.
+- *GPT-Live only*: the text model gets no pointer and keyboard tools. Tasks that need
+  several looks at the screen may stop early.
+
+In the app on a made-up screen at 1 Mbit/s of video GPT-Live hit the target in 24 of 24
+requests, about 1.8 s after the end of speech; the text model hit 24 of 24 in about 3.4 s.
+At 250 kbit/s both mixed up targets (9 of 12 and 4 of 6 right), and among tiny icons next
+to each other GPT-Live sometimes takes the neighbour. With the ChatGPT login or on a phone
+there is no live video, so the text model keeps doing this work.
+
 **The text model** does delegated tasks, web searches and these pointer actions with
 the model and thinking level selected in Settings. In a GPT-Live session it searches
 the web on OpenAI's side during the same request. The chat shows the model and its

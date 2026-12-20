@@ -89,6 +89,69 @@ Your backend sees the screen, the camera and the media open in Woi's viewer, and
 questions about them at once. Never say that you cannot see or click; never describe a picture from memory.
 ''';
 
+/// GPT-Live with live screen video acts itself by writing the action into its
+/// reply (`SpokenActionParser` reads it). Short tags with positions from 0 to
+/// 1000 came out fastest and most exact in live tests; so did this short wording.
+const kLiveActionInstructions = '''
+You control the user's computer. You see its screen as live video. Positions are whole numbers from 0 to 1000: x from
+the left edge (0) to the right edge (1000), y from the top edge (0) to the bottom edge (1000). When the user asks for
+an action on the screen, find the center of the target in the video and answer at once with only the action, no other
+word before or after:
+<click>(x,y)
+<double-click>(x,y)
+<right-click>(x,y)
+<move>(x,y)
+<scroll>(x,y,distance) distance in the same unit, positive is down
+<drag>(x1,y1),(x2,y2)
+<type>(text)
+<keys>(ctrl+s)
+Example: <click>(250,667)
+For several steps write several actions. Act only when the user's newest request asks for it, and only once.
+''';
+
+/// After [kLiveActionInstructions]: which pointer work goes to the text model.
+const kLiveActionOrDelegateInstructions = '''
+Delegate instead when a later step depends on how the screen changes, when you cannot see the target, when text has
+to be composed first, and when the user also asks for an answer. Never both write an action and delegate the request.
+For anything else reply at once, with the answer itself: no filler, no repeating of the question.
+''';
+
+/// The same when the text model has no pointer and keyboard tools.
+const kLiveActionOnlyInstructions = '''
+Your backend cannot click or type: never delegate pointer or keyboard work. When a later step depends on how the
+screen changes, do the steps you can see now. When you cannot see the target, say so in one short sentence.
+For anything else reply at once, with the answer itself: no filler, no repeating of the question.
+''';
+
+/// The same while the text model is off.
+const kLiveActionAloneInstructions = '''
+These actions are all you can do: you have no other tools and no backend, because the user turned the text model off.
+When asked to search, calculate exactly, change a file, the note or a setting, say in one sentence that this needs the
+text model, which can be turned on in Settings. Never pretend to do it, and never delegate. The conversation's note is
+pinned below for you to read. For anything else reply at once, with the answer itself: no filler.
+''';
+
+/// [instructions] of a live session for one that writes its own actions.
+/// [textModelActs]: the text model can click and type as well.
+String withLiveActions(String instructions, {required bool textModel, required bool textModelActs}) {
+  final how = !textModel
+      ? kLiveActionAloneInstructions
+      : textModelActs
+      ? kLiveActionOrDelegateInstructions
+      : kLiveActionOnlyInstructions;
+  var rest = instructions;
+  void change(String from, String to) => rest = rest.replaceFirst(from, to);
+  change('${kLiveFastInstructions.trim()}\n', '');
+  change('${kLiveAloneInstructions.trim()}\n', '');
+  change(
+    'You cannot use tools yourself; a backend does. Delegate every request',
+    'Apart from these actions you cannot use tools yourself; a backend does. Delegate every other request',
+  );
+  change('the same before: open, click, type, run,', 'the same before: open an app, run,');
+  if (!textModelActs) change(', and can click and type. Delegate', '. Delegate');
+  return '${kLiveActionInstructions.trim()}\n${how.trim()}\n$rest';
+}
+
 /// gpt-live while the text model is off: it has nobody to hand work to.
 const kLiveAloneInstructions = '''
 You have no tools and no backend: the user turned the text model off. You can only talk. When asked to click, type,

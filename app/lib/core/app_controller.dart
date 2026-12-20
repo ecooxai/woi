@@ -190,7 +190,9 @@ class AppController extends ChangeNotifier {
           environment: environmentNote,
           cancellationEpoch: () => _delegateCancellationEpoch,
           // A live model that clicks itself is the only one that picks points.
-          alsoExcluded: () => _settings.liveModelClicks
+          alsoExcluded: () => _settings.livePointerActive && _settings.livePointerControl == LivePointerControl.liveOnly
+              ? kPointerKeyboardTools
+              : _settings.liveModelClicks
               ? const {'control_pointer', 'click_screen', 'move_pointer', 'drag_pointer'}
               : _pointerAgent
               ? const {'click_screen', 'move_pointer'}

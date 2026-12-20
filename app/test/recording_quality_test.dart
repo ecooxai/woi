@@ -217,6 +217,19 @@ void main() {
     expect(withOpusBitrate('v=0\r\n', 64), 'v=0\r\n');
   });
 
+  test('the screen video starts at full speed', () {
+    const answer =
+        'a=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\na=rtpmap:103 H264/90000\r\n'
+        'a=fmtp:103 packetization-mode=1\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:104 rtx/90000\r\na=fmtp:104 apt=103\r\n';
+    expect(
+      withVideoStartBitrate(answer, 250),
+      answer
+          .replaceFirst('mode=1', 'mode=1;x-google-start-bitrate=250')
+          .replaceFirst('VP8/90000\r\n', 'VP8/90000\r\na=fmtp:96 x-google-start-bitrate=250\r\n'),
+    );
+    expect(withVideoStartBitrate('a=rtpmap:111 opus/48000/2\r\n', 250), 'a=rtpmap:111 opus/48000/2\r\n');
+  });
+
   group('a turn is saved', () {
     late FakePlatform platform;
     late _HighMic audio;

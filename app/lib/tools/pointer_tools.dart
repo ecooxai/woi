@@ -75,8 +75,11 @@ ToolSpec withImageWidth(ToolSpec spec) {
 /// [args] with every coordinate in pixels of [shot]. They are in pixels of an
 /// image of the same screen that is `image_width` wide ([withImageWidth]);
 /// a width that cannot be meant so (0 as filler, a point outside) is ignored.
+/// With `image_height` as well ([inScreenUnits]) both axes count in their own
+/// unit, whatever the shape of the screen.
 Map<String, Object?> pointsInShot(Map<String, Object?> args, Screenshot? shot) {
   final width = args['image_width'];
+  if (inScreenUnits(args) && shot != null && _usableShot(shot)) return _unitsInShot(args, shot);
   if (width is! num || shot == null || !_usableShot(shot) || width < 160 || width == shot.width) return args;
   final scale = shot.width / width;
   if (args['x'] case final num x when x >= width) return args;
@@ -100,6 +103,32 @@ Map<String, Object?> pointsInShot(Map<String, Object?> args, Screenshot? shot) {
   };
 }
 
+/// [args] name points in a grid laid over the whole screen, as GPT-Live writes
+/// them from its live video, and not in pixels of a screenshot.
+bool inScreenUnits(Map<String, Object?> args) =>
+    args['image_width'] is num &&
+    args['image_height'] is num &&
+    (args['image_width'] as num) > 0 &&
+    (args['image_height'] as num) > 0;
+
+Map<String, Object?> _unitsInShot(Map<String, Object?> args, Screenshot shot) {
+  final sx = shot.width / (args['image_width'] as num), sy = shot.height / (args['image_height'] as num);
+  Object? fit(Object? v, double scale, int size) =>
+      v is num && v.isFinite ? (v * scale).round().clamp(0, size - 1) : v;
+  Map<String, Object?> point(Map<String, Object?> p) => {
+    ...p,
+    if (p.containsKey('x')) 'x': fit(p['x'], sx, shot.width),
+    if (p.containsKey('y')) 'y': fit(p['y'], sy, shot.height),
+  };
+  final points = args['points'], distance = args['distance'];
+  final sideways = args['direction'] == 'left' || args['direction'] == 'right';
+  return {
+    ...point(args),
+    if (points is List) 'points': [for (final p in points) p is Map ? point(p.cast<String, Object?>()) : p],
+    if (distance is num && distance > 0) 'distance': max(1, (distance * (sideways ? sx : sy)).round()),
+  };
+}
+
 bool _nearCentre(Object? v, int size) => v is num && (v - size / 2).abs() <= size * .01;
 
 /// A point of the latest screenshot as a screen point, or null when [x] and
@@ -112,7 +141,13 @@ Point<int>? _screenPoint(Screenshot shot, Object? x, Object? y) {
   return shot.toScreen(x, y);
 }
 
-ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function() reference}) => ToolDefinition(
+/// [capture] takes a screenshot to measure [inScreenUnits] points by while
+/// there is no [reference] yet.
+ToolDefinition dragPointerTool(
+  DragInput input, {
+  required Screenshot? Function() reference,
+  Future<Screenshot?> Function()? capture,
+}) => ToolDefinition(
   spec: const ToolSpec(
     name: 'drag_pointer',
     description:
@@ -146,7 +181,7 @@ ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function()
     },
   ),
   handler: (args, call) async {
-    final shot = reference();
+    final shot = reference() ?? (inScreenUnits(args) ? await capture?.call() : null);
     final raw = pointsInShot(args, shot)['points'];
     if (raw is! List || raw.length < 2 || raw.length > 100) throw ToolFailure('Give 2 to 100 points.');
     final button = MouseButton.values.asNameMap()[args.str('button', 'left')];
@@ -174,7 +209,11 @@ ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function()
 /// Scrolling has a deterministic viewport default, so it does not need a
 /// guessed click target or an image-model round trip. Optional pane anchors
 /// still use the exact screenshot coordinate transform used by clicks.
-ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? Function() reference}) => ToolDefinition(
+ToolDefinition scrollScreenTool(
+  ScreenScrollInput input, {
+  required Screenshot? Function() reference,
+  Future<Screenshot?> Function()? capture,
+}) => ToolDefinition(
   spec: const ToolSpec(
     name: 'scroll_screen',
     description:
@@ -203,7 +242,7 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
     },
   ),
   handler: (given, call) async {
-    final shot = reference();
+    final shot = reference() ?? (inScreenUnits(given) ? await capture?.call() : null);
     final args = pointsInShot(given, shot);
     final direction = ScrollDirection.values.asNameMap()[args.str('direction')];
     if (direction == null) throw ToolFailure('Scroll direction must be up, down, left or right.');

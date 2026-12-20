@@ -460,9 +460,30 @@ class _SettingsViewState extends State<SettingsView> {
         ),
       if (screenVideoSupported)
         _Item(
+          'Clicks and typing with GPT-Live',
+          !_s.hasLiveKey || !_s.liveScreenVideo
+              ? 'GPT-Live 1.2 can click and type by itself while it sees the live screen video.'
+              : switch (_s.textModelEnabled ? _s.livePointerControl : LivePointerControl.liveOnly) {
+                  LivePointerControl.textModel => 'The text model does all pointer and keyboard work.',
+                  LivePointerControl.both => 'GPT-Live 1.2 clicks and types by itself. The text model does what needs several looks at the screen.',
+                  LivePointerControl.liveOnly =>
+                    'Only GPT-Live 1.2 clicks and types, so longer tasks on the screen may stop early.',
+                },
+          (w) => _quickChoices<LivePointerControl>(
+            id: 'live-pointer',
+            options: LivePointerControl.values,
+            value: _s.livePointerControl,
+            label: (v) => v.label,
+            unavailable: (_) => _s.hasLiveKey && _s.liveScreenVideo ? null : 'Needs the live screen video.',
+            onChanged: (v) => _apply(_s.copyWith(livePointerControl: v)),
+          ),
+          keywords: 'pointer mouse keyboard click type scroll drag delegate text model gpt-live control',
+        ),
+      if (screenVideoSupported)
+        _Item(
           'Screen video bitrate',
           '',
-          detail: 'The most the live screen video may use. Higher is sharper while things move.',
+          detail: 'The most the live screen video may use. Below 1 Mbit/s clicks go wrong more often.',
           (w) => _slider(
             value: _s.screenVideoKbps / kScreenVideoKbpsStep,
             min: kMinScreenVideoKbps / kScreenVideoKbpsStep,

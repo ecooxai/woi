@@ -111,18 +111,30 @@ class LiveRtcOptions {
 /// [sdp] (the other side's answer) asking for Opus audio of up to [kbps].
 String withOpusBitrate(String sdp, int kbps) {
   final pt = RegExp(r'^a=rtpmap:(\d+) opus/48000', multiLine: true, caseSensitive: false).firstMatch(sdp)?[1];
-  if (pt == null) return sdp;
-  final rate = 'maxaveragebitrate=${kbps * 1000}';
+  return pt == null ? sdp : _withFormat(sdp, pt, 'maxaveragebitrate', kbps * 1000);
+}
+
+/// [sdp] (the other side's answer) starting the video at [kbps]. WebRTC would
+/// begin low and send a small, blurred screen for the first 10 to 40 seconds.
+String withVideoStartBitrate(String sdp, int kbps) {
+  final codecs = RegExp(r'^a=rtpmap:(\d+) (?:H264|H265|VP8|VP9|AV1)/90000', multiLine: true, caseSensitive: false);
+  for (final pt in [for (final m in codecs.allMatches(sdp)) m[1]!]) {
+    sdp = _withFormat(sdp, pt, 'x-google-start-bitrate', kbps);
+  }
+  return sdp;
+}
+
+String _withFormat(String sdp, String pt, String name, int value) {
   final fmtp = RegExp('^a=fmtp:$pt ([^\r\n]*)', multiLine: true);
   if (fmtp.hasMatch(sdp)) {
     return sdp.replaceFirstMapped(fmtp, (m) {
-      final kept = m[1]!.split(';').where((p) => p.trim().isNotEmpty && !p.trim().startsWith('maxaveragebitrate='));
-      return 'a=fmtp:$pt ${[...kept, rate].join(';')}';
+      final kept = m[1]!.split(';').where((p) => p.trim().isNotEmpty && !p.trim().startsWith('$name='));
+      return 'a=fmtp:$pt ${[...kept, '$name=$value'].join(';')}';
     });
   }
   return sdp.replaceFirstMapped(
     RegExp('^a=rtpmap:$pt [^\r\n]*(\r?\n)', multiLine: true),
-    (m) => '${m[0]}a=fmtp:$pt $rate${m[1]}',
+    (m) => '${m[0]}a=fmtp:$pt $name=$value${m[1]}',
   );
 }
 

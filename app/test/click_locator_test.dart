@@ -487,6 +487,30 @@ void main() {
     }
   });
 
+  test('positions from 0 to 1000 land on the screen without a screenshot first', () async {
+    final fp = await FakePlatform.create();
+    addTearDown(fp.dispose);
+    final env = ToolEnvironment(
+      platform: fp.services,
+      confirmations: FakeConfirmations(),
+      delegate: _NoDelegate(),
+      settings: () => const AppSettings(backendMode: BackendMode.apiKeyLive, voiceModel: 'gpt-live-1.2'),
+      onScreenshot: (s, note) async {},
+      locator: ElementLocator(FakeElements(page)),
+    );
+    final registry = ToolRegistry()..registerAll(builtinTools(env));
+    final o = await registry.dispatch(
+      'click_screen',
+      jsonEncode({'x': 250, 'y': 500, 'image_width': 1000, 'image_height': 1000}),
+    );
+    final got = ((jsonDecode(o.json) as Map)['screen_xy'] as List).cast<num>();
+    await registry.dispatch('take_screenshot', '{}');
+    final shot = env.lastScreenshot!;
+    final at = shot.toScreen(shot.width ~/ 4, shot.height ~/ 2);
+    expect((got[0] - at.x).abs(), lessThan(4));
+    expect((got[1] - at.y).abs(), lessThan(4));
+  });
+
   test('click_screen resolves target through the environment locator', () async {
     final fp = await FakePlatform.create();
     addTearDown(fp.dispose);

@@ -161,6 +161,12 @@ void main() {
     expect(keyed.copyWith(autoScreenshot: false).liveUsesApiKey, isFalse);
     expect(AppSettings.fromJson(const {}).liveScreenVideo, isTrue);
     expect(AppSettings.fromJson(const {}).screenVideoKbps, 1000);
+    expect(AppSettings.fromJson(const {}).livePointerControl, LivePointerControl.both);
+    expect((keyed.livePointerActive, noVideo.livePointerActive, live.livePointerActive), (true, false, false));
+    final alone = keyed.copyWith(livePointerControl: LivePointerControl.liveOnly);
+    expect(AppSettings.fromJson(alone.toJson()).livePointerControl, LivePointerControl.liveOnly);
+    expect(alone.sessionDiffers(keyed), isTrue);
+    expect(keyed.copyWith(livePointerControl: LivePointerControl.textModel).livePointerActive, isFalse);
     final sharper = keyed.copyWith(screenVideoKbps: 2000);
     expect(sharper.sessionDiffers(keyed), isTrue, reason: 'it is fixed when the call opens');
     expect(noVideo.copyWith(screenVideoKbps: 2000).sessionDiffers(noVideo), isFalse);
