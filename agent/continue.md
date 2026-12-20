@@ -1,37 +1,28 @@
-# WOI continuation: 0.22.16, no memory gap below a higher compaction limit (2026-12-20)
+# WOI continuation: 0.22.17, standby summarizes what the next session would miss (2026-12-20)
 
-Previous state: `agent/archive/continue-recent-conversation-20261220.md` (0.22.15: recent conversation after standby).
-Built source revision of the APK and the Linux app: a00cd11.
+Previous state: `agent/archive/continue-live-memory-gap-20261220.md` (0.22.16: no memory gap below a higher compaction limit).
+Built source revision of the APK and the Linux app: bfcb0cd.
 
 ## Done
-- A new GPT-Live call got at most 20000 characters of the text that is not summarized yet, but with a compaction limit
-  of 14000 tokens about 29000 characters can gather first. What lay between was in neither place and forgotten after
-  each standby. GPT-Live now gets up to 60000 (`kLiveRecentTextChars`), and so does its text model.
-- `THRESHOLD=` in `qa/live_command_latency.sh` sets the compaction limit of a test instance.
+- A new session starts from the summary and limited recent text: 20000 characters for gpt-realtime, 60000 for GPT-Live.
+  With a higher compaction limit more can gather, and that text was forgotten after standby. Going into standby (hands-free
+  and push-to-talk) now starts a compaction if, and only if, the next session would miss text
+  (`ContextManager.compressBeforeNewSession`). The compaction limit during a talk is unchanged.
+- It is not repeated during the retry delay after a failure or while the usage limit is active.
 
 ## Observed
-- Live, ChatGPT login, gpt-6.1-terra without reasoning, made-up conversation, fact in its first turn, temporary builds
-  that held back the compaction until the first spoken request:
-  - 24000 characters, limit 14000, one run each: old limit "I don't see a blue box", new limit right. First voice
-    2051 ms (old) and 2042 ms (new) after the speech.
-  - About 55000 characters: accepted by the server; the compaction ran during the first request and was done before the
-    question; four of four answers right. The call was not switched while the talk went on.
-  - 57000 characters plus the speaker labels went over 60000: the fact was cut off and the answers were wrong, as expected.
-- Live, API key login, released build, 28000 characters, limit 16000, two sessions: three of three answers right, first voice
-  1.2 to 1.3 s after the speech; three of three clicks hit their target, 2.5 to 3.2 s after the speech. In one session the
-  voice model said "Seventeen apples." after the click, before the question. Such a turn after a click is muted and not
-  saved (seen in the log of the second session; the first log was deleted before this was checked).
-- Not tried live: a user speaking in the very seconds the summary is written.
-- Full Dart suite, 4 shards, 416 s, CPU average 93 %, least free RAM 21 GB: 1710 passed, 16 skipped, none failed. Over five
+- Six new tests (four for the context, two for standby). The two standby tests fail without the call in `_enterStandby`.
+- Full Dart suite, 4 shards, 390 s, CPU average 95 %, least free RAM 21 GB: 1716 passed, 16 skipped, none failed. Over five
   minutes because the machine was full; nothing hung. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
-- Builds: Linux 71 s, APK 219 s (103.0 MB, versionCode 2039; 119 s last time, cause not looked into). Secret scan: only the
-  known public hits.
-- Linux app installed and restarted on the desktop. APK not tried on a phone.
-- Quality score: 8/10. The gap is reproduced and closed; few live runs, no phone.
+- Builds: Linux 64 s, APK 125 s (103.0 MB). Secret scan: only the known public hits.
+- Linux app installed and restarted on the desktop, connects without errors. APK (versionCode 2040) not tried on a phone.
+- No live run of this change: checked with simulated sessions only.
+- Quality score: 8/10. Small change, covered by tests; not seen against the real server, no phone.
 
 ## Outstanding
-- gpt-realtime still gets 20000 characters at most (its instructions are limited to 16384 tokens); with a compaction limit
-  well above 10000 it can still forget what lies between. GPT-Live has the same gap only beyond 60000 characters.
+- Not covered: a session that ends without standby (app restart, reconnect after a lost connection), and waking up before the
+  summary is written. That new session still gets the limited recent text; the summary follows when it is done.
+- The newest turns stay out of a summary; if they alone are longer than the limits above, the rest of them is left out.
 - After a compaction the model inside a GPT-Live session keeps the memory the call was opened with until the call is
   switched, and the switch waits for 1.5 s of quiet. In a busy talk that can take long; nothing said in the call is lost.
 - Each new call, and each request to the text model, can carry up to about 15000 tokens of recent text.
