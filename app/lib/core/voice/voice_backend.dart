@@ -39,6 +39,7 @@ class SessionConfig {
     this.credentials,
     this.priorContext,
     this.recentContext,
+    this.currentContext,
     this.retainedUserAudio,
     this.environment,
     this.pinnedNote,
@@ -59,6 +60,10 @@ class SessionConfig {
   /// conversation). Backends that cannot replay items (gpt-live) put it in
   /// the startup instructions.
   final String? recentContext;
+
+  /// [priorContext] and [recentContext] as they are now, for a backend that
+  /// reconnects by itself during a session.
+  final ({String? summary, String? recent}) Function()? currentContext;
 
   /// Snapshot of the five retained user recordings, read lazily on direct
   /// Realtime (re)connect. Text-only backends use [recentContext] transcripts.

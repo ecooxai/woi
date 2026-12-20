@@ -168,6 +168,13 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
   final Set<String> _replayedAudioIds = {};
   String? _summary;
   String? _summaryItemId;
+
+  /// Recent conversation from before this connection that no summary covers,
+  /// one line per message. It shares the item [_summaryItemId].
+  String? _earlier;
+
+  /// The uncompacted conversation given with the last [applySummary].
+  Set<String>? _uncompacted;
   String? _pendingSummary;
   Completer<ContextApplyResult>? _pendingSummaryDone;
   bool _applyingSummary = false;
@@ -244,12 +251,10 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
     final c = config.credentials;
     final exp = c?.expiresAt;
     final fresh = c != null && (exp == null || exp.difference(DateTime.now()) > const Duration(minutes: 2));
-    final initial = [
-      if (_summary != null) _summaryText(_summary!),
-      if (config.recentContext?.trim().isNotEmpty ?? false)
-        'Recent conversation (continue naturally):\n${config.recentContext!.trim()}',
-    ].join('\n\n');
-    await _open(initialContext: initial.isEmpty ? null : initial, credentials: fresh ? c : null);
+    _earlier = _textOrNull(config.recentContext);
+    _uncompacted = null;
+    final initial = _contextText('Recent conversation (continue naturally):');
+    await _open(initialContext: initial, credentials: fresh ? c : null);
   }
 
   Map<String, Object?> sessionUpdate(SessionConfig c) => {
@@ -1289,9 +1294,16 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
   /// Text rendering of the current server conversation, used to restore
   /// context after a reconnect.
   String? _restoreContext({int fromIndex = 0, int maxChars = kRecentTextChars}) {
+    const intro = 'Most recent turns (the voice connection was re-established; continue naturally):';
+    final current = _config?.currentContext?.call();
+    if (current != null) {
+      _summary = _textOrNull(current.summary);
+      _earlier = _textOrNull(current.recent);
+      return _contextText(intro);
+    }
     final protected = _retainedAudioItemIds();
     final replayingAudio = _retainedAudioSnapshot().isNotEmpty;
-    final lines = <(String, bool)>[];
+    final lines = <(String, bool)>[for (final line in _earlier?.split('\n') ?? const <String>[]) (line, false)];
     for (var i = 0; i < _items.length; i++) {
       final it = _items[i];
       final retained = protected.contains(it.id);
@@ -1309,14 +1321,16 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
       }
       selected.add(line);
     }
-    final recent = selected.reversed.join('\n');
-    final parts = [
-      if (_summary != null) _summaryText(_summary!),
-      if (recent.isNotEmpty)
-        'Most recent turns (the voice connection was re-established; continue naturally):\n$recent',
-    ];
-    return parts.isEmpty ? null : parts.join('\n\n');
+    _earlier = _textOrNull(selected.reversed.join('\n'));
+    return _contextText(intro);
   }
+
+  static String? _textOrNull(String? s) => s == null || s.trim().isEmpty ? null : s.trim();
+
+  /// The summary and [_earlier] (after [intro]), or null without either.
+  String? _contextText(String intro) => _textOrNull(
+    [if (_summary != null) _summaryText(_summary!), if (_earlier != null) '$intro\n$_earlier'].join('\n\n'),
+  );
 
   Set<String> _retainedAudioItemIds() => {
     for (final item in _items.reversed.where((item) => item.isUserAudio).take(kRetainedUserAudioMessages)) item.id,
@@ -1340,6 +1354,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
   Future<ContextApplyResult> applySummary(String summary, {String? recentTurns}) {
     if (_closed) return Future.value(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'closed'));
     _pendingSummary = summary;
+    if (recentTurns != null) _uncompacted = recentTurns.split('\n').toSet();
     final c = _pendingSummaryDone ??= Completer<ContextApplyResult>();
     // Defer to the next idle moment (between responses).
     scheduleMicrotask(_maybeApplySummary);
@@ -1434,6 +1449,12 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
             _items[i].id,
       ];
       final newId = _newItemId('ctx');
+      // The old item also holds the conversation from before this connection:
+      // what the summary does not cover stays in the new one.
+      final uncompacted = _uncompacted;
+      final earlier = uncompacted == null
+          ? _earlier
+          : _textOrNull(_earlier?.split('\n').where(uncompacted.contains).join('\n'));
       final added = _waitFor(
         (e) =>
             (e['type'] == 'conversation.item.added' || e['type'] == 'conversation.item.created') &&
@@ -1448,7 +1469,10 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
       _send({
         'type': 'conversation.item.create',
         'previous_item_id': prevId,
-        'item': _systemItem(newId, _summaryText(summary)),
+        'item': _systemItem(
+          newId,
+          [_summaryText(summary), if (earlier != null) 'Conversation after that:\n$earlier'].join('\n\n'),
+        ),
       });
       try {
         await added;
@@ -1460,6 +1484,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
       // instead of adding a second one.
       final oldSummaryId = _summaryItemId;
       _summary = summary;
+      _earlier = earlier;
       _summaryItemId = newId;
       if (oldSummaryId != null && !toDelete.contains(oldSummaryId) && _itemById(oldSummaryId) != null) {
         toDelete.add(oldSummaryId);
