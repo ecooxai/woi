@@ -1,30 +1,35 @@
-# WOI continuation: 0.22.14, compaction while talking (2026-12-20)
+# WOI continuation: 0.22.15, Woi remembers the recent conversation (2026-12-20)
 
-Previous state: `agent/archive/continue-pointer-text-model-20261220.md` (0.22.13: text model for pointer actions,
-request times, screenshot quality, faster builds). Built source revision of the APK and the Linux app: 0f37a68.
+Previous state: `agent/archive/continue-compaction-while-talking-20261220.md` (0.22.14: compaction while talking).
+Built source revision of the APK and the Linux app: 2b648b3.
 
 ## Done
-- Context compaction threw away a finished summary whenever the user had spoken meanwhile, because the window of five
-  kept recordings had moved. After three summaries it reported "conversation kept changing" and waited 10 s. Seen twice
-  in 6 h of real use; a later compaction went through each time.
-- Now only changes to the summarized messages count. A recording released meanwhile stays in context until the next
-  compaction. The log says how many messages changed if a summary has to be repeated.
+- A new voice session (one after every standby) got only 4000 characters of the text that is not summarized yet; the
+  rest was in neither place. Now up to 20000 (`kRecentTextChars`), also for gpt-realtime (was 8000).
+- The text model behind GPT-Live got only the summary, never the recent conversation, so a question about something
+  said earlier was answered with "I don't see that". It now gets the recent text too, marked as already dealt with:
+  read at each request where the app calls the model, fixed at the session start where OpenAI runs it (API key).
+  The direct pointer path still gets neither.
+- The voice model is told to answer from the conversation itself, without the text model.
+- `qa/seed_conversation.py` and `QA_SEED` start a test instance in a made-up conversation.
 
 ## Observed
-- Full Dart suite, 4 shards, 302 s, CPU average 90 %, least free RAM 21 GB: 1705 passed, 16 skipped, none failed.
-  Analyze clean. No Kotlin changes; Kotlin tests not repeated.
-- Builds: Linux 61 s, APK 209 s (103.0 MB). Secret scan: only the known public hits.
-- Linux app installed and restarted on the desktop: starts and connects. The fix itself is covered by unit tests; no
-  real compaction with the new build has been observed yet.
-- Memory of 0.22.13 after 6 h of use: own memory including swap 373 MB, 365 MB a quarter of an hour later. No sign of
-  a leak in that span; the 30 minute value was about 240 MB.
-- Delegated clicks in real use: action done after 2 to 3 s, result after 5 to 8 s, because the text model looks at a
-  screenshot afterwards. Not changed.
+- Live, made-up conversation of 15000 characters, fact in its first turn, gpt-6.1-terra without reasoning:
+  0.22.14 could not answer with the ChatGPT login; now correct with both logins. ChatGPT login: first voice 1.3 to
+  2.0 s after the speech. API key: 1.0 s, voice model alone. The text model's first event came after 0.7 to 1.1 s,
+  before 0.9 to 1.0 s: no visible slowdown, but only a few runs.
+- Finished click and typing requests in the history were not repeated (one run per login). A new click with that
+  history hit its target (one run, ChatGPT login).
+- Full Dart suite, 4 shards, 345 s, CPU average 91 %, least free RAM 23 GB: 1709 passed, 16 skipped, none failed. Over
+  five minutes because the machine was full; nothing hung. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
+- Builds: Linux 65 s, APK 119 s (103.0 MB). Secret scan: only the known public hits.
+- Linux app installed and restarted on the desktop.
 
 ## Outstanding
 - Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
-- A new call gets at most 4000 characters of recent text (`recentTurns`). A released, not yet summarized recording can
-  fall outside that limit if the newer turns are long.
+- Recent text beyond 20000 characters is still left out; compaction normally starts earlier.
+- Each request to the text model now carries up to about 5000 more tokens.
+- No real compaction with the 0.22.14 change has been observed yet.
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
   `qa/live_command_latency.sh` or with `qa/private_pw.sh`.
 - No known failing tests: a failure in the full suite is new. No GitHub release.
