@@ -144,6 +144,18 @@ void main() {
     expect(noVideo.liveUsesApiKey, isFalse);
     expect(keyed.copyWith(autoScreenshot: false).liveUsesApiKey, isFalse);
     expect(AppSettings.fromJson(const {}).liveScreenVideo, isTrue);
+    expect(AppSettings.fromJson(const {}).screenVideoKbps, 1000);
+    final sharper = keyed.copyWith(screenVideoKbps: 2000);
+    expect(sharper.sessionDiffers(keyed), isTrue, reason: 'it is fixed when the call opens');
+    expect(noVideo.copyWith(screenVideoKbps: 2000).sessionDiffers(noVideo), isFalse);
+    expect(AppSettings.fromJson(sharper.toJson()).screenVideoKbps, 2000);
+    expect(AppSettings.fromJson(const {'screenVideoKbps': 9}).screenVideoKbps, 250);
+    expect(
+      [
+        for (final k in [250, 1000, 1250, 1500]) bitrateLabel(k),
+      ],
+      ['250 kbit/s', '1 Mbit/s', '1.25 Mbit/s', '1.5 Mbit/s'],
+    );
     expect(AppSettings.fromJson(noVideo.toJson()).liveScreenVideo, isFalse);
     final older = live.copyWith(voiceModel: 'gpt-live-1.1');
     expect(older.copyWith(replyDelayMs: 3000).sessionDiffers(older), isFalse, reason: '1.1 does not use it');
@@ -225,11 +237,8 @@ void main() {
         final original = saved.copyWith(backendMode: mode);
         final restored = AppSettings.fromJson(original.toJson());
         expect(restored.toJson(), original.toJson());
-        expect(
-          restored.audioModelFamily,
-          mode == BackendMode.gptLive ? AudioModelFamily.live : AudioModelFamily.realtime,
-        );
-        expect(restored.audioModel, mode == BackendMode.gptLive ? 'saved-custom-live' : 'saved-custom-realtime');
+        expect(restored.audioModelFamily, mode.isLive ? AudioModelFamily.live : AudioModelFamily.realtime);
+        expect(restored.audioModel, mode.isLive ? 'saved-custom-live' : 'saved-custom-realtime');
         expect(restored.toJson(), isNot(contains('audioModel')));
         expect(restored.toJson(), isNot(contains('audioModelFamily')));
       }
@@ -284,15 +293,55 @@ void main() {
 
     test('API and unavailable builds explain and reject live selections', () {
       final api = saved.withAuthMode(AuthMode.apiKey);
-      expect(api.audioModelUnavailableReason(AudioModelFamily.live), contains('Codex login'));
+      for (final old in ['gpt-live-1.1', 'gpt-live-1', 'saved-custom-live']) {
+        expect(api.audioModelUnavailableReason(AudioModelFamily.live, old), contains('Codex login'), reason: old);
+      }
       expect(() => api.withAudioModel('gpt-live-1.1', family: AudioModelFamily.live), throwsArgumentError);
-      expect(saved.audioModelUnavailableReason(AudioModelFamily.live, liveAvailable: false), contains('not available'));
+      expect(
+        saved.audioModelUnavailableReason(AudioModelFamily.live, 'gpt-live-1.2', liveAvailable: false),
+        contains('not available'),
+      );
       expect(
         () => saved.withAudioModel('saved-custom-live', family: AudioModelFamily.live, liveAvailable: false),
         throwsArgumentError,
       );
-      expect(api.audioModelUnavailableReason(AudioModelFamily.realtime, liveAvailable: false), isNull);
-      expect(saved.audioModelUnavailableReason(AudioModelFamily.live), isNull);
+      expect(
+        api.audioModelUnavailableReason(AudioModelFamily.realtime, 'gpt-realtime-2.1', liveAvailable: false),
+        isNull,
+      );
+      expect(saved.audioModelUnavailableReason(AudioModelFamily.live, 'saved-custom-live'), isNull);
+    });
+
+    test('an API key opens GPT-Live 1.2 and keeps the login, model and voices', () {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = false;
+      final api = saved.withAuthMode(AuthMode.apiKey).copyWith(apiKey: 'synthetic-key');
+      expect(api.audioModelUnavailableReason(AudioModelFamily.live, 'gpt-live-1.2'), isNull);
+      final live = api.withAudioModel('gpt-live-1.2', family: AudioModelFamily.live);
+      expect(live.toJson(), {...api.toJson(), 'backendMode': 'apiKeyLive', 'voiceModel': 'gpt-live-1.2'});
+      expect(
+        (live.authMode, live.audioModelFamily, live.audioModel),
+        (AuthMode.apiKey, AudioModelFamily.live, 'gpt-live-1.2'),
+      );
+      expect((live.voiceChoices, live.activeVoice), (kVoices, 'echo'), reason: 'a key may not use the login voices');
+      expect((live.liveUsesApiKey, live.liveSeesScreenVideo), (true, false), reason: 'also on Android, without video');
+      expect(live.sessionDiffers(api), isTrue);
+      expect(() => live.withAudioModel('gpt-live-1.1', family: AudioModelFamily.live), throwsArgumentError);
+      screenVideoSupported = true;
+      expect(live.liveSeesScreenVideo, isTrue);
+      expect(live.copyWith(apiKey: '').liveSeesScreenVideo, isTrue, reason: 'OPENAI_API_KEY counts');
+      final noVideo = live.copyWith(liveScreenVideo: false);
+      expect((noVideo.liveUsesApiKey, noVideo.liveSeesScreenVideo), (true, false));
+      expect(noVideo.sessionDiffers(live), isTrue);
+      // Changing only the login keeps GPT-Live 1.2 in both directions.
+      final login = live.withAuthMode(AuthMode.codex);
+      expect(login.backendMode, BackendMode.gptLive);
+      expect(login.withAuthMode(AuthMode.apiKey).toJson(), live.toJson());
+      expect(
+        live.withAudioModel('gpt-realtime-2.1', family: AudioModelFamily.realtime).backendMode,
+        BackendMode.apiKey,
+      );
     });
 
     test('empty models and known models paired with the wrong family are rejected', () {
@@ -332,8 +381,8 @@ void main() {
       for (final mode in BackendMode.values) {
         final before = saved.copyWith(backendMode: mode);
         final edited = before.copyWith(apiKey: 'edited-api-key');
-        expect(before.sessionDiffers(edited), mode == BackendMode.apiKey, reason: mode.name);
-        expect(edited.sessionDiffers(before), mode == BackendMode.apiKey, reason: mode.name);
+        expect(before.sessionDiffers(edited), mode.authMode == AuthMode.apiKey, reason: mode.name);
+        expect(edited.sessionDiffers(before), mode.authMode == AuthMode.apiKey, reason: mode.name);
         expect(edited.apiKey, 'edited-api-key');
       }
       expect(saved.sessionDiffers(saved.withAuthMode(AuthMode.apiKey)), isTrue);

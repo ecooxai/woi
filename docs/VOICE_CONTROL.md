@@ -107,13 +107,14 @@ All via `app_control set_setting key=... value=...`.
 | AI edit apply delay | `edit_apply_delay` | ✓ |
 | Echo cancellation | `echo_cancellation` | ✓ |
 | Usage guard percent | `usage_guard` | ✓ |
-| Backend (gpt-live / Direct / API key) | `backend` (reconnects after the reply) | **added** |
+| Backend (gpt-live / Direct / API key) | `backend` `gpt_live` / `gpt_live_api_key` / `direct` / `api_key` (reconnects after the reply) | **added** |
 | Fallback to Direct at the usage limit | `fallback_to_direct` | **added** |
 | Compression model | `compression_model` | **added** |
 | Delegate model | `delegate_model` | **added** |
 | Workspace folder | `workspace` (must exist; "default" clears) | **added** |
 | Auto-screenshot | `auto_screenshot` | **added** |
 | Live screen video (GPT-Live 1.2, Linux X11, saved API key) | `live_screen_video` (from the next connection) | **added** |
+| Screen video bitrate | `screen_video_bitrate` (kbit/s, 250-4000; "1.5 Mbps" works too) | **added** |
 | Screenshot delay | `screenshot_delay` (seconds, 0-4) | **added** |
 | Camera replaces screenshot | `camera_replaces_screenshot` | **added** |
 | Thinking chime | `thinking_chime` | **added** |

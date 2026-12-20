@@ -13,6 +13,7 @@ import 'linux/linux_platform.dart';
 import 'media_grab.dart';
 import 'media_viewer.dart';
 import 'screen_capture.dart';
+import 'screen_clip_recorder.dart';
 import 'shell.dart';
 import 'python_runner.dart';
 
@@ -25,6 +26,7 @@ class PlatformServices {
     required this.paths,
     required this.audio,
     required this.screen,
+    this.screenClips,
     required this.input,
     this.clipboard = const SystemClipboardAccess(),
     this.filePicker = const NativeFilePicker(),
@@ -46,6 +48,10 @@ class PlatformServices {
   final AppPaths paths;
   final AudioIO audio;
   final ScreenCapture screen;
+
+  /// Keeps what the model saw of the screen for the chat; null where the
+  /// screen is never streamed.
+  final ScreenClipRecorder? screenClips;
   final InputControl input;
   final ClipboardAccess clipboard;
   final FilePicker filePicker;

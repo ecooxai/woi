@@ -1,40 +1,33 @@
-# WOI continuation: 0.22.9, GPT-Live 1.2 sees the desktop as video (2026-12-19)
+# WOI continuation: 0.22.10, GPT-Live with a key as login, video bitrate, video per turn (2026-12-19)
 
-Previous state: `agent/archive/continue-wake-and-times-20261219.md`. Built source revision: 6c86698.
+Previous state: `agent/archive/continue-live-desktop-video-20261219.md`. Built source revision: 85fb2bd.
 
 ## Done
-- GPT-Live 1.2 on Linux X11 with a saved API key: the session is billed to the key and gets the desktop as live video
-  (720p, 8 fps, at most 500 kbit/s). Setting "live screen video" (`live_screen_video`), on by default. A refused key
-  falls back to the ChatGPT login without video. Android, Wayland and the login keep screenshots.
-- Such a session speaks with the Direct voice (`voice`): the key gets HTTP 403 for the ChatGPT voices.
-- The text model inside a GPT-Live session is the user's `delegateModel` (gpt-6-luna). gpt-6-astra is no longer used.
-- Every click, move, drag and scroll point names the width of the image it was read from (`image_width`) and is scaled
-  to the screenshot. "Centre" in screenshot pixels under a video width is taken as the centre.
-- A request that GPT-Live delegates twice clicks once. The newest request is acted on, not an interrupted question.
-- Speech eagerness was already "high" for a reply delay of 0 ms; the server confirms it.
+- With "API key" as the login, the GPT-Live models that take video (1.2 and later) can be chosen. Older ones are greyed
+  out: they need the ChatGPT login. Choosing one sets `backendMode` to `apiKeyLive`.
+- The live screen video may use 1 Mbit/s (was 500 kbit/s). Setting "Screen video bitrate", 250 kbit/s to 4 Mbit/s;
+  by voice `screen_video_bitrate`. A change reconnects the session when video is in use.
+- Each user message of a session with video shows the screen video of that turn; a click plays it. It is a local
+  recording (ffmpeg x11grab, same size, rate and limit) made next to the stream, not the stream itself: WebRTC starts
+  smaller (576x360) and grows. Files: `videos/` in the data folder, removed with the conversation, at most 2 minutes
+  per turn. Linux X11 only; needs ffmpeg. Code: `turn_screen_clips.dart`, `linux_screen_clip_recorder.dart`.
 
 ## Observed
-- Sight test, card with a number: API key 5 of 6 readings right at 720p, 6 and 8 fps; ChatGPT login 0 of 6.
-  Small text (18 px on a 1080p screen) 0 of 4: not readable.
-- End of speech to first sound, median of 5, in ms (`qa/live_reply_latency.py`): Direct login 739, Direct key 810 and
-  1137; GPT-Live key 1042 and 1162, with video 1340 and 1377; GPT-Live login 1580 and 1620.
-- The app on a nested display, 6c86698, two runs of 4 clicks and 4 questions: 8 of 8 clicks on the spot, once each;
-  8 of 8 answers voiced 1143-1414 ms after speech. Clicks done 2.1-3.4 s after speech, one 7.3 s (GPT-Live delegated
-  late). "Got it." is still said before some clicks.
-- The same trial with e04a6da: 7 clicks, one at 711,444 instead of 640,400; one request got an answer, no click.
-- `qa/click_scale_choice.py`: pixels plus image_width 24 of 24 on the button, thousandths of the image 12 of 24.
-- App in the trial: CPU average 53-59 % of one core, peak 157 %; RAM peak 385 MB. Video starts at 576x360 and reaches
-  1152x720 within about 40 s.
-- Analyze clean. Full Dart suite at 6c86698 in 4 shards: 317 s (over five minutes, machine shared), CPU average 88 %,
-  least free RAM 18 GB; 1653 passed, 16 skipped, 9 failed: the 8 known ones and an Agents panel test that allowed only
-  400 ms for real disk reads. Its limit was raised; the file then passed (12 tests).
-- All 50 Kotlin tests pass; `--rerun` is needed, or Gradle reports old results as a success.
-- Linux build 138 s. APK build 322 s (machine shared), CPU average 49 %, least free RAM 20 GB; 0.22.9 (2032), signature
-  checked. Secret scan: only the known strings in libffmpeg and the bundled codex, identical to 0.22.8.
+- Real run on a nested display, key as the only login (85fb2bd, one click and one question): GPT-Live 1.2 connected with
+  video; click on the spot 2.5 s after speech; answer voiced 1.3 s after speech. Both messages got their clip
+  (1152x720, 8 fps, 6.9 and 5.7 s, 18 and 10 KB for a still card). App CPU average 57 %, RAM peak 344 MB.
+- Recording the user's desktop size costs about 22 % of one core during a turn and 175 KB per 8 s.
+- Analyze clean. Full Dart suite in 4 shards: 476 s (317 s for 0.22.9; a Linux build ran alongside for the first
+  seconds and a Windows VM used most of a core), CPU average 94 %, least free RAM 19 GB; 1670 passed, 16 skipped,
+  8 failed, all known.
+- Linux build 127 s. APK build 504 s and the Kotlin run 154 s (machine shared), CPU average 63 %, least free RAM 21 GB;
+  0.22.10 (2033), signature checked. All 50 Kotlin tests pass.
+- Secret scan of the Linux bundle: only the known strings in the bundled codex, identical to the installed one.
 
 ## Outstanding
-- The user's app is in Direct mode: the video is used only after switching to GPT-Live. The setting was not changed.
-- Not tested: the user's real desktop and microphone with video, a real phone, history renewal live at 100 items.
+- Not tested: the user's real desktop and microphone with video, a real phone, 4 Mbit/s live, history renewal live at
+  100 items.
+- Clips have no total size limit; a busy screen at 1 Mbit/s makes up to 7.5 MB per minute of turns.
 - Under Responses delegation up to eight sampled frames go to the text model; there is no switch for it.
 - The user's standby of 15 s makes most GPT-Live turns wake a sleeping call first (about 2 s to connect).
 - Idea: Woi acting on the transcript itself for simple clicks. The Android launcher icon is still Flutter's default.

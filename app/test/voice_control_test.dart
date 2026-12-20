@@ -147,6 +147,11 @@ void main() {
     expect(c.settings.autoScreenshot, isFalse);
     expect(await set('live_screen_video', 'off'), 'live screen video off');
     expect(c.settings.liveScreenVideo, isFalse);
+    expect(await set('screen_video_bitrate', '2 Mbps'), 'screen video bitrate 2 Mbit/s');
+    expect(c.settings.screenVideoKbps, 2000);
+    expect(await set('screen_video_bitrate', '500k'), 'screen video bitrate 500 kbit/s');
+    expect(await set('screen_video_bitrate', '1'), 'screen video bitrate 1 Mbit/s');
+    expect(c.settings.screenVideoKbps, 1000);
     expect(await set('screenshot_delay', '1.5'), 'screenshot delay 1.5 s');
     expect(c.settings.screenshotDelayMs, 1500);
     expect(await set('reply_delay', '2.5 seconds'), 'reply delay 2.5 s');

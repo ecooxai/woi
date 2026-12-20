@@ -26,6 +26,7 @@ class _Rig {
     this.model = 'gpt-live-1.2',
     this.toolResult,
     this.key,
+    this.keyLogin = false,
     bool captures = true,
     bool toChat = false,
     Duration look = const Duration(milliseconds: 20),
@@ -38,7 +39,9 @@ class _Rig {
         screens.add(t);
         return t;
       },
-      sessionCredentials: key == null ? null : () async => Credentials(mode: AuthMode.apiKey, bearerToken: key!),
+      sessionCredentials: key == null || keyLogin
+          ? null
+          : () async => Credentials(mode: AuthMode.apiKey, bearerToken: key!),
       sessionModel: 'gpt-6-sol',
       sideband: server.connect,
       createCall: server.createCall,
@@ -63,6 +66,9 @@ class _Rig {
 
   /// API key for the session; also gives it a transport with screen video.
   final String? key;
+
+  /// The key is the user's only login.
+  final bool keyLogin;
   final screens = <FakeVideoTransport>[];
   final Future<String>? Function(String name)? toolResult;
   final server = FakeLiveServer();
@@ -80,7 +86,7 @@ class _Rig {
       voice: 'cove',
       instructions: 'Be brief.',
       tools: [_spec('click_screen'), _spec('take_screenshot'), _spec('control_pointer')],
-      credentials: _credentials,
+      credentials: keyLogin ? Credentials(mode: AuthMode.apiKey, bearerToken: key!) : _credentials,
       phone: false,
     ),
   );
@@ -203,6 +209,7 @@ void main() {
     final click = (responses['tools'] as List).first as Map;
     expect((click['parameters'] as Map)['required'], contains('image_width'));
     expect(rig.screens.single.shares, [true]);
+    expect(rig.backend.sendsScreenVideo, isTrue);
     // Exact points still come from the app's full-size screenshot.
     rig.picture(1);
     expect(rig.pictures, hasLength(1));
@@ -225,6 +232,7 @@ void main() {
       expect((body['session']! as Map)['speech_eagerness'], 'high');
       expect(((body['session']! as Map)['audio'] as Map)['output'], {'voice': 'cove'});
       expect(rig.screens.single.shares.last, isFalse);
+      expect(rig.backend.sendsScreenVideo, isFalse);
       final error = rig.events.whereType<BackendError>().single;
       expect((error.code, error.fatal), ('live_key_refused', false));
       expect(error.message, isNot(contains('synthetic')));
@@ -237,6 +245,31 @@ void main() {
       await again.dispose();
     });
   }
+
+  test('signed in with only an API key, 1.2 opens on the public API', () async {
+    final rig = _Rig(key: 'synthetic-key-only', keyLogin: true);
+    await rig.connect();
+    final (uri, headers, body) = rig.server.calls.single;
+    expect((uri.host, headers['Authorization']), ('api.openai.com', 'Bearer synthetic-key-only'));
+    expect(headers.keys.map((k) => k.toLowerCase()), isNot(contains('chatgpt-account-id')));
+    expect(((body['session']! as Map)['audio'] as Map)['output'], {'voice': 'marin'});
+    expect(rig.screens.single.shares, [true]);
+    await rig.dispose();
+  });
+
+  test('a refused only key is an error each time, never the login', () async {
+    for (var i = 0; i < 2; i++) {
+      final rig = _Rig(key: 'synthetic-key-only-2', keyLogin: true);
+      rig.server.refuseStatus = (_) => 401;
+      await expectLater(rig.connect(), throwsA(isA<LiveCallException>()));
+      expect(rig.server.calls.single.$1.host, 'api.openai.com');
+      await rig.dispose();
+    }
+    final older = _Rig(model: 'gpt-live-1.1', key: 'synthetic-key-only-3', keyLogin: true);
+    await expectLater(older.connect(), throwsStateError);
+    expect(older.server.calls, isEmpty);
+    await older.dispose();
+  });
 
   test('a server fault on the key is reported, not billed to the login', () async {
     final rig = _Rig(key: 'synthetic-key-b');

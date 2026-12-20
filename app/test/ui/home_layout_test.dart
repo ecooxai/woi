@@ -1013,8 +1013,20 @@ void main() {
       expect(find.byKey(const ValueKey('setting-api-key')), findsOneWidget);
       final live = find.byKey(const ValueKey('radio-audio-model-gpt-live-1.2'));
       await _showInSettings(t, live);
-      expect(t.widget<InkWell>(live).onTap, isNull);
-      expect(find.text('API uses realtime audio models. gpt-live requires Codex login.'), findsWidgets);
+      expect(t.widget<InkWell>(live).onTap, isNotNull);
+      await _tapInSettings(t, live);
+      expect(env.c.settings.backendMode, BackendMode.apiKeyLive);
+      expect((env.c.settings.voiceModel, env.c.settings.realtimeModel), ('gpt-live-1.2', 'custom-realtime-id'));
+      expect((env.c.settings.voice, env.c.settings.liveVoice), ('echo', 'maple'));
+      expect(find.byKey(const ValueKey('setting-api-key')), findsOneWidget);
+      final newer = find.byKey(const ValueKey('select-audio-model'));
+      await _showInSettings(t, newer);
+      for (final item in t.widget<DropdownButton<(AudioModelFamily, String)>>(newer).items!) {
+        final (family, id) = item.value!;
+        expect(item.enabled, family == AudioModelFamily.realtime || liveModelSeesVideo(id), reason: id);
+      }
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(backendMode: BackendMode.apiKey)));
+      await _settle(t);
 
       await _tapInSettings(t, find.byKey(const ValueKey('radio-backend-codex')));
       expect(env.c.settings.backendMode, BackendMode.direct);
@@ -1053,6 +1065,36 @@ void main() {
       expect(env.c.settings.liveVoice, 'cove');
       final saved = await t.runAsync(() => SettingsStore(env.fp.services.paths.settingsFile).load());
       expect(saved!.toJson(), env.c.settings.toJson());
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
+    testWidgets('the screen video bitrate is set with a slider, off without a key', (t) async {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = true;
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(
+          backendMode: BackendMode.apiKeyLive,
+          voiceModel: 'gpt-live-1.2',
+          apiKey: 'qa-only-key',
+          micMode: MicMode.muted,
+        ),
+      );
+      await pumpSettings(t, env, const Size(400, 800));
+      await search(t, 'bitrate');
+      final slider = find.byType(Slider);
+      expect(slider, findsOneWidget);
+      expect(find.text('1 Mbit/s'), findsOneWidget);
+      t.widget<Slider>(slider).onChangeEnd!(8);
+      await _settle(t);
+      expect(env.c.settings.screenVideoKbps, 2000);
+      expect(find.text('2 Mbit/s'), findsOneWidget);
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
+      await _settle(t);
+      expect(t.widget<Slider>(slider).onChanged, isNull);
       expect(t.takeException(), isNull);
       await env.stop(t);
     });

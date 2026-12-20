@@ -365,7 +365,7 @@ class _SettingsViewState extends State<SettingsView> {
       _Item(
         'Reply delay',
         '',
-        detail: _s.backendMode == BackendMode.gptLive
+        detail: _s.backendMode.isLive
             ? 'GPT-Live 1.2 picks the moment itself: 0 replies as early as it can, up to 1.5 s is normal, '
                   'longer lets you pause. Earlier versions ignore this.'
             : 'Silence to wait for after you stop speaking. At 0 a short pause can end your turn.',
@@ -424,15 +424,34 @@ class _SettingsViewState extends State<SettingsView> {
         _Item(
           'Live screen video',
           '',
-          detail: _s.apiKey.trim().isEmpty
+          detail: !_s.hasLiveKey
               ? 'GPT-Live 1.2 sees your screen as video and replies sooner. Needs an API key (Backend: API).'
               : 'GPT-Live 1.2 sees your screen as video and replies sooner. Uses your API key, about \$0.07 a minute.',
           (w) => _switch(
             w,
-            _s.liveScreenVideo && _s.apiKey.trim().isNotEmpty,
-            _s.apiKey.trim().isEmpty ? null : (v) => _apply(_s.copyWith(liveScreenVideo: v)),
+            _s.liveScreenVideo && _s.hasLiveKey,
+            !_s.hasLiveKey ? null : (v) => _apply(_s.copyWith(liveScreenVideo: v)),
           ),
           keywords: 'desktop stream video share gpt-live api key fast',
+        ),
+      if (screenVideoSupported)
+        _Item(
+          'Screen video bitrate',
+          '',
+          detail: 'The most the live screen video may use. Higher is sharper while things move.',
+          (w) => _slider(
+            value: _s.screenVideoKbps / kScreenVideoKbpsStep,
+            min: kMinScreenVideoKbps / kScreenVideoKbpsStep,
+            max: kMaxScreenVideoKbps / kScreenVideoKbpsStep,
+            divisions: (kMaxScreenVideoKbps - kMinScreenVideoKbps) ~/ kScreenVideoKbpsStep,
+            label: bitrateLabel(_s.screenVideoKbps),
+            semantic: 'Screen video bitrate',
+            onChanged: _s.liveScreenVideo && _s.hasLiveKey
+                ? (v) => _preview(_s.copyWith(screenVideoKbps: (v * kScreenVideoKbpsStep).round()))
+                : null,
+            onChangeEnd: (v) => _apply(_s.copyWith(screenVideoKbps: (v * kScreenVideoKbpsStep).round())),
+          ),
+          keywords: 'desktop stream video quality mbps kbps bandwidth gpt-live',
         ),
       _Item(
         'Confirm shell commands',
@@ -1310,7 +1329,7 @@ class _SettingsViewState extends State<SettingsView> {
       for (final v in {...c.models.live, _s.voiceModel}) (AudioModelFamily.live, v),
     }.where((v) => !quick.contains(v)).toList();
     String? unavailable((AudioModelFamily, String) v) =>
-        _s.audioModelUnavailableReason(v.$1, liveAvailable: GptLiveHook.isRegistered);
+        _s.audioModelUnavailableReason(v.$1, v.$2, liveAvailable: GptLiveHook.isRegistered);
     void select((AudioModelFamily, String) v) {
       try {
         _apply(_s.withAudioModel(v.$2, family: v.$1, liveAvailable: GptLiveHook.isRegistered));
@@ -1319,7 +1338,7 @@ class _SettingsViewState extends State<SettingsView> {
       }
     }
 
-    final liveReason = _s.audioModelUnavailableReason(AudioModelFamily.live, liveAvailable: GptLiveHook.isRegistered);
+    final liveReason = unavailable(quick.last);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

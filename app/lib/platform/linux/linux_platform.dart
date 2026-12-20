@@ -15,6 +15,7 @@ import 'linux_input_control.dart';
 import 'linux_media_grab.dart';
 import 'linux_media_viewer.dart';
 import 'linux_screen_capture.dart';
+import 'linux_screen_clip_recorder.dart';
 import 'linux_shell.dart';
 
 AppPaths linuxAppPaths() {
@@ -33,6 +34,7 @@ PlatformServices createLinuxPlatform({bool secondaryWindows = true}) {
     audio: LinuxAudioIO(),
     clipboard: const LinuxClipboardAccess(),
     screen: LinuxScreenCapture(),
+    screenClips: const LinuxScreenClipRecorder(),
     input: LinuxInputControl(control: ControlGuard(ControlFeedback.linux())),
     shell: LinuxShell(defaultWorkingDirectory: paths.homeDir),
     files: LocalFiles(

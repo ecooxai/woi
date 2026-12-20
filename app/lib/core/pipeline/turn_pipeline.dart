@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../platform/audio_io.dart';
 import '../../platform/screen_capture.dart';
+import '../../platform/screen_clip_recorder.dart';
 import '../../tools/tool_registry.dart';
 import '../audio/earcon.dart';
 import '../audio/stop_word_spotter.dart';
@@ -31,6 +32,7 @@ import 'echo_guard.dart';
 import 'echo_transcript.dart';
 import 'live_replay_pump.dart';
 import 'pre_connect_buffer.dart';
+import 'turn_screen_clips.dart';
 import 'vad.dart';
 
 enum SessionStatus { disconnected, connecting, connected, error }
@@ -191,15 +193,39 @@ class TurnPipeline extends ChangeNotifier {
     this.localCommand,
     this.onSelfTalk,
     this.stopWordSpotter,
+    ScreenClipRecorder? screenClips,
+    int Function()? screenVideoKbps,
     @visibleForTesting EchoGuard? echoGuard,
   }) : _conv = conversation,
        _guard = echoGuard ?? EchoGuard() {
     context.attach(conversation);
+    if (screenClips != null) {
+      _clips = TurnScreenClips(
+        recorder: screenClips,
+        store: store,
+        kbps: screenVideoKbps ?? () => kDefaultScreenVideoKbps,
+        sending: () => switch (_backend) {
+          final ScreenVideoBackend b => b.sendsScreenVideo,
+          _ => false,
+        },
+        idle: () => switch (phase) {
+          AssistantPhase.offline || AssistantPhase.idle || AssistantPhase.listening => true,
+          _ => false,
+        },
+        onClip: (c) {
+          store.saveSoon(c);
+          if (identical(c, _conv)) _changed();
+        },
+      );
+    }
     _compactionSub = context.compactions.listen(_onCompacted);
     _compactionFailSub = context.compactionFailures.listen(_onCompactionFailed);
   }
 
   final VoiceBackend Function() backendFactory;
+
+  /// Null where the screen is never streamed to the model.
+  TurnScreenClips? _clips;
 
   /// Model bound to the connected session; persisted on each reply.
   String? _sessionModel;
@@ -1357,6 +1383,7 @@ class TurnPipeline extends ChangeNotifier {
   }
 
   void _resetTurnState() {
+    _clips?.end();
     _earconTimer?.cancel();
     _earconTimer = null;
     _screenshotTimer?.cancel();
@@ -1381,6 +1408,10 @@ class TurnPipeline extends ChangeNotifier {
     _dropUntil = null;
     _localVad.reset();
     _stopOut();
+  }
+
+  void _recordScreen(Message turn) {
+    if (_backend is ScreenVideoBackend) _clips?.begin(_conv, turn);
   }
 
   /// Stops playback now (and tells the echo guard nothing more is heard).
@@ -2537,6 +2568,7 @@ class TurnPipeline extends ChangeNotifier {
     _preShot = null;
     _utterancePcm.add(_preRoll.drain());
     _currentUtterance = msg;
+    _recordScreen(msg);
     if (local) _localOnsetTurns.add(msg.id);
     if (audibleTag == 'y' || audibleTag == 'p') _audibleTurns.add(msg.id);
     _turnInfo[msg.id] =
@@ -3125,6 +3157,7 @@ class TurnPipeline extends ChangeNotifier {
     _conv.touch();
     _awaitingResponse = true;
     _touchTurn();
+    _recordScreen(m);
     var lastAttachmentMessage = m;
     final cam = request.images.isEmpty && !referenceAnswer ? cameraImage?.call() : null;
     if (cam != null) attachContextImage(cam);
@@ -3777,6 +3810,7 @@ class TurnPipeline extends ChangeNotifier {
     await _compactionFailSub?.cancel();
     _leaveStandby();
     await _closeMic();
+    await _clips?.close();
     await _disconnectBackend();
     await _player?.close();
     await _earconPlayer?.close();

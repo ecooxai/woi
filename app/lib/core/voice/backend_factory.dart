@@ -71,13 +71,14 @@ BackendSelection createVoiceBackend(BackendContext ctx, {VoiceBackend Function(B
       RealtimeWsBackend(credentialsProvider: ctx.credentials, vadSilenceMs: s.replyDelayMs);
   switch (s.backendMode) {
     case BackendMode.gptLive:
+    case BackendMode.apiKeyLive:
       final live = GptLiveHook.builder;
       if (live != null) {
-        return BackendSelection(backend: live(ctx), mode: BackendMode.gptLive, model: s.voiceModel);
+        return BackendSelection(backend: live(ctx), mode: s.backendMode, model: s.voiceModel);
       }
       return BackendSelection(
         backend: realtime(),
-        mode: BackendMode.direct,
+        mode: BackendMode.of(s.authMode, AudioModelFamily.realtime),
         model: s.realtimeModel,
         notice:
             'gpt-live (WebRTC) is not available in this build yet; '
