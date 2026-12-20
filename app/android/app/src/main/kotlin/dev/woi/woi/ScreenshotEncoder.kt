@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  */
 object ScreenshotEncoder {
     const val DEFAULT_SCALE = 0.5
-    const val DEFAULT_QUALITY = 80
+    const val DEFAULT_QUALITY = 50
 
     private const val PREFS = "woi_screenshot"
     private const val KEY_SCALE = "scale"

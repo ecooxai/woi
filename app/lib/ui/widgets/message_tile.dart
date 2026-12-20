@@ -9,6 +9,7 @@ import '../../core/context/image_tiers.dart';
 import '../../core/models/message.dart';
 import '../../core/models/message_file_attachment.dart';
 import '../../core/responses/reasoning.dart' show modelAndLevel;
+import '../../core/responses/request_timing.dart';
 import '../../core/auth/pkce_login.dart';
 import '../../core/images/media_metadata.dart';
 import '../../core/audio/clip_loudness.dart';
@@ -24,6 +25,7 @@ import 'context_meter.dart' show formatTokens;
 import 'glass.dart';
 import 'image_viewer.dart';
 import 'low_fps.dart';
+import 'request_timings.dart';
 import 'screen_video_thumb.dart';
 import 'throttled_builder.dart';
 
@@ -120,6 +122,7 @@ Object messageRenderSignature(Message m) {
     t?.status,
     t?.resultJson,
     t?.finishedAt,
+    t?.requests.length,
     m.meta.length,
     Object.hashAll(m.meta.values),
   );
@@ -293,6 +296,7 @@ class _Bubble extends StatelessWidget {
   Widget _build(BuildContext context, bool open, VoidCallback toggle) {
     final m = message;
     final accent = isUser ? _userBubbleAccent : _assistantBubbleAccent;
+    final requests = RequestTiming.listFromJson(m.meta['requests']);
     final imageJob = m.meta['type'] == 'image_generation';
     final imageStatus = imageJob ? m.meta['status'] as String? : null;
     final generatingImage = imageStatus == 'pending';
@@ -424,6 +428,12 @@ class _Bubble extends StatelessWidget {
               color: _bubblePalette.textDim,
             ).copyWith(fontFeatures: kTabular),
           ),
+          if (requests.isNotEmpty)
+            RequestTimings(
+              key: ValueKey('message-requests-${m.id}'),
+              requests: requests,
+              color: _bubblePalette.textDim,
+            ),
         ],
       ],
     );
@@ -1673,6 +1683,12 @@ class _ToolDetails extends StatelessWidget {
         key: ValueKey('tool-times-${info.callId}'),
         style: mono(11.5, color: WoiColors.textDim),
       ),
+      if (info.requests.isNotEmpty || finished != null)
+        RequestTimings(
+          key: ValueKey('tool-requests-${info.callId}'),
+          requests: info.requests,
+          ran: finished?.difference(info.startedAt),
+        ),
       const SizedBox(height: 8),
     ];
     final err = result['error'];

@@ -37,7 +37,12 @@ class AgentPlannerRuns implements DelegationObserver {
   void toolStarted(DelegationReport report, DelegationToolRun tool) {
     final run = _runs[report];
     if (run == null || _steps.containsKey(tool)) return;
-    _steps[tool] = store.beginStep(run, tool.name, tool.argsJson);
+    _steps[tool] = store.beginStep(
+      run,
+      tool.name,
+      tool.argsJson,
+      request: tool.request?.copyWith(model: report.model, effort: report.effort),
+    );
     _pending[report]!.add(tool);
     // A child already has its own execution/cancellation capability. Do not
     // claim that cancelling this planner can undo an in-flight device action.

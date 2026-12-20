@@ -4,6 +4,7 @@ import 'dart:io';
 import '../auth/auth.dart' show redactSecrets;
 import '../images/image_generation.dart';
 import '../models/message.dart';
+import '../responses/request_timing.dart';
 import '../search/web_search.dart';
 import '../storage/history_store.dart';
 
@@ -190,15 +191,19 @@ class BackgroundChatTasks {
     final watch = Stopwatch()..start();
     try {
       if (job.cancelled || !_canPost(job.conversation)) return;
-      final image = await images.generate(
-        prompt: prompt,
-        model: model,
-        quality: quality,
-        textModel: textModel,
-        outputDirectory: Directory(history.paths.imagesDir),
-        size: size,
-        outputFormat: outputFormat,
-        inputImages: inputImages,
+      final requests = <RequestTiming>[];
+      final image = await RequestTiming.collect(
+        () => images.generate(
+          prompt: prompt,
+          model: model,
+          quality: quality,
+          textModel: textModel,
+          outputDirectory: Directory(history.paths.imagesDir),
+          size: size,
+          outputFormat: outputFormat,
+          inputImages: inputImages,
+        ),
+        requests.add,
       );
       if (job.cancelled || !_canPost(job.conversation)) {
         // The user removed the chat while the request was running. Do not
@@ -218,6 +223,8 @@ class BackgroundChatTasks {
           'imageKind': 'generated',
           'duration_ms':
               image.generationDurationMs ?? watch.elapsedMilliseconds,
+          if (requests.isNotEmpty)
+            'requests': [for (final r in requests) r.toJson()],
           'requested_at': job.message.createdAt.toIso8601String(),
         },
       );
@@ -276,7 +283,11 @@ class BackgroundChatTasks {
   Future<Map<String, Object?>> searchWeb(String query) async {
     final c = _retain();
     try {
-      final result = await search.search(query);
+      final requests = <RequestTiming>[];
+      final result = await RequestTiming.collect(
+        () => search.search(query),
+        requests.add,
+      );
       if (!_canPost(c)) return result;
       // Provider citation markers are only useful with their annotation map.
       // Persist readable source links separately for the chat UI.
@@ -297,6 +308,8 @@ class BackgroundChatTasks {
             'model': result['model'],
             'reasoning': ?result['reasoning'],
             'duration_ms': result['duration_ms'],
+            if (requests.isNotEmpty)
+              'requests': [for (final r in requests) r.toJson()],
           },
         ),
       );

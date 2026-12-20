@@ -29,6 +29,17 @@ void main() {
     final alone = AppSettings.fromJson(d.copyWith(textModelEnabled: false, useLunaPointer: true).toJson());
     expect((alone.textModelEnabled, alone.delegateModel), (false, d.delegateModel));
     expect((alone.webSearchEnabled, alone.webSearchActive, alone.lunaPointerActive), (true, false, false));
+    // The pointer switch: on for realtime, off for GPT-Live, each kept apart.
+    final realtime = d.copyWith(backendMode: BackendMode.direct);
+    expect((realtime.lunaPointerActive, d.copyWith(backendMode: BackendMode.gptLive).lunaPointerActive), (true, false));
+    final live = AppSettings.fromJson(
+      realtime.copyWith(backendMode: BackendMode.apiKeyLive).withPointerAgent(true).toJson(),
+    );
+    expect((live.lunaPointerActive, live.withPointerAgent(false).useLunaPointer), (true, true));
+    expect(
+      (d.screenshotJpegQuality, AppSettings.fromJson({'screenshotJpegQuality': 1}).screenshotJpegQuality),
+      (50, 5),
+    );
     expect(d.sessionDiffers(d.copyWith(textModelEnabled: false)), isTrue);
     expect(d.imageModel, 'gpt-image-2.6-flare');
     expect(d.imageQuality, 'low');
@@ -50,12 +61,12 @@ void main() {
     expect(restored.imageFormat, 'png');
     expect(restored.useLunaPointer, isFalse);
     expect(
-      changed.copyWith(useLunaPointer: true).sessionDiffers(d),
+      changed.withPointerAgent(d.pointerAgentOn).copyWith(useLunaPointer: true).sessionDiffers(d),
       isFalse,
       reason: 'Image output choices apply to subsequent generation calls',
     );
     expect(
-      d.copyWith(useLunaPointer: false).sessionDiffers(d),
+      d.withPointerAgent(!d.pointerAgentOn).sessionDiffers(d),
       isTrue,
       reason: 'Changing the pointer agent refreshes control_pointer schema availability',
     );

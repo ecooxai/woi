@@ -103,8 +103,8 @@ model substitution. Woi keeps account credentials inside the app.
 
 The current Codex live endpoint does not accept native image input or function
 tools for `gpt-live-1.1`. Its action requests use client delegation, so the lab
-marks the direct click test unavailable for that model. Woi's existing **Luna
-pointer agent** preference remains unchanged; launching the lab does not alter
+marks the direct click test unavailable for that model. Woi's **Text model
+for pointer actions** preference remains unchanged; launching the lab does not alter
 the assistant's pointer routing.
 
 ## Images and web search
@@ -162,6 +162,17 @@ the model and thinking level selected in Settings. In a GPT-Live session it sear
 the web on OpenAI's side during the same request. The chat shows the model and its
 thinking level on each tool call from the moment it starts.
 
+**Where the time goes:** open a tool call (or an agent, a web search, a generated
+image) to see each model request behind it: how much was sent and how much of that
+was the image, how long sending took until the server had confirmed it, when the
+first reply came, the total, and how long the tool itself ran. "Ahead" marks data
+that was sent before you finished speaking. Sending time comes from the system's
+own network counters, so it is missing where there are none (through a proxy, or
+for images you generate).
+
+**Screenshot JPEG quality** (Preferences, 5–100 %, default 50 %) sets how strongly
+screenshots are compressed before they are sent to a model.
+
 ## Chat and quick keyboard input
 
 Assistant profile icons appear above their messages. User bubbles are white and
@@ -171,7 +182,7 @@ attachments.
 
 Action requests instruct the assistant to call the applicable tool first,
 before acknowledgements or explanation. Explicit pointer requests keep the
-Luna route, while clear typing and shortcut requests can dispatch directly.
+text model route, while clear typing and shortcut requests can dispatch directly.
 Completed function calls in streamed delegated responses run as soon as their
 arguments are complete, without waiting for the final response. Calls remain
 ordered, deduplicated and cancellable.
@@ -242,7 +253,7 @@ Accepted scroll actions are never blindly replayed as gestures. Results report
 the backend, completed amount, viewport, gesture coordinates, and whether a
 scroll event was observed; a completed gesture alone cannot prove page movement
 at a content boundary. Plain requests such as “scroll down two pages” dispatch
-this tool directly, with the Luna click/move setting unchanged.
+this tool directly, with the pointer setting unchanged.
 
 Computer input displays a half-transparent light-blue mouse pointer for 120 ms
 before an action and keeps the indicator visible for three seconds afterward.

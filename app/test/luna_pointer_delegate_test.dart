@@ -128,6 +128,7 @@ void main() {
     delegate = LunaPointerDelegate(
       client: client,
       model: () => 'gpt-6-luna',
+      effort: () => 'none',
       input: input,
       enabled: () => enabled,
       capture: () async {

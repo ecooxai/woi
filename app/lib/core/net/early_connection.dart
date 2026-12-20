@@ -39,6 +39,9 @@ class EarlyConnection {
   final _idle = Stopwatch();
   Future<Socket>? _socket;
 
+  /// The connection the last request got; null behind a proxy.
+  Socket? used;
+
   HttpClient client() => HttpClient()
     ..connectionTimeout = _timeout
     ..connectionFactory = (url, proxyHost, proxyPort) async => proxyHost != null
@@ -57,13 +60,13 @@ class EarlyConnection {
       _socket = null;
       try {
         final socket = await early;
-        if (_idle.elapsed < maxIdle) return socket;
+        if (_idle.elapsed < maxIdle) return used = socket;
         socket.destroy();
       } catch (_) {
         // Try once more; a second failure is the request's own.
       }
     }
-    return _open(url.host, port);
+    return used = await _open(url.host, port);
   }
 
   /// Closes the connection if no request took it.

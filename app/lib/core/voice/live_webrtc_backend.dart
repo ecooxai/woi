@@ -221,7 +221,7 @@ class LiveWebRtcBackend extends VoiceBackend
   // Do not let the generic missed-Pong watchdog retire an otherwise active
   // live call. Native event-channel loss and reply deadlines still handle loss.
   static Future<RealtimeSocket> _connectLiveSideband(Uri uri, Map<String, String> headers, EarlyConnection? early) =>
-      IoRealtimeSocket.connect(uri, headers, pingInterval: null, client: early?.client());
+      IoRealtimeSocket.connect(uri, headers, pingInterval: null, early: early);
 
   final LiveRtcTransportFactory transportFactory;
 
@@ -1798,7 +1798,15 @@ class LiveWebRtcBackend extends VoiceBackend
     final id = 'dlg_${++_toolSeq}_$callId';
     final c = Completer<String>();
     _pendingTools[id] = c;
-    _emit(ToolCall(id, name, argsJson, caller: _executor?.callerOf(callId) ?? kToolCallerApp));
+    _emit(
+      ToolCall(
+        id,
+        name,
+        argsJson,
+        caller: _executor?.callerOf(callId) ?? kToolCallerApp,
+        request: _executor?.requestOf(callId),
+      ),
+    );
     return c.future.timeout(
       const Duration(minutes: 6),
       onTimeout: () {

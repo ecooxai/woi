@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../auth/auth.dart';
 import '../models/message.dart';
+import '../responses/request_timing.dart';
 import '../responses/responses_client.dart'
     show SseParser, kCodexResponsesUrl, ResponsesClient;
 import '../util/image_mime.dart';
@@ -308,6 +310,7 @@ class ImageGenerationClient {
     final endpoint = api
         ? (edit ? apiEditsEndpoint : apiEndpoint)
         : codexEndpoint;
+    final watch = Stopwatch()..start();
     final req = await client.postUrl(endpoint);
     creds.headers().forEach(req.headers.set);
     req.headers.set(
@@ -366,10 +369,30 @@ class ImageGenerationClient {
               'stream': true,
               'store': false,
             };
+      final bytes = utf8.encode(jsonEncode(body));
       req.headers.contentType = ContentType.json;
-      req.add(utf8.encode(jsonEncode(body)));
+      req.contentLength = bytes.length;
+      req.add(bytes);
     }
+    final bytes = max(0, req.contentLength);
+    final connected = watch.elapsed;
     final response = await req.close();
+    final first = watch.elapsed;
+    void report({bool failed = false}) => RequestTiming.report(
+      RequestTiming(
+        model: api ? model : textModel,
+        connect: connected,
+        firstReply: first,
+        total: watch.elapsed,
+        bytes: bytes,
+        imageBytes: inputImages.fold(
+          0,
+          (sum, image) =>
+              sum + (api ? image.length : (image.length + 2) ~/ 3 * 4),
+        ),
+        failed: failed,
+      ),
+    );
     final quota = <String, String>{};
     response.headers.forEach((key, values) {
       if (key.startsWith('x-codex-') && key != 'x-codex-turn-state') {
@@ -385,6 +408,7 @@ class ImageGenerationClient {
     }
     if (response.statusCode != 200) {
       final error = await _readBounded(response, 64 * 1024);
+      report(failed: true);
       throw _providerError(
         utf8.decode(error, allowMalformed: true),
         creds,
@@ -394,13 +418,16 @@ class ImageGenerationClient {
     }
     if (api) {
       final raw = await _readBounded(response, maxResponseBytes);
+      report();
       return decodeImageResult(jsonDecode(utf8.decode(raw)));
     }
-    return collectCodexImage(
+    final image = await collectCodexImage(
       _limited(response, maxResponseBytes),
       model: model,
       secrets: [creds.bearerToken],
     );
+    report();
+    return image;
   }
 
   /// Images edits accepts multipart uploads; references are already validated

@@ -8,6 +8,7 @@ import '../../platform/key_chords.dart';
 import '../auth/auth.dart';
 import '../media/media_context.dart' show isMediaQuestion, mediaCaptureCommand;
 import '../notes/pinned_note.dart';
+import '../responses/request_timing.dart';
 import '../responses/responses_client.dart';
 import '../responses/reasoning.dart';
 import '../util/image_mime.dart';
@@ -17,10 +18,13 @@ import 'voice_backend.dart';
 
 /// A function call produced by the delegation model.
 class DelegationToolCall {
-  const DelegationToolCall({required this.callId, required this.name, required this.arguments});
+  const DelegationToolCall({required this.callId, required this.name, required this.arguments, this.request});
   final String callId;
   final String name;
   final String arguments;
+
+  /// The model request this call came from, up to the complete call.
+  final RequestTiming? request;
 }
 
 /// One completed model turn.
@@ -123,7 +127,9 @@ class ResponsesDelegationModel implements DelegationModel {
         parallelToolCalls: true,
         onFunctionCall: onToolCall == null
             ? null
-            : (c) => onToolCall(DelegationToolCall(callId: c.callId, name: c.name, arguments: c.arguments)),
+            : (c) => onToolCall(
+                DelegationToolCall(callId: c.callId, name: c.name, arguments: c.arguments, request: c.timing),
+              ),
       );
     } on ResponsesException catch (e) {
       throw DelegationModelException(e.message, status: e.status);
@@ -134,7 +140,8 @@ class ResponsesDelegationModel implements DelegationModel {
     return DelegationModelTurn(
       text: r.text.trim(),
       calls: [
-        for (final c in r.functionCalls) DelegationToolCall(callId: c.callId, name: c.name, arguments: c.arguments),
+        for (final c in r.functionCalls)
+          DelegationToolCall(callId: c.callId, name: c.name, arguments: c.arguments, request: r.timing),
       ],
       firstEvent: r.timeToFirstToken ?? r.timeToFirstEvent,
       usage: r.usage,
@@ -173,10 +180,13 @@ abstract class DelegationObserver {
 }
 
 class DelegationToolRun {
-  DelegationToolRun(this.name, this.argsJson, this.startedAt, {this.callId = '', this.caller});
+  DelegationToolRun(this.name, this.argsJson, this.startedAt, {this.callId = '', this.caller, this.request});
 
   /// The model that chose this call; null when the app did.
   final String? caller;
+
+  /// The model request it came from.
+  final RequestTiming? request;
   final String callId;
   final String name;
   final String argsJson;
@@ -1120,7 +1130,7 @@ class DelegationExecutor {
             if (isInput && !dispatchedInputIds.add(c.callId)) {
               throw StateError('A repeated input call was suppressed; remaining work may be incomplete.');
             }
-            await _exec(report, sw, c.name, c.arguments, c.callId, caller: report.model);
+            await _exec(report, sw, c.name, c.arguments, c.callId, caller: report.model, request: c.request);
             // A failed focus must not release already-queued typing into an
             // unknown target, even when both calls arrived in one reply.
             if (isInput && !report.tools.last.ok) failedInput = true;
@@ -1368,7 +1378,7 @@ class DelegationExecutor {
           screenChanged = false;
         }
         report.model = session.model ?? report.model;
-        await _exec(report, sw, call.name, call.arguments, call.callId, caller: report.model);
+        await _exec(report, sw, call.name, call.arguments, call.callId, caller: report.model, request: call.request);
         final result = report.tools.last;
         if (result.ok && _changesScreen(call)) {
           screenChanged = true;
@@ -1497,10 +1507,15 @@ class DelegationExecutor {
   }
 
   /// The model that chose the running call [callId]; null when the app did.
-  String? callerOf(String callId) {
+  String? callerOf(String callId) => _running(callId)?.caller;
+
+  /// The model request that led to the running call [callId].
+  RequestTiming? requestOf(String callId) => _running(callId)?.request;
+
+  DelegationToolRun? _running(String callId) {
     for (final report in _activeExecutions) {
       for (final run in report.tools) {
-        if (run.callId == callId && run.doneAt == null) return run.caller;
+        if (run.callId == callId && run.doneAt == null) return run;
       }
     }
     return null;
@@ -1513,9 +1528,10 @@ class DelegationExecutor {
     String args,
     String callId, {
     String? caller,
+    RequestTiming? request,
   }) async {
     _checkActive(report);
-    final run = DelegationToolRun(name, args, sw.elapsed, callId: callId, caller: caller);
+    final run = DelegationToolRun(name, args, sw.elapsed, callId: callId, caller: caller, request: request);
     report.tools.add(run);
     if (report._plannerObserved) observer?.toolStarted(report, run);
     try {

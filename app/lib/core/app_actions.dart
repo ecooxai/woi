@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../platform/media_viewer.dart';
+import '../platform/screen_capture.dart' show kMinScreenshotJpegQuality;
 import '../tools/note_tools.dart';
 import 'app_controller.dart';
 import 'edits/edit_review.dart';
@@ -487,6 +488,12 @@ class AppActions {
         final ms = (secs * 1000).round().clamp(0, 4000);
         next = s.copyWith(screenshotDelayMs: ms);
         done = 'screenshot delay ${(ms / 1000).toStringAsFixed(1)} s';
+      case 'screenshot_quality' || 'jpeg_quality' || 'screenshot_jpeg_quality':
+        final m = RegExp(r'\d+').firstMatch(lv);
+        if (m == null) throw AppActionError('screenshot quality needs a percentage');
+        final q = int.parse(m[0]!).clamp(kMinScreenshotJpegQuality, 100);
+        next = s.copyWith(screenshotJpegQuality: q);
+        done = 'screenshot JPEG quality $q%';
       case 'reply_delay' || 'end_of_turn_silence' || 'turn_silence':
         final m = RegExp(r'[\d.]+').firstMatch(lv);
         if (m == null) throw AppActionError('reply delay needs seconds');
@@ -561,9 +568,12 @@ class AppActions {
           done = 'text model ${s.delegateModel}';
           break;
         }
-        final known = {...kTextModels, ...const ModelCatalog().text, ...s.knownModels, s.delegateModel}
-            .where((id) => !id.contains('live') && !id.contains('realtime'))
-            .toList();
+        final known = {
+          ...kTextModels,
+          ...const ModelCatalog().text,
+          ...s.knownModels,
+          s.delegateModel,
+        }.where((id) => !id.contains('live') && !id.contains('realtime')).toList();
         final said = lv.replaceAll(RegExp(r'\s+'), '-');
         final m = known.where((id) => id == said).firstOrNull ?? known.where((id) => id.contains(said)).firstOrNull;
         if (m == null || said.length < 3) {
@@ -592,7 +602,7 @@ class AppActions {
       default:
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
-          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, reply_delay, idle_standby, '
+          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, screenshot_quality, reply_delay, idle_standby, '
           'text_model_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );

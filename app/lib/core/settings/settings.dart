@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../platform/screen_capture.dart' show kDefaultScreenshotJpegQuality, kMinScreenshotJpegQuality;
 import '../auth/auth.dart';
 import '../responses/reasoning.dart';
 
@@ -201,7 +202,7 @@ class AppSettings {
     this.liveScreenVideo = true,
     this.screenVideoKbps = kDefaultScreenVideoKbps,
     this.screenshotScale = 0.0,
-    this.screenshotJpegQuality = 80,
+    this.screenshotJpegQuality = kDefaultScreenshotJpegQuality,
     this.assistantKeepAliveSeconds = 120,
     this.confirmBeforeBash = true,
     this.runBashInTerminal = false,
@@ -317,7 +318,8 @@ class AppSettings {
   bool get _usesLiveVoice => backendMode.isLive && !liveUsesApiKey;
 
   /// Screenshots sent to the model: fraction of the screen's physical
-  /// pixels (0.25-1, never upscaled) and JPEG quality (50-100).
+  /// pixels (0.25-1, never upscaled) and JPEG quality in percent
+  /// ([kMinScreenshotJpegQuality]-100; lower means smaller and faster to send).
   final double screenshotScale;
   final int screenshotJpegQuality;
 
@@ -720,7 +722,7 @@ class AppSettings {
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),
         _ => d.screenshotScale,
       },
-      screenshotJpegQuality: i('screenshotJpegQuality', d.screenshotJpegQuality).clamp(50, 100),
+      screenshotJpegQuality: i('screenshotJpegQuality', d.screenshotJpegQuality).clamp(kMinScreenshotJpegQuality, 100),
       assistantKeepAliveSeconds: i('assistantKeepAliveSeconds', d.assistantKeepAliveSeconds).clamp(0, 600),
       confirmBeforeBash: b('confirmBeforeBash', d.confirmBeforeBash),
       runBashInTerminal: b('runBashInTerminal', d.runBashInTerminal),

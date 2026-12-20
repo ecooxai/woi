@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'early_connection.dart';
+import 'upload_meter.dart';
+
 /// Minimal text WebSocket used by the realtime backend; faked in tests.
 abstract class RealtimeSocket {
   /// Incoming text frames. Completes when the socket closes.
@@ -20,11 +23,20 @@ abstract class RealtimeSocket {
 /// Opens a [RealtimeSocket]; throws on handshake failure.
 typedef RealtimeConnector = Future<RealtimeSocket> Function(Uri uri, Map<String, String> headers);
 
+/// A [RealtimeSocket] that can tell when sent messages reached the server.
+abstract class MeasuredSocket {
+  UploadMeter? get upload;
+}
+
 /// dart:io implementation.
-class IoRealtimeSocket implements RealtimeSocket {
-  IoRealtimeSocket._(this._ws) : messages = _ws.where((m) => m is String).cast<String>().asBroadcastStream();
+class IoRealtimeSocket implements RealtimeSocket, MeasuredSocket {
+  IoRealtimeSocket._(this._ws, this.upload)
+    : messages = _ws.where((m) => m is String).cast<String>().asBroadcastStream();
 
   final WebSocket _ws;
+
+  @override
+  final UploadMeter? upload;
 
   @override
   final Stream<String> messages;
@@ -34,13 +46,19 @@ class IoRealtimeSocket implements RealtimeSocket {
     Map<String, String> headers, {
     Duration timeout = const Duration(seconds: 15),
     Duration? pingInterval = const Duration(seconds: 20),
-    HttpClient? client,
+    EarlyConnection? early,
   }) async {
     final sw = Stopwatch()..start();
-    final ws = await WebSocket.connect(uri.toString(), headers: headers, customClient: client).timeout(timeout);
+    final connection = early ?? EarlyConnection(uri);
+    final ws = await WebSocket.connect(
+      uri.toString(),
+      headers: headers,
+      customClient: connection.client(),
+    ).timeout(timeout);
     debugPrint('[realtime] connect phase: dns+tcp+tls+ws upgrade ${sw.elapsedMilliseconds} ms');
     ws.pingInterval = pingInterval;
-    return IoRealtimeSocket._(ws);
+    final socket = connection.used;
+    return IoRealtimeSocket._(ws, socket == null ? null : UploadMeter.socket(socket));
   }
 
   @override

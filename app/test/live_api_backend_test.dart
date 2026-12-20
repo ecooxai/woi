@@ -170,7 +170,10 @@ void main() {
     expect(session['instructions'], isNot(contains(kLiveScreenVideoNote)));
     expect(session['speech_eagerness'], 'high');
     expect(responses['service_tier'], 'priority');
-    expect([for (final t in responses['tools'] as List) (t as Map)['name']], ['click_screen', 'take_screenshot']);
+    expect(
+      [for (final t in responses['tools'] as List) (t as Map)['name']],
+      ['click_screen', 'take_screenshot', 'control_pointer'],
+    );
     expect(rig.socket.uri.path, endsWith('/live/sessions/rtc_test1/attach'));
     await rig.dispose();
   });
@@ -721,10 +724,10 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
 
-    test('the session model is told to act first and thinks little', () async {
+    test('the session model is told to act first and thinks as much as set for the text model', () async {
       final rig = await start();
       final responses = (((rig.server.calls.single.$3['session']! as Map)['delegation'] as Map)['responses'] as Map);
-      expect(responses['reasoning'], {'effort': 'low'});
+      expect(responses['reasoning'], {'effort': 'medium'});
       expect(responses['instructions'], contains('your first output is the tool call'));
       await rig.dispose();
     });

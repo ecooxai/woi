@@ -6,6 +6,7 @@ import '../../tools/tool_registry.dart';
 import '../auth/auth.dart' show redactSecrets;
 import '../models/message.dart' show ToolStatus;
 import '../responses/reasoning.dart';
+import '../responses/request_timing.dart';
 import '../responses/responses_client.dart';
 import '../usage/model_guard.dart' show kCheapModel;
 import 'agent_runs.dart';
@@ -149,7 +150,9 @@ class LunaToolExecutor {
       execution.started = true;
       _active++;
       unawaited(
-        _run(execution)
+        // A queued call starts when another ends: its requests are its own.
+        execution.zone
+            .run(() => _run(execution))
             .then((result) {
               if (!execution.result.isCompleted) execution.result.complete(result);
             })
@@ -161,7 +164,10 @@ class LunaToolExecutor {
     }
   }
 
-  Future<ToolOutcome> _run(_Execution execution) async {
+  Future<ToolOutcome> _run(_Execution execution) =>
+      RequestTiming.collect(() => _execute(execution), execution.run.requests.add);
+
+  Future<ToolOutcome> _execute(_Execution execution) async {
     final run = execution.run;
     store.markRunning(run);
     execution.call.onStatus?.call(ToolStatus.running);
@@ -334,11 +340,13 @@ class _Execution {
   final Map<String, Object?> arguments;
   final ToolInvocation call;
   final ToolLocalExecutor executeLocally;
+
   /// The tool asks its own model; no relay request is needed.
   final bool ownModel;
   final String signature;
   final result = Completer<ToolOutcome>();
   final cancelSignal = Completer<void>();
+  final Zone zone = Zone.current;
   ResponsesClient? client;
   bool cancelled = false;
   bool started = false;

@@ -59,7 +59,10 @@ class Screenshot {
 const kScreenshotScaleDp = 0.0;
 
 const kDefaultScreenshotScale = kScreenshotScaleDp;
-const kDefaultScreenshotJpegQuality = 80;
+const kDefaultScreenshotJpegQuality = 50;
+
+/// Lowest JPEG quality Settings offers.
+const kMinScreenshotJpegQuality = 5;
 
 /// Scale choices offered in Settings.
 const kScreenshotScales = [kScreenshotScaleDp, 0.25, 1 / 3, 0.5, 0.75, 1.0];

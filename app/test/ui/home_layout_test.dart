@@ -1051,11 +1051,12 @@ void main() {
       expect(env.c.settings.liveVoice, 'cove');
       expect(env.c.settings.voiceModel, 'gpt-live-1.2');
       expect(env.c.settings.backendMode, BackendMode.gptLive);
-      // 1.2 clicks by itself: the Luna switch is off and locked, its saved choice kept.
+      // 1.2 clicks by itself: the pointer switch starts off, the one for realtime is kept.
       final luna = find.byKey(const ValueKey('use-luna-pointer-switch'));
       await _showInSettings(t, luna);
       expect(t.widget<Switch>(luna).value, isFalse);
-      expect(t.widget<Switch>(luna).onChanged, isNull);
+      await _tapInSettings(t, luna);
+      expect(env.c.settings.livePointerAgent, isTrue);
       expect(env.c.settings.useLunaPointer, isTrue);
       await _tapInSettings(t, find.byKey(const ValueKey('radio-audio-model-gpt-realtime-2.1')));
       await _tapInSettings(t, find.byKey(const ValueKey('radio-voice-marin')));
@@ -1117,9 +1118,12 @@ void main() {
       await env.stop(t);
     });
 
-    testWidgets('image output and Luna pointer settings save cleanly at phone width', (t) async {
+    testWidgets('image output and pointer settings save cleanly at phone width', (t) async {
       final env = _Env();
-      await env.start(t, savedSettings: const AppSettings(micMode: MicMode.muted));
+      await env.start(
+        t,
+        savedSettings: const AppSettings(backendMode: BackendMode.direct, micMode: MicMode.muted),
+      );
       // Startup restores a previously muted mic unless WOI_MIC_MODE overrides it.
       final launchMicMode = env.c.settings.micMode;
       await pumpSettings(t, env, const Size(360, 740));
@@ -1135,17 +1139,17 @@ void main() {
       expect(env.c.settings.imageFormat, 'jpeg');
       await _tapInSettings(t, find.byKey(const ValueKey('radio-image-format-webp')));
       expect(env.c.settings.imageFormat, 'webp');
-      await search(t, 'Luna pointer');
+      await search(t, 'pointer actions');
       final pointer = find.byKey(const ValueKey('use-luna-pointer-switch'));
       expect(t.widget<Switch>(pointer).value, isTrue);
       await _tapInSettings(t, pointer);
-      expect(env.c.settings.useLunaPointer, isFalse);
+      expect(env.c.settings.lunaPointerActive, isFalse);
       expect(t.widget<Switch>(pointer).value, isFalse);
       final saved = await t.runAsync(() => SettingsStore(env.fp.services.paths.settingsFile).load());
       expect(saved!.imageSize, '1536x1024');
       expect(saved.imageFormat, 'webp');
       expect(saved.imageQuality, 'low');
-      expect(saved.useLunaPointer, isFalse);
+      expect(saved.lunaPointerActive, isFalse);
       expect(saved.micMode, launchMicMode, reason: 'Image/pointer edits preserve the startup mic setting');
       expect(t.takeException(), isNull);
       await env.stop(t);

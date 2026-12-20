@@ -5,6 +5,7 @@ import '../../platform/audio_io.dart';
 import '../auth/auth.dart';
 import '../context/audio_retention.dart';
 import '../context/context_manager.dart';
+import '../responses/request_timing.dart';
 
 /// Audio format used everywhere between the app and the voice backend:
 /// signed 16-bit little-endian PCM, 24 kHz, mono.
@@ -129,7 +130,7 @@ class AssistantAudioDelta extends BackendEvent {
 const kToolCallerApp = 'Woi';
 
 class ToolCall extends BackendEvent {
-  const ToolCall(this.callId, this.name, this.argsJson, {this.caller});
+  const ToolCall(this.callId, this.name, this.argsJson, {this.caller, this.request});
   final String callId;
   final String name;
   final String argsJson;
@@ -137,26 +138,42 @@ class ToolCall extends BackendEvent {
   /// Who chose this call: a model, or [kToolCallerApp]. Null means the voice
   /// model of the session.
   final String? caller;
+
+  /// The model request that led to this call, up to the complete call.
+  final RequestTiming? request;
 }
 
 /// A web search the text model runs on the server by itself: sent when it
 /// starts and again, with the same [id], when it ends.
 class HostedSearch extends BackendEvent {
-  const HostedSearch(this.id, {this.query = '', this.model, this.done = false, this.ok = true});
+  const HostedSearch(this.id, {this.query = '', this.model, this.done = false, this.ok = true, this.request});
   final String id;
   final String query;
   final String? model;
+
+  /// The model request that led to this search.
+  final RequestTiming? request;
   final bool done, ok;
 }
 
 /// The written answer of such searches with the pages it cites.
 class HostedSearchAnswer extends BackendEvent {
-  const HostedSearchAnswer(this.text, {required this.sources, this.query = '', this.model, this.duration});
+  const HostedSearchAnswer(
+    this.text, {
+    required this.sources,
+    this.query = '',
+    this.model,
+    this.duration,
+    this.request,
+  });
   final String text;
   final List<Map<String, String>> sources;
   final String query;
   final String? model;
   final Duration? duration;
+
+  /// The model request that wrote this answer, up to the complete text.
+  final RequestTiming? request;
 }
 
 class Usage extends BackendEvent {

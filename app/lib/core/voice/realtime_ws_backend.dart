@@ -17,6 +17,7 @@ import '../notes/pinned_note.dart';
 import '../util/image_mime.dart';
 import 'context_sync.dart';
 import 'pinned_context.dart';
+import 'socket_request.dart';
 import 'voice_backend.dart';
 
 class RealtimeException implements Exception {
@@ -656,7 +657,18 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
     final ws = _ws;
     if (ws == null) return;
     if (recordSent && event['type'] != 'input_audio_buffer.append') sentLog.add(event);
-    ws.send(jsonEncode(event));
+    final message = jsonEncode(event);
+    if (event['type'] == 'conversation.item.create') _nextRequest.add(message, event['item']);
+    ws.send(message);
+  }
+
+  /// What was sent since the last answer began, and the request answered now.
+  var _nextRequest = SocketRequest();
+  SocketRequest? _request;
+
+  void _beginRequest({bool early = false}) {
+    _request = _nextRequest..begin(early: early);
+    _nextRequest = SocketRequest();
   }
 
   String _newItemId(String kind) => 'woi_${kind}_${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}${_idSeq++}';
@@ -754,7 +766,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
   String? sendImage(Uint8List png, {String? note}) {
     if (!_ready) return null;
     final id = _newItemId('img');
-    _send({'type': 'conversation.item.create', 'item': _imageItem(id, png, note)});
+    _nextRequest.sending(_ws, () => _send({'type': 'conversation.item.create', 'item': _imageItem(id, png, note)}));
     _log(
       'send order: conversation.item.create input_image $id (${png.length ~/ 1024} KB) after $_audioAppends audio appends this session',
     );
@@ -839,10 +851,13 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
   void sendToolResult(String callId, String jsonOutput) {
     if (!_ready) return;
     if (_pendingCalls.remove(callId)) {
-      _send({
-        'type': 'conversation.item.create',
-        'item': {'type': 'function_call_output', 'call_id': callId, 'output': jsonOutput},
-      });
+      _nextRequest.sending(
+        _ws,
+        () => _send({
+          'type': 'conversation.item.create',
+          'item': {'type': 'function_call_output', 'call_id': callId, 'output': jsonOutput},
+        }),
+      );
     } else {
       // The call belongs to a previous socket (reconnect): its id is unknown
       // to this session, so pass the result as context instead.
@@ -933,6 +948,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
     _wantResponse = false;
     _responseRequested = true;
     _send({'type': 'response.create'});
+    _beginRequest();
   }
 
   /// Local playback stops now: forget what has not been heard, suppress the
@@ -999,6 +1015,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
   @visibleForTesting
   void handleServerEvent(Map<String, Object?> ev) {
     final type = ev['type'] as String? ?? '';
+    if (type.startsWith('response.') && type != 'response.created' && type != 'response.done') _request?.answered();
     switch (type) {
       case 'session.created':
       case 'session.updated':
@@ -1048,6 +1065,9 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
         _noteTurnEnd(ev);
         _endFlushPadding();
         _userSpeaking = false;
+        // The server answers by itself from here; a request of the app
+        // ([_maybeCreateResponse]) starts over.
+        if (_activeResponseId == null) _beginRequest(early: true);
         // Server VAD creates the response, which includes any tool output.
         if (_pendingCalls.isEmpty) _wantResponse = false;
         _emit(SpeechStopped(itemId: ev['item_id'] as String?));
@@ -1149,7 +1169,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
     _emittedCalls.add(callId);
     _callNames[callId] = name;
     _pendingCalls.add(callId);
-    _emit(ToolCall(callId, name, args ?? '{}'));
+    _emit(ToolCall(callId, name, args ?? '{}', request: _request?.timing(null)));
   }
 
   void _onResponseDone(Map<String, Object?> r) {

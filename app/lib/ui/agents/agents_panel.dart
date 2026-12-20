@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../core/agents/agent_runs.dart';
+import '../../core/responses/request_timing.dart';
 import '../theme.dart';
 import '../widgets/contextual_find.dart';
+import '../widgets/request_timings.dart';
 
 enum _RunFilter { all, active, completed, failed, cancelled }
 
@@ -364,6 +366,10 @@ class _AgentRunDetail extends StatelessWidget {
             },
             style: body(13, color: WoiColors.textDim, height: 1.5),
           ),
+        if (run.requests.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _DetailBlock(title: 'Model requests', text: requestTimingLines(run.requests).join('\n')),
+        ],
         if (run.steps.isNotEmpty) ...[
           const SizedBox(height: 22),
           Semantics(header: true, child: Text('Tool activity', style: body(15, weight: FontWeight.w600))),
@@ -411,6 +417,10 @@ class _ToolStep extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _DetailBlock(title: 'Arguments', text: step.arguments, json: true),
+          if (step.request case final RequestTiming request) ...[
+            const SizedBox(height: 12),
+            _DetailBlock(title: 'Model request', text: requestTimingLines([request]).join('\n')),
+          ],
           const SizedBox(height: 12),
           _DetailBlock(title: 'Tool result', text: step.result ?? 'No result recorded yet.', json: true),
         ],

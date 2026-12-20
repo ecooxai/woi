@@ -10,7 +10,7 @@ import 'fakes/fakes.dart';
 
 void main() {
   for (final mode in AuthMode.values) {
-    test('$mode uses exact Luna, no reasoning, one image, and pointer tools only', () async {
+    test('$mode uses the selected model and level, one image, and pointer tools only', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final url = Uri.parse('http://127.0.0.1:${server.port}/responses');
@@ -65,7 +65,6 @@ void main() {
       expect(body?['model'], 'gpt-6.1-terra');
       expect((body?['reasoning'] as Map?)?['effort'], 'low');
       expect(jsonEncode(body?['input']), contains('please press test'));
-      expect(body?['reasoning'], {'effort': 'none'});
       expect(body?['tool_choice'], 'required');
       expect(body?['parallel_tool_calls'], isFalse);
       expect(body?['store'], isFalse);
