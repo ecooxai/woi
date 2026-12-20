@@ -873,7 +873,7 @@ class TurnPipeline extends ChangeNotifier {
       // the optional onset/raw capture streams that close with the session.
       await _disconnectBackend(keepMic: true, requireClosed: true);
       // The next session starts from the summary and limited recent text.
-      if (_standby && !_disposed) unawaited(context.compressBeforeNewSession());
+      if (_standby && !_disposed) unawaited(context.compressMissedText());
       if (!_standby ||
           _disposed ||
           _suspended ||
@@ -1211,6 +1211,7 @@ class TurnPipeline extends ChangeNotifier {
         if (generation != _connectGeneration || !identical(_backend, b) || _status != SessionStatus.connected) {
           return;
         }
+        unawaited(context.compressMissedText());
         if (recoverCapture) _captureReleaseNeedsReconnect = false;
         _levelsChanged.value++;
         scheduleMicrotask(_sendQueuedTexts);

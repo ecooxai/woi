@@ -421,16 +421,16 @@ void main() {
 
     test('nothing is summarized while a new session still gets every message', () {
       fill(40);
-      expect(cm.compressBeforeNewSession(), isNull);
+      expect(cm.compressMissedText(), isNull);
       expect(compressor.calls, isEmpty);
     });
 
     test('text a new session would miss goes into the summary, once', () async {
       fill(100);
       expect(cm.recentTurns(), isNot(contains('question 0 ')));
-      final run = cm.compressBeforeNewSession();
+      final run = cm.compressMissedText();
       expect(run, isNotNull);
-      expect(cm.compressBeforeNewSession(), isNull, reason: 'one is running');
+      expect(cm.compressMissedText(), isNull, reason: 'one is running');
       await run;
       expect(compressor.calls.single.first.text, startsWith('question 0 '));
       expect(conv.summary, isNotEmpty);
@@ -438,16 +438,16 @@ void main() {
       for (final m in conv.messages.where((m) => !m.compacted && m.kind != MessageKind.system)) {
         expect(recent, contains(m.text.trim()));
       }
-      expect(cm.compressBeforeNewSession(), isNull);
+      expect(cm.compressMissedText(), isNull);
       expect(compressor.calls, hasLength(1));
     });
 
     test('GPT-Live only needs it beyond its larger share', () async {
       cm.configure(accounting: ContextAccounting.textEstimate, overheadTokens: 5000);
       fill(100);
-      expect(cm.compressBeforeNewSession(), isNull);
+      expect(cm.compressMissedText(), isNull);
       fill(200);
-      await cm.compressBeforeNewSession();
+      await cm.compressMissedText();
       expect(compressor.calls, hasLength(1));
     });
 
@@ -459,12 +459,12 @@ void main() {
       final prev = debugPrint;
       debugPrint = (String? m, {int? wrapWidth}) {};
       try {
-        await cm.compressBeforeNewSession();
+        await cm.compressMissedText();
       } finally {
         debugPrint = prev;
       }
       expect(cm.usageLimit, isNotNull);
-      expect(cm.compressBeforeNewSession(), isNull);
+      expect(cm.compressMissedText(), isNull);
     });
   });
 
