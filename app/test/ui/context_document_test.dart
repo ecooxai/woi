@@ -40,10 +40,13 @@ class _Playback implements ClipPlayback {
 class _Audio implements AudioIO {
   final playback = _Playback();
   String? played;
-  bool fail = false;
+  bool fail = false, failed = false;
   @override
   Future<ClipPlayback> playFile(String path) async {
-    if (fail) throw StateError('Recording unavailable');
+    if (fail) {
+      failed = true;
+      throw StateError('Recording unavailable');
+    }
     played = path;
     return playback;
   }
@@ -318,7 +321,10 @@ void main() {
     expect(find.byType(AudioClipButton).hitTestable(), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(find.byType(AudioClipButton));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // The clip is read from the disk first: wait for the attempt to play it.
+      for (var attempt = 0; attempt < 500 && !audio.failed; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
     });
     await tester.pumpAndSettle();
     expect(find.textContaining('Cannot play audio:'), findsOneWidget);

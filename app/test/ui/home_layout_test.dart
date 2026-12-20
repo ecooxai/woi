@@ -647,7 +647,7 @@ void main() {
       expect(find.text('Woi'), findsNothing);
       // Wide: no Chat tab (the chat is docked on the right).
       final xs = [
-        for (final v in HomeView.values)
+        for (final v in kHomeTabs.keys)
           if (v != HomeView.chat) t.getTopLeft(find.byKey(ValueKey('view-${v.name}'))).dx,
       ];
       expect(xs.first, lessThan(24));
@@ -745,7 +745,9 @@ void main() {
         expect(_err(t.takeException()), isNull);
         final strip = find.byType(HomeTabs);
         expect(t.getTopLeft(strip).dx, lessThan(8));
-        expect(t.getTopRight(strip).dx, lessThanOrEqualTo(size.width - kTouchTarget));
+        // Six touch-size tabs are wider than 360: the strip scrolls next to the search button.
+        final view = find.ancestor(of: strip, matching: find.byType(Scrollable)).first;
+        expect(t.getTopRight(view).dx, lessThanOrEqualTo(size.width - kTouchTarget));
         // Actions stay together; status may wrap above on the narrowest phones.
         final status = find.byKey(const ValueKey('voice-status-button'));
         final mic = find.byKey(const ValueKey('mic-button'));

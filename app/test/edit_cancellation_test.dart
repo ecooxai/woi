@@ -68,6 +68,7 @@ void main() {
         editApplyDelay: kRequireApproval,
         idleStandbySeconds: 0,
         micMode: MicMode.muted,
+        textModelEnabled: false, // no login: the edits run here, not through the relay model
       ),
     );
     executor = DelegationExecutor(

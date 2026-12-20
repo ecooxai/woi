@@ -45,6 +45,8 @@ void main() {
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 50));
 
   test('note_control new with a title creates and names the note', () async {
+    // No login: the edit runs here, not through the relay model.
+    await c.updateSettings(c.settings.copyWith(textModelEnabled: false));
     c.pipeline.sendText('hello');
     final before = c.pipeline.conversation.id;
     final r = await tool('note_control', {'action': 'new', 'title': 'Ideas'});
@@ -59,6 +61,8 @@ void main() {
   });
 
   test('note_control rename confirms the new title', () async {
+    // No login: the edit runs here, not through the relay model.
+    await c.updateSettings(c.settings.copyWith(textModelEnabled: false));
     final r = await tool('note_control', {'action': 'rename', 'title': 'Shopping list'});
     expect(r['renamed_to'], 'Shopping list');
     expect(c.pipeline.conversation.title, 'Shopping list');
