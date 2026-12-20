@@ -8,6 +8,9 @@
 # USE_KEY=1   copy the saved API key into the sandbox settings (deleted at the
 #             end), so that the session uses it and gets the screen as video
 # BACKEND=apiKeyLive  use the key as the only login (with USE_KEY=1)
+# DELEGATE=, EFFORT=  text model and its reasoning level (gpt-6-luna, medium)
+# BACKEND=direct|apiKey  a gpt-realtime session: waits WAIT s (20) per request and
+#             only prints the clicks and the requests saved in the messages
 # TEXT_MODEL=false  run with the text model turned off: clicks are then declined
 # CARD=1      show a card with a changing number; prints what was shown/clicked
 # Variants can run side by side with their own QA_DISPLAY and QA_OUT.
@@ -45,7 +48,7 @@ pactl set-default-source qa_mic
 qa_make_sandbox || exit 1
 KEY=
 [ -n "${USE_KEY:-}" ] && KEY=$(python3 -I -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/share/woi/settings.json")))["apiKey"].strip())')
-qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"gpt-6-luna\",\"textModelEnabled\":${TEXT_MODEL:-true},\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
+qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"${DELEGATE:-gpt-6-luna}\",\"textReasoningEffort\":\"${EFFORT:-medium}\",\"textModelEnabled\":${TEXT_MODEL:-true},\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
   WOI_AUDIO_SINK=qa_speaker WOI_AUDIO_SOURCE=qa_mic WOI_MIC_MODE=handsFree "$@" || exit 1
 ( while kill -0 "$APP_PID" 2>/dev/null; do
     echo "$(date +%s.%N) $(awk '{print $14 + $15}' "/proc/$APP_PID/stat") $(awk '/VmRSS/ {print $2}' "/proc/$APP_PID/status")"
@@ -58,7 +61,8 @@ if [ -n "${CARD:-}" ]; then
   qa_track_pid $!
 fi
 t=0
-until grep -q '^gpt-live connected' "$APP_LOG"; do
+case ${BACKEND:-} in direct | apiKey) READY='^pre-connect: connect end' REALTIME=1 ;; *) READY='^gpt-live connected' REALTIME= ;; esac
+until grep -q "$READY" "$APP_LOG"; do
   sleep 0.5; t=$((t + 1)); [ $t -gt 60 ] && { echo "never connected"; tail -5 "$APP_LOG"; exit 1; }
 done
 grep -E '^gpt-live (connected|: server refused)|server refused' "$APP_LOG" | sed -E 's/call=[^ ]+ //'
@@ -78,6 +82,11 @@ say() { # kind wav
   from=$(($(wc -l <"$APP_LOG") + 1))
   pw-play --target qa_room "$2"
   end=$(($(date +%s%3N) - $(tail_ms "$2")))
+  if [ -n "$REALTIME" ]; then
+    sleep "${WAIT:-20}"
+    awk -v a="$((end / 1000 - 4))" '/click/ ? $1 > a : 0' "$QA_OUT/card.txt"
+    return
+  fi
   if [ "$1" = click ]; then want='^live session delegation'; else want='^gpt-live turn open'; fi
   until tail -n +"$from" "$APP_LOG" | grep -q "$want"; do
     sleep 0.2; t=$((t + 1)); [ $t -gt 75 ] && { echo "$1: nothing within 15 s"; return; }
@@ -103,4 +112,34 @@ say() { # kind wav
 }
 for _ in $(seq "$ROUNDS"); do say click "$CLICK"; say answer "$ASK"; done
 grep -h '^webrtc screen' "$APP_LOG"
+# Model, level and times of every request, as saved in the messages.
+python3 -I - "$QA_OUT/data-latency/woi" <<'PY'
+import json, pathlib, sys
+
+def walk(node, name=""):
+    if isinstance(node, dict):
+        name = node.get("name") or node.get("role") or name
+        if node.get("requests"):
+            print("saved:", name, node.get("model", ""), node.get("reasoning", ""), node.get("status", ""))
+            for r in node["requests"]:
+                print("   ", {k: v for k, v in r.items() if k != "bytes"}, f"{r.get('bytes', 0) // 1024} KB")
+        for value in node.values():
+            walk(value, name)
+    elif isinstance(node, list):
+        for value in node:
+            walk(value, name)
+
+for path in pathlib.Path(sys.argv[1]).rglob("*.json*"):
+    if path.name == "settings.json":
+        continue
+    text = path.read_text(errors="replace")
+    try:
+        walk(json.loads(text))
+    except ValueError:
+        for line in text.splitlines():
+            try:
+                walk(json.loads(line))
+            except ValueError:
+                pass
+PY
 awk 'NR>1 && $1>p {c=($2-u)/($1-p); s+=c; n++; if(c>m)m=c; if($3>r)r=$3} {p=$1;u=$2} END {if(n)printf "CPU average %.0f %%, peak %.0f %%; RAM peak %.0f MB\n", s/n, m, r/1024}' "$QA_OUT/cpu.txt"
