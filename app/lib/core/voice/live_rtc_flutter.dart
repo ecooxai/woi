@@ -107,6 +107,19 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
     }
   }
 
+  /// On a slow line rather fewer pictures than small ones: small text must stay
+  /// readable, and the model must find what it clicks.
+  Future<void> _keepScreenSize() async {
+    final sender = _screenSender;
+    if (sender == null) return;
+    try {
+      final parameters = sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
+      if (!await sender.setParameters(parameters)) debugPrint('webrtc screen video: size preference refused');
+    } catch (error) {
+      debugPrint('webrtc screen video: $error');
+    }
+  }
+
   @override
   Future<bool> shareScreen(bool on) {
     final done = _screenOp.then((_) async {
@@ -128,7 +141,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
           'audio': false,
         });
         if (!_closed) await sender.replaceTrack(screen.getVideoTracks().single);
-        for (final seconds in const [8, 40]) {
+        for (final seconds in const [2, 8, 40]) {
           Timer(Duration(seconds: seconds), () async {
             if (_closed || !identical(_screen, screen)) return;
             debugPrint('webrtc screen video after $seconds s: ${await screenVideoStats()}');
@@ -386,8 +399,10 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
   @override
   Future<void> setAnswer(String sdp) async {
     final pc = _pc ?? (throw StateError('createOffer() first'));
-    final kbps = options.micKbps;
-    await pc.setRemoteDescription(RTCSessionDescription(kbps == null ? sdp : withOpusBitrate(sdp, kbps), 'answer'));
+    if (options.micKbps case final kbps?) sdp = withOpusBitrate(sdp, kbps);
+    if (_screenSender != null) sdp = withVideoStartBitrate(sdp, options.screenVideoKbps);
+    await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+    await _keepScreenSize();
   }
 
   /// How long the mic must stay off before recording stops (push-to-talk

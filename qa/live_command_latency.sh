@@ -14,6 +14,7 @@
 # CONTROL=textModel|both|liveOnly  who clicks and types with live video (both)
 # TEXT_MODEL=false  run with the text model turned off: clicks are then declined
 # THRESHOLD=  context size in tokens at which a compaction starts (10000)
+# KBPS=1000   the most the screen video may use
 # CARD=1      show a card with a changing number; prints what was shown/clicked
 # QA_SEED=file.json  start in this made-up conversation (qa/seed_conversation.py)
 # CLICK_WAV="a.wav b.wav"  the spoken commands, ASK_WAV= the question
@@ -52,7 +53,7 @@ pactl set-default-source qa_mic
 qa_make_sandbox || exit 1
 KEY=
 [ -n "${USE_KEY:-}" ] && KEY=$(python3 -I -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/share/woi/settings.json")))["apiKey"].strip())')
-qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"${DELEGATE:-gpt-6-luna}\",\"textReasoningEffort\":\"${EFFORT:-medium}\",\"textModelEnabled\":${TEXT_MODEL:-true},\"livePointerControl\":\"${CONTROL:-both}\",\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"compressionThreshold\":${THRESHOLD:-10000},\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
+qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"${DELEGATE:-gpt-6-luna}\",\"textReasoningEffort\":\"${EFFORT:-medium}\",\"textModelEnabled\":${TEXT_MODEL:-true},\"livePointerControl\":\"${CONTROL:-both}\",\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"compressionThreshold\":${THRESHOLD:-10000},\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0},\"screenVideoKbps\":${KBPS:-1000}}" \
   WOI_AUDIO_SINK=qa_speaker WOI_AUDIO_SOURCE=qa_mic WOI_MIC_MODE=handsFree "$@" || exit 1
 ( while kill -0 "$APP_PID" 2>/dev/null; do
     echo "$(date +%s.%N) $(awk '{print $14 + $15}' "/proc/$APP_PID/stat") $(awk '/VmRSS/ {print $2}' "/proc/$APP_PID/status")"
