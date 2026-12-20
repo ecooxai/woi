@@ -104,7 +104,7 @@ void main() {
     final ws = uri.replace(scheme: 'ws');
     final side = EarlyConnection(ws, open: open);
     await Future<void>.delayed(const Duration(milliseconds: 30));
-    final socket = await IoRealtimeSocket.connect(ws, const {}, pingInterval: null, client: side.client());
+    final socket = await IoRealtimeSocket.connect(ws, const {}, pingInterval: null, early: side);
     expect(await socket.messages.first, 'hello');
     await socket.close();
     expect(opened, hasLength(2));
@@ -132,7 +132,7 @@ void main() {
         Uri.parse('wss://example.invalid/v1/live/call'),
         const {},
         pingInterval: null,
-        client: early.client(),
+        early: early,
       );
       expect(await socket.messages.first, 'hello');
       await socket.close();

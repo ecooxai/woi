@@ -63,9 +63,15 @@ void main() {
       await delegate.runTask('Explain the next result.', model: 'gpt-6.1-sol');
       expect(server.requests.last.body['reasoning'], {'effort': 'high'});
       expect(server.requests.last.body['model'], 'gpt-6.1-sol');
-      await client.pointerAction(input: [], instructions: 'fixture pointer', tools: const []);
+      await client.pointerAction(
+        model: 'gpt-6-luna',
+        reasoning: const {'effort': 'high'},
+        input: [],
+        instructions: 'fixture pointer',
+        tools: const [],
+      );
       expect(server.requests.last.body['model'], 'gpt-6-luna');
-      expect(server.requests.last.body['reasoning'], {'effort': 'none'}, reason: 'pointer ignores text thinking');
+      expect(server.requests.last.body['reasoning'], {'effort': 'high'}, reason: 'pointer follows text thinking');
       for (final model in ['gpt-4.1', 'tenant-custom-text-model']) {
         await delegate.runTask('Explain the result.', model: model);
         expect(server.requests.last.body['model'], model);

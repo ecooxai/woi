@@ -21,6 +21,19 @@ when Android code, the manifest or Gradle files changed:
 
     cd android && ./gradlew -PwoiReleaseLint=true :app:lintVitalArm64Release
 
+Repeat builds reuse what is already built (C++, Kotlin, unchanged Dart). On an
+i5-8250U, once the first build is done:
+
+| Build | Nothing changed | Dart code or version changed |
+|---|---|---|
+| `flutter build linux --debug` | - | 14 s |
+| `flutter build linux --release` | 6 s | 67 s |
+| release APK (arm64) | 17 s | 70-100 s |
+
+Use the debug build for quick tries: a release build always recompiles all Dart
+code to machine code in one thread, about 60 s here. Don't run `flutter clean`
+between builds; it throws the reusable parts away.
+
 Build the `armv7` flavor with `--target-platform android-arm`, or the `x64`
 flavor with `--target-platform android-x64`, for the other supported ABIs.
 Use ABI flavors instead of `--split-per-abi`: they also select the embedded
@@ -103,8 +116,8 @@ model substitution. Woi keeps account credentials inside the app.
 
 The current Codex live endpoint does not accept native image input or function
 tools for `gpt-live-1.1`. Its action requests use client delegation, so the lab
-marks the direct click test unavailable for that model. Woi's existing **Luna
-pointer agent** preference remains unchanged; launching the lab does not alter
+marks the direct click test unavailable for that model. Woi's **Text model
+for pointer actions** preference remains unchanged; launching the lab does not alter
 the assistant's pointer routing.
 
 ## Images and web search
@@ -138,8 +151,8 @@ the native image-generation tool through its Responses endpoint. Access depends 
 the selected account and model.
 
 **Web search** is enabled by default under Preferences. The assistant can call
-`web_search` for current information. It runs a dedicated live search with the
-selected text model and keeps the returned source URLs. Turning it off removes
+`web_search` for current information. The selected text model does the search, and
+the chat keeps the returned source URLs. Turning it off removes
 the tool from the active session and prevents further dispatches. A provider
 response without a completed search is reported as a failure.
 
@@ -147,13 +160,31 @@ The camera control is a green circle beside the microphone and becomes darker
 while enabled. Linux microphone and send circles are slightly smaller while
 retaining full click targets.
 
-**Luna pointer agent** is enabled by default. Click and pointer
-movement requests go to a dedicated `gpt-6-luna` agent with a fresh screenshot,
-its dimensions and a clear action request. The agent returns a pointer tool call
-without prose. It uses no reasoning effort or unrelated chat history. The app
-validates the target and coordinates, maps them through that same screenshot,
-and cancels pending actions on interruption or chat changes. Disabling the
-setting restores the original pointer path.
+**Text model for pointer actions** (Preferences) sends click and pointer movement
+requests to the text model selected in Settings, with a fresh screenshot, its
+dimensions, the request and the user's own words. It is on by default with the
+realtime models, which often pick wrong points themselves, and off by default with
+GPT-Live, where the delegated text model already clicks directly, which is faster.
+Each of the two modes remembers its own choice. The text model returns a pointer
+tool call without prose; the app validates the target and coordinates, maps them
+through that same screenshot, and cancels pending actions on interruption or chat
+changes.
+
+**The text model** does delegated tasks, web searches and these pointer actions with
+the model and thinking level selected in Settings. In a GPT-Live session it searches
+the web on OpenAI's side during the same request. The chat shows the model and its
+thinking level on each tool call from the moment it starts.
+
+**Where the time goes:** open a tool call (or an agent, a web search, a generated
+image) to see each model request behind it: how much was sent and how much of that
+was the image, how long sending took until the server had confirmed it, when the
+first reply came, the total, and how long the tool itself ran. "Ahead" marks data
+that was sent before you finished speaking. Sending time comes from the system's
+own network counters, so it is missing where there are none (through a proxy, or
+for images you generate).
+
+**Screenshot JPEG quality** (Preferences, 5–100 %, default 50 %) sets how strongly
+screenshots are compressed before they are sent to a model.
 
 ## Chat and quick keyboard input
 
@@ -164,7 +195,7 @@ attachments.
 
 Action requests instruct the assistant to call the applicable tool first,
 before acknowledgements or explanation. Explicit pointer requests keep the
-Luna route, while clear typing and shortcut requests can dispatch directly.
+text model route, while clear typing and shortcut requests can dispatch directly.
 Completed function calls in streamed delegated responses run as soon as their
 arguments are complete, without waiting for the final response. Calls remain
 ordered, deduplicated and cancellable.
@@ -235,7 +266,7 @@ Accepted scroll actions are never blindly replayed as gestures. Results report
 the backend, completed amount, viewport, gesture coordinates, and whether a
 scroll event was observed; a completed gesture alone cannot prove page movement
 at a content boundary. Plain requests such as “scroll down two pages” dispatch
-this tool directly, with the Luna click/move setting unchanged.
+this tool directly, with the pointer setting unchanged.
 
 Computer input displays a half-transparent light-blue mouse pointer for 120 ms
 before an action and keeps the indicator visible for three seconds afterward.

@@ -128,9 +128,7 @@ void main() {
       final r = await c.tools.dispatch('delegate_task', jsonEncode({'task': 'refactor'}));
       expect(delegate.models, ['gpt-6-luna']);
       expect(jsonDecode(r.json)['model'], 'gpt-6-luna');
-      // Automatic work selects Luna directly, independently of the optional
-      // quota downgrade. The direct GuardedDelegate test above covers its reason.
-      expect(jsonDecode(r.json)['model_note'], isNull);
+      expect(jsonDecode(r.json)['model_note'], contains('15% left'));
       expect(c.agents.runs.single.model, 'gpt-6-luna');
       expect(c.agents.runs.single.result, r.json);
 
@@ -144,11 +142,8 @@ void main() {
       usage.debugSet(_snap(5, 40));
       expect(c.contextManager.compressionModel, 'gpt-6.1-sol');
       final normal = await c.tools.dispatch('delegate_task', jsonEncode({'task': 'normal quota work'}));
-      expect(jsonDecode(normal.json)['model'], 'gpt-6-luna');
-      expect(delegate.models, [
-        'gpt-6-luna',
-        'gpt-6-luna',
-      ], reason: 'automatic work never requests the selected expensive model, at low or normal usage');
+      expect(jsonDecode(normal.json)['model'], 'gpt-6.1-sol');
+      expect(delegate.models, ['gpt-6-luna', 'gpt-6.1-sol'], reason: 'the model selected in Settings does the work');
       usage.debugSet(_snap(5, 95));
       expect(notices(), hasLength(2));
       expect(notices().last, contains('week window 5% left'));

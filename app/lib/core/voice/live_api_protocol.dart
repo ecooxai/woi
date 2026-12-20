@@ -3,8 +3,12 @@ import 'dart:convert';
 
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
+import '../responses/request_timing.dart';
+import '../responses/responses_client.dart';
 import '../util/image_mime.dart';
 import 'delegation_executor.dart';
+import 'socket_request.dart';
+import 'voice_backend.dart';
 
 /// Sideband of a `live/sessions` call (the public GPT-Live API protocol, which
 /// the Codex login accepts too), spoken in the event names the older
@@ -25,12 +29,17 @@ class LiveApiSocket implements RealtimeSocket {
       onError: _out.addError,
       onDone: () {
         _stopTimers();
+        _endSearches();
         _out.close();
       },
     );
   }
 
   final RealtimeSocket _socket;
+
+  /// Web searches of the session's own text model ([HostedSearch] and
+  /// [HostedSearchAnswer]).
+  void Function(BackendEvent event)? onSearch;
 
   /// Silence after the last recognized word that ends a user turn; shorter
   /// once GPT-Live has answered or delegated.
@@ -108,7 +117,17 @@ class LiveApiSocket implements RealtimeSocket {
 
   /// Queues [image] for the next delegation.
   void offerPicture(DelegationImage image, String text) {
-    if (!hasSeen(image) && _fits(image)) sendItem(pictureItem(image, text));
+    if (!hasSeen(image) && _fits(image)) _next.sending(_socket, () => sendItem(pictureItem(image, text)));
+  }
+
+  /// What was sent since the model's last answer.
+  var _next = SocketRequest();
+
+  /// The model starts on it; [early]: without being asked by the app.
+  SocketRequest _begin({bool early = false}) {
+    final request = _next..begin(early: early);
+    _next = SocketRequest();
+    return request;
   }
 
   /// The note the session started with; [offerNote] sends later versions.
@@ -132,7 +151,9 @@ class LiveApiSocket implements RealtimeSocket {
 
   void sendItem(Map<String, Object?> item) {
     if (historyFull) return;
-    _socket.send(jsonEncode({'type': 'response.item.create', 'event_id': 'woi_item_${++_items}', 'item': item}));
+    final message = jsonEncode({'type': 'response.item.create', 'event_id': 'woi_item_${++_items}', 'item': item});
+    _next.add(message, item);
+    _socket.send(message);
     _grow(item);
   }
 
@@ -173,6 +194,7 @@ class LiveApiSocket implements RealtimeSocket {
   @override
   Future<void> close([int? code, String? reason]) async {
     _stopTimers();
+    _endSearches();
     await _sub.cancel();
     await _socket.close(code, reason);
     if (!_out.isClosed) await _out.close();
@@ -182,6 +204,12 @@ class LiveApiSocket implements RealtimeSocket {
   int? get closeCode => _socket.closeCode;
   @override
   String? get closeReason => _socket.closeReason;
+
+  void _endSearches() {
+    for (final d in _delegations.values) {
+      d._endSearches();
+    }
+  }
 
   void _stopTimers() {
     _user.timer?.cancel();
@@ -312,6 +340,8 @@ class _Turn {
 }
 
 class _ModelTurn {
+  /// What this turn answers; null until the results it waits for are sent.
+  SocketRequest? request;
   final watch = Stopwatch()..start();
   final calls = <DelegationToolCall>[];
   final text = StringBuffer();
@@ -325,7 +355,9 @@ class _ModelTurn {
 /// One delegation that the session's own Responses model works on. The app
 /// only runs its tool calls; GPT-Live speaks the final text by itself.
 class LiveSessionDelegation implements SessionDelegation {
-  LiveSessionDelegation(this.id, this._socket);
+  LiveSessionDelegation(this.id, this._socket) {
+    _turns.last.request = _socket._begin(early: true);
+  }
 
   @override
   final String id;
@@ -339,6 +371,67 @@ class LiveSessionDelegation implements SessionDelegation {
   @override
   String? model;
 
+  /// Running web searches and what they ask, and the finished ones.
+  final _searching = <String, String>{};
+  final _searched = <String, Map<String, Object?>>{};
+  Stopwatch? _searchTime;
+
+  void _searchStarted(Map<String, Object?> item) {
+    final id = '${item['id'] ?? ''}';
+    if (id.isEmpty || _abandoned || _searching.containsKey(id) || _searched.containsKey(id)) return;
+    _searchTime ??= Stopwatch()..start();
+    _searching[id] = _searchQuery(item);
+    _socket.onSearch?.call(HostedSearch(id, query: _searching[id]!, model: model, request: _timing()));
+  }
+
+  void _searchEnded(Map<String, Object?> item) {
+    _searchStarted(item);
+    final id = '${item['id'] ?? ''}';
+    if (_searching.remove(id) == null) return;
+    _searched[id] = item;
+    _socket.onSearch?.call(
+      HostedSearch(id, query: _searchQuery(item), model: model, done: true, ok: item['status'] != 'failed'),
+    );
+  }
+
+  /// What the running request cost up to now.
+  RequestTiming? _timing() => _turns.last.request?.timing(model);
+
+  /// What a search asked, or the page it opened.
+  static String _searchQuery(Map<String, Object?> item) {
+    final action = LiveApiSocket._map(item['action']);
+    final queries = action['queries'];
+    if (queries is List && queries.isNotEmpty) return queries.join('; ');
+    return '${action['query'] ?? action['url'] ?? ''}';
+  }
+
+  void _answered(Map<String, Object?> item, String text) {
+    if (_searched.isEmpty || _abandoned || text.trim().isEmpty) return;
+    final citations = <String, Map<String, String>>{};
+    ResponsesClient.collectHostedSources([..._searched.values, item], citations, {});
+    final queries = {for (final s in _searched.values) _searchQuery(s)}..remove('');
+    _socket.onSearch?.call(
+      HostedSearchAnswer(
+        text,
+        sources: citations.values.toList(),
+        query: queries.join('; '),
+        model: model,
+        duration: _searchTime?.elapsed,
+        request: _timing(),
+      ),
+    );
+    _searched.clear();
+    _searchTime = null;
+  }
+
+  /// A search that is still open when its response ends did not finish.
+  void _endSearches() {
+    for (final MapEntry(:key, :value) in _searching.entries.toList()) {
+      _socket.onSearch?.call(HostedSearch(key, query: value, model: model, done: true, ok: false));
+    }
+    _searching.clear();
+  }
+
   /// The last response ended without open tool calls (or failed).
   bool finished = false;
 
@@ -346,7 +439,11 @@ class LiveSessionDelegation implements SessionDelegation {
     if (finished) return;
     final turn = _turns.last;
     if (LiveApiSocket._map(event['response'])['model'] case final String name) model = name;
+    if ('${event['type']}'.startsWith('response.output_item.')) turn.request?.answered();
     switch (event['type']) {
+      case 'response.output_item.added':
+        final item = LiveApiSocket._map(event['item']);
+        if (item['type'] == 'web_search_call') _searchStarted(item);
       case 'response.output_item.done':
         turn.firstEvent ??= turn.watch.elapsed;
         final item = LiveApiSocket._map(event['item']);
@@ -355,12 +452,17 @@ class LiveSessionDelegation implements SessionDelegation {
             callId: '${item['call_id'] ?? ''}',
             name: '${item['name'] ?? ''}',
             arguments: '${item['arguments'] ?? ''}',
+            request: _timing(),
           );
           turn.calls.add(call);
           _unanswered.add(call.callId);
           if (!_abandoned) turn.onCall?.call(call);
         } else if (item['type'] == 'message' && item['content'] is List) {
-          turn.text.writeAll((item['content']! as List).whereType<Map>().map((c) => c['text'] ?? ''));
+          final text = (item['content']! as List).whereType<Map>().map((c) => c['text'] ?? '').join();
+          turn.text.write(text);
+          _answered(item, text);
+        } else if (item['type'] == 'web_search_call') {
+          _searchEnded(item);
         }
       case 'response.completed':
         turn.usage = LiveApiSocket._map(LiveApiSocket._map(event['response'])['usage']);
@@ -375,6 +477,7 @@ class LiveSessionDelegation implements SessionDelegation {
   }
 
   void _end(_ModelTurn turn) {
+    _endSearches();
     finished = turn.error != null || turn.calls.isEmpty;
     if (!finished) _turns.add(_ModelTurn());
     turn.done.complete();
@@ -402,16 +505,19 @@ class LiveSessionDelegation implements SessionDelegation {
   @override
   void reply(Map<String, String> outputs, {List<(DelegationImage, String)> pictures = const []}) {
     if (finished) return;
-    for (final MapEntry(:key, :value) in outputs.entries) {
-      if (!_unanswered.remove(key)) continue;
-      _socket.sendItem({'type': 'function_call_output', 'call_id': key, 'output': value});
-    }
-    for (final (image, text) in pictures) {
-      if (!_socket._fits(image)) continue;
-      _socket.sendItem(_socket.pictureItem(image, text));
-    }
+    _socket._next.sending(_socket._socket, () {
+      for (final MapEntry(:key, :value) in outputs.entries) {
+        if (!_unanswered.remove(key)) continue;
+        _socket.sendItem({'type': 'function_call_output', 'call_id': key, 'output': value});
+      }
+      for (final (image, text) in pictures) {
+        if (!_socket._fits(image)) continue;
+        _socket.sendItem(_socket.pictureItem(image, text));
+      }
+      if (!_socket.historyFull) _socket.createResponse();
+    });
     if (_socket.historyFull) return _fail('The live session was full. It is being renewed; ask again in a moment.');
-    _socket.createResponse();
+    _turns.last.request = _socket._begin();
   }
 
   void _fail(String why) {

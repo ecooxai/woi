@@ -231,7 +231,7 @@ void main() {
     });
 
     test('take_screenshot uses the screenshot settings; click_screen maps at scale 0.5', () async {
-      // A 1080x2400 phone at 50 % / JPEG 80.
+      // A 1080x2400 phone at 50 % / JPEG 50.
       settings = const AppSettings().copyWith(screenshotScale: 0.5);
       final screen = fp.screen
         ..originalWidth = 1080
@@ -244,7 +244,7 @@ void main() {
         'image': '540x1200',
         'screen': '1080x2400',
       });
-      expect(screen.requests.single, (0.5, 80, null));
+      expect(screen.requests.single, (0.5, 50, null));
       final c = await reg.dispatch('click_screen', '{"x":270,"y":600}');
       expect(c.ok, isTrue);
       expect(fp.input.log.last, 'click 540 1200 left');

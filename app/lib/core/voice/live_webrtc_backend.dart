@@ -221,7 +221,7 @@ class LiveWebRtcBackend extends VoiceBackend
   // Do not let the generic missed-Pong watchdog retire an otherwise active
   // live call. Native event-channel loss and reply deadlines still handle loss.
   static Future<RealtimeSocket> _connectLiveSideband(Uri uri, Map<String, String> headers, EarlyConnection? early) =>
-      IoRealtimeSocket.connect(uri, headers, pingInterval: null, client: early?.client());
+      IoRealtimeSocket.connect(uri, headers, pingInterval: null, early: early);
 
   final LiveRtcTransportFactory transportFactory;
 
@@ -659,7 +659,7 @@ class LiveWebRtcBackend extends VoiceBackend
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUp());
     _executor = DelegationExecutor(
       model: dm,
-      tools: api ? _sessionTools(config) : config.tools,
+      tools: config.tools,
       runTool: toolRunner ?? _runToolViaPipeline,
       observer: delegationObserver,
       latestScreenshot: () => _latestImage,
@@ -678,12 +678,39 @@ class LiveWebRtcBackend extends VoiceBackend
     _offerPictures();
   }
 
-  /// The model inside the session clicks by itself; the separate pointer
-  /// agent is not offered to it.
-  static List<ToolSpec> _sessionTools(SessionConfig config) => [
+  /// The tools of the text model inside the session. It searches the web on
+  /// the server (6 s in a live test; 20 s as a function that asks another
+  /// model), unless the account refused that.
+  List<Map<String, Object?>> _sessionTools(SessionConfig config, {required bool video}) => [
     for (final t in config.tools)
-      if (t.name != 'control_pointer') t,
+      if (t.name == _searchTool && !_refusedOptions.contains(_searchTool))
+        {'type': _searchTool}
+      else
+        (video ? withImageWidth(t) : t).toJson(),
   ];
+
+  /// The service checks the tools only after the call has started, and keeps
+  /// the call: give it the function instead.
+  bool _hostedSearchRefused(Map<String, Object?> error) {
+    final s = _session, config = _config;
+    if (s?.api == null || config == null || _refusedOptions.contains(_searchTool)) return false;
+    if (error['code'] != 'responses_validation_failed' || !'${error['message']}'.contains(_searchTool)) return false;
+    _refusedOptions.add(_searchTool);
+    debugPrint('gpt-live: no web search on the server; using the app tool');
+    s!.api!.send(
+      jsonEncode({
+        'type': 'session.update',
+        'event_id': 'woi_tools',
+        'session': {
+          'delegation': {
+            'type': 'responses',
+            'responses': {'tools': _sessionTools(config, video: s.screen != null)},
+          },
+        },
+      }),
+    );
+    return true;
+  }
 
   /// gpt-live instructions are immutable: the note reaches the voice model
   /// at startup and on every compaction swap, and every delegation gets the
@@ -752,14 +779,13 @@ class LiveWebRtcBackend extends VoiceBackend
   static const _eagernessOption = 'speech_eagerness';
   static const _tierOption = 'service_tier';
 
-  /// Choosing a point or a key needs no long thinking; the click should be instant.
-  static const _effort = 'low';
+  static const _searchTool = 'web_search';
 
   /// Whether a rejected call is worth one more try without the options that
   /// only make replies faster: the one the error names, else all of them.
   bool _refuseOptions(LiveCallException e) {
     if (e.status != 400 && e.status != 403 && e.status != 422) return false;
-    final left = {_eagernessOption, _tierOption}.difference(_refusedOptions);
+    final left = {_eagernessOption, _tierOption, _searchTool}.difference(_refusedOptions);
     if (left.isEmpty) return false;
     final named = left.where(e.message.contains);
     _refusedOptions.addAll(named.isEmpty ? left : named.toList());
@@ -893,7 +919,12 @@ class LiveWebRtcBackend extends VoiceBackend
                     'model': sessionModel,
                     'reasoning': ?textReasoning(
                       sessionModel,
-                      reasoningEffortChoices(sessionModel).contains(_effort) ? _effort : null,
+                      supportedEffort(
+                        sessionModel,
+                        delegationReasoningEffortProvider == null
+                            ? delegationReasoningEffort
+                            : delegationReasoningEffortProvider!(),
+                      ),
                     ),
                     if (!_refusedOptions.contains(_tierOption)) _tierOption: 'priority',
                     'instructions': [
@@ -901,12 +932,11 @@ class LiveWebRtcBackend extends VoiceBackend
                         environment: config.environment,
                         pinnedNote: note,
                         memory: _delegationNote(),
+                        pointerAgent: config.tools.any((t) => t.name == 'control_pointer'),
                       ),
                       if (s.screen != null) kLiveScreenFramesNote,
                     ].join('\n\n'),
-                    'tools': [
-                      for (final t in _sessionTools(config)) (s.screen == null ? t : withImageWidth(t)).toJson(),
-                    ],
+                    'tools': _sessionTools(config, video: s.screen != null),
                   },
                 }
               : {'type': 'client'},
@@ -969,6 +999,9 @@ class LiveWebRtcBackend extends VoiceBackend
         if (usesApi) {
           ws = s.api = LiveApiSocket(socket)
             ..startNote = note
+            ..onSearch = ((e) {
+              if (identical(_session, s)) _emit(e);
+            })
             ..onHistoryLarge = () => _askRenewal(s);
         } else {
           ws = socket;
@@ -1443,6 +1476,7 @@ class LiveWebRtcBackend extends VoiceBackend
         if (w != null) w.$1.appended ??= w.$2.elapsed;
       case 'error':
         final err = _map(ev['error']);
+        if (_hostedSearchRefused(err)) return;
         _emit(BackendError('gpt-live: ${err['message'] ?? 'error'}', code: err['code'] as String?));
       case 'session.context.appended' ||
           'session.usage.updated' ||
@@ -1764,7 +1798,15 @@ class LiveWebRtcBackend extends VoiceBackend
     final id = 'dlg_${++_toolSeq}_$callId';
     final c = Completer<String>();
     _pendingTools[id] = c;
-    _emit(ToolCall(id, name, argsJson, caller: _executor?.callerOf(callId) ?? kToolCallerApp));
+    _emit(
+      ToolCall(
+        id,
+        name,
+        argsJson,
+        caller: _executor?.callerOf(callId) ?? kToolCallerApp,
+        request: _executor?.requestOf(callId),
+      ),
+    );
     return c.future.timeout(
       const Duration(minutes: 6),
       onTimeout: () {
@@ -1978,6 +2020,7 @@ class LiveWebRtcBackend extends VoiceBackend
             ? await ex.answerFromReference(text, referenceText: savedReference, id: 'reference_${++_toolSeq}')
             : (DelegationReport(id: 'reference_${++_toolSeq}', request: text)
                 ..model = ex.fastModel
+                ..effort = supportedEffort(ex.fastModel, ex.effort)
                 ..error = StateError('Saved reference changed.'));
       } finally {
         _pendingDelegations--;

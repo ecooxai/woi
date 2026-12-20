@@ -39,6 +39,8 @@ class _PointerClient extends ResponsesClient {
   );
   @override
   Future<ResponsesResult> pointerAction({
+    required String model,
+    Map<String, Object?>? reasoning,
     required List<Map<String, Object?>> input,
     required String instructions,
     required List<Map<String, Object?>> tools,
@@ -80,7 +82,9 @@ void main() {
       await controller.init();
       await controller.updateSettings(controller.settings.copyWith(backendMode: mode, autoScreenshot: false));
       if (backends.isEmpty) await controller.pipeline.connect();
-      expect(controller.settings.useLunaPointer, isTrue);
+      // Live clicks by itself unless the user turns the text model on.
+      expect(controller.settings.pointerAgentOn, !mode.isLive);
+      await controller.updateSettings(controller.settings.withPointerAgent(true));
       expect(backends.last.config!.tools.map((t) => t.name), contains('control_pointer'));
       final realtime = RealtimeWsBackend();
       addTearDown(realtime.close);
@@ -103,7 +107,7 @@ void main() {
       expect(shot.image, isNotNull);
 
       final before = backends.last;
-      await controller.updateSettings(controller.settings.copyWith(useLunaPointer: false));
+      await controller.updateSettings(controller.settings.withPointerAgent(false));
       expect(backends.last, isNot(same(before)));
       expect(backends.last.config!.tools.map((t) => t.name), isNot(contains('control_pointer')));
       expect(
@@ -115,7 +119,7 @@ void main() {
       expect(platform.input.log.last, 'click 20 40 left');
       expect(client.requests, hasLength(1), reason: 'Disabled setting keeps the original coordinate handler.');
 
-      await controller.updateSettings(controller.settings.copyWith(useLunaPointer: true));
+      await controller.updateSettings(controller.settings.withPointerAgent(true));
       expect(backends.last.config!.tools.map((t) => t.name), contains('control_pointer'));
       controller.pipeline.sendText('Move the pointer to the green button');
       client.name = 'move_pointer';
@@ -146,7 +150,7 @@ void main() {
         await platform.dispose();
       });
       await controller.init();
-      await controller.updateSettings(controller.settings.copyWith(autoScreenshot: false));
+      await controller.updateSettings(controller.settings.copyWith(autoScreenshot: false).withPointerAgent(true));
       await controller.pipeline.connect();
       final pending = controller.tools.dispatch('control_pointer', '{"action":"click","request":"Click Save"}');
       await _until(() => client.requests.isNotEmpty);
@@ -232,9 +236,7 @@ void main() {
 
   test('disabled pointer agent uses the original general live planner', () async {
     final registry = ToolRegistry()
-      ..register(
-        pointerControlTool(enabled: () => false, control: (_, _, _) async => throw StateError('must not run')),
-      )
+      ..register(pointerControlTool(enabled: () => false, control: (_, _, _) async => throw StateError('must not run')))
       ..register(
         ToolDefinition(
           spec: const ToolSpec(name: 'click_screen', description: 'click', parameters: {'type': 'object'}),

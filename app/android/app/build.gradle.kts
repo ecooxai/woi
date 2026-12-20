@@ -70,6 +70,11 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles("proguard-rules.pro")
+            // Shrinking resources makes the version number an input of R8, so
+            // every new version ran R8 (2 min) again with the same code.
+            isShrinkResources = false
+            // Symbol tables are only for the Play Store's crash reports.
+            ndk { debugSymbolLevel = "none" }
         }
     }
 }
@@ -82,6 +87,35 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Flutter makes the Android resources wait for the whole Dart compile, and
+// Kotlin and R8 wait for the resources. They do not use its output: the assets
+// go through compress<Variant>Assets, which waits for the copy by itself.
+// Without that wait, and with the Dart compile queued behind R8's inputs, R8
+// runs in its worker next to the Dart compile instead of after it.
+gradle.projectsEvaluated {
+    tasks.names.mapNotNull { Regex("minify(\\w+Release)WithR8").matchEntire(it)?.groupValues?.get(1) }.forEach { variant ->
+        val resources = listOf("process${variant}Resources", "generate${variant}RFile")
+        tasks.matching { it.name in resources }.forEach { task ->
+            task.setDependsOn(
+                task.dependsOn.filterNot { it is Task && it.name.startsWith("copyFlutterAssets") },
+            )
+        }
+        val r8Inputs =
+            resources +
+                listOf(
+                    "compile${variant}Kotlin",
+                    "compile${variant}JavaWithJavac",
+                    "expand${variant}ArtProfileWildcards",
+                    "merge${variant}GeneratedProguardFiles",
+                    "merge${variant}JavaResource",
+                    "merge${variant}StartupProfile",
+                )
+        tasks.matching { it.name == "compileFlutterBuild$variant" }.configureEach {
+            mustRunAfter(tasks.matching { it.name in r8Inputs })
+        }
+    }
 }
 
 // Python 3.11 preserves support for the app's 32-bit and 64-bit ABIs.

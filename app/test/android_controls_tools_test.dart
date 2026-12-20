@@ -230,12 +230,19 @@ void main() {
         await controller.init();
         await controller.updateSettings(controller.settings.copyWith(backendMode: mode, autoScreenshot: false));
         if (backends.isEmpty) await controller.pipeline.connect();
-        const expected = ['scroll_screen', 'show_keyboard', 'hide_keyboard', 'send_keys', 'control_pointer'];
+        // GPT-Live's text model clicks by itself; realtime asks it to.
+        final expected = [
+          'scroll_screen',
+          'show_keyboard',
+          'hide_keyboard',
+          'send_keys',
+          mode.isLive ? 'click_screen' : 'control_pointer',
+        ];
         expect(controller.tools.specs.map((t) => t.name), containsAll(expected));
         expect(backends.last.config!.tools.map((t) => t.name), containsAll(expected));
         final session = realtime.sessionUpdate(backends.last.config!)['session'] as Map;
         expect((session['tools'] as List).map((t) => t['name']), containsAll(expected));
-        expect(controller.settings.useLunaPointer, true);
+        expect(controller.settings.lunaPointerActive, !mode.isLive);
         final result = await controller.tools.dispatch('scroll_screen', '{"direction":"down"}');
         expect(result.ok, true, reason: result.json);
         expect(calls.last.method, 'scroll');

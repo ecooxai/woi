@@ -13,8 +13,8 @@ ToolDefinition pointerControlTool({
   spec: const ToolSpec(
     name: 'control_pointer',
     description:
-        'Click or move the pointer. Describe ONE action and its visible target, without coordinates; gpt-6-luna '
-        'takes a fresh screenshot and does it.',
+        'Click or move the pointer. A text model that sees the screen better than you takes a fresh screenshot and '
+        'does ONE action. Give the target in the user\'s own words, without coordinates.',
     parameters: {
       'type': 'object',
       'properties': {
@@ -22,7 +22,7 @@ ToolDefinition pointerControlTool({
           'type': 'string',
           'enum': ['click', 'move'],
         },
-        'request': {'type': 'string', 'description': 'Action, target, its place, and the click type'},
+        'request': {'type': 'string', 'description': 'Target and its place in the user\'s own words, and the click type; add no label you only guess'},
       },
       'required': ['action', 'request'],
       'additionalProperties': false,
@@ -33,7 +33,7 @@ ToolDefinition pointerControlTool({
 
 /// Only a single explicit pointer action can bypass the general planner.
 /// Mixed tasks keep the normal planner; their click/move tools still route
-/// through Luna individually, with a new screenshot for each action.
+/// through the text model individually, with a new screenshot for each action.
 String? pointerAction(String request) {
   var text = request.trim().toLowerCase();
   text = text.replaceFirst(RegExp(r'^(?:(?:ok(?:ay)?|hey|woi|please|now)[\s,]+)*'), '');

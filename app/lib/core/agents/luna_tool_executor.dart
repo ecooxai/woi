@@ -5,6 +5,8 @@ import 'dart:convert';
 import '../../tools/tool_registry.dart';
 import '../auth/auth.dart' show redactSecrets;
 import '../models/message.dart' show ToolStatus;
+import '../responses/reasoning.dart';
+import '../responses/request_timing.dart';
 import '../responses/responses_client.dart';
 import '../usage/model_guard.dart' show kCheapModel;
 import 'agent_runs.dart';
@@ -36,8 +38,8 @@ const _noteWorkActions = {
 };
 
 /// App controls and media capture remain immediate. Work requests are run by
-/// Luna, and existing dedicated Luna paths are observed without nesting a
-/// second planner. An explicit capability scopes raw nested tools to one worker;
+/// Luna, and tools that ask the selected text model themselves are observed
+/// without nesting a second planner. An explicit capability scopes raw nested tools to one worker;
 /// inherited asynchronous callbacks still take the normal parent route.
 class LunaToolExecutor {
   LunaToolExecutor({
@@ -47,6 +49,7 @@ class LunaToolExecutor {
     this.sessionIdentity,
     this.pointerEnabled,
     this.enabled,
+    this.workModel,
     this.maxConcurrent = 2,
     this.preparationTimeout = const Duration(seconds: 60),
   });
@@ -60,6 +63,9 @@ class LunaToolExecutor {
   /// False while the user turned the text model off: every tool then runs as
   /// the audio model called it.
   final bool Function()? enabled;
+
+  /// The selected text model, for tools that use it themselves.
+  final WorkModel Function()? workModel;
   final int maxConcurrent;
   final Duration preparationTimeout;
   final Queue<_Execution> _pending = Queue();
@@ -74,13 +80,14 @@ class LunaToolExecutor {
     ToolLocalExecutor executeLocally,
   ) {
     if (!(enabled?.call() ?? true)) return executeLocally();
-    final alreadyLuna =
+    final ownModel =
         definition.name == 'delegate_task' ||
+        definition.name == 'web_search' ||
         (_pointerTools.contains(definition.name) && (pointerEnabled?.call() ?? true));
     final automatic =
         automaticWorkTools.contains(definition.name) ||
         (definition.name == 'note_control' && _noteWorkActions.contains(arguments['action']));
-    if (!alreadyLuna && !automatic) return executeLocally();
+    if (!ownModel && !automatic) return executeLocally();
     if (_closed) return Future.value(_failure('Agent execution is shutting down.'));
     final conversation = conversationId?.call() ?? '';
     final signature = '${definition.name}:${jsonEncode(_ordered(arguments))}';
@@ -92,10 +99,12 @@ class LunaToolExecutor {
       }
       return previous.result.future;
     }
+    final worker = (ownModel ? workModel?.call() : null) ?? (model: kCheapModel, effort: 'none');
     final run = store.create(
       task: _taskLabel(definition.name, arguments),
       toolName: definition.name,
-      model: kCheapModel,
+      model: worker.model,
+      reasoning: worker.effort,
       callId: call.callId,
       conversationId: conversation,
     );
@@ -105,7 +114,7 @@ class LunaToolExecutor {
       arguments: arguments,
       call: call,
       executeLocally: executeLocally,
-      alreadyLuna: alreadyLuna,
+      ownModel: ownModel,
       signature: signature,
     );
     if (key != null) {
@@ -141,7 +150,9 @@ class LunaToolExecutor {
       execution.started = true;
       _active++;
       unawaited(
-        _run(execution)
+        // A queued call starts when another ends: its requests are its own.
+        execution.zone
+            .run(() => _run(execution))
             .then((result) {
               if (!execution.result.isCompleted) execution.result.complete(result);
             })
@@ -153,7 +164,10 @@ class LunaToolExecutor {
     }
   }
 
-  Future<ToolOutcome> _run(_Execution execution) async {
+  Future<ToolOutcome> _run(_Execution execution) =>
+      RequestTiming.collect(() => _execute(execution), execution.run.requests.add);
+
+  Future<ToolOutcome> _execute(_Execution execution) async {
     final run = execution.run;
     store.markRunning(run);
     execution.call.onStatus?.call(ToolStatus.running);
@@ -169,7 +183,7 @@ class LunaToolExecutor {
       },
     );
     try {
-      if (!execution.alreadyLuna) {
+      if (!execution.ownModel) {
         final client = execution.client = clientFactory();
         final request = client.automaticToolAction(
           input: [
@@ -318,7 +332,7 @@ class _Execution {
     required this.arguments,
     required this.call,
     required this.executeLocally,
-    required this.alreadyLuna,
+    required this.ownModel,
     required this.signature,
   });
   final AgentRun run;
@@ -326,10 +340,13 @@ class _Execution {
   final Map<String, Object?> arguments;
   final ToolInvocation call;
   final ToolLocalExecutor executeLocally;
-  final bool alreadyLuna;
+
+  /// The tool asks its own model; no relay request is needed.
+  final bool ownModel;
   final String signature;
   final result = Completer<ToolOutcome>();
   final cancelSignal = Completer<void>();
+  final Zone zone = Zone.current;
   ResponsesClient? client;
   bool cancelled = false;
   bool started = false;

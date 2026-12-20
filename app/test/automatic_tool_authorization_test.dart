@@ -12,7 +12,6 @@ import 'package:woi/core/notes/note_ops.dart';
 import 'package:woi/core/notes/note_store.dart';
 import 'package:woi/core/responses/responses_client.dart';
 import 'package:woi/core/settings/settings.dart';
-import 'package:woi/core/usage/model_guard.dart';
 import 'package:woi/platform/python_runner.dart';
 import 'package:woi/platform/shell.dart';
 import 'package:woi/tools/builtin_tools.dart';
@@ -270,7 +269,7 @@ void main() {
       callId: 'general',
     );
     expect(result.status, ToolStatus.success, reason: result.json);
-    expect(delegateClient.models, [kCheapModel, kCheapModel]);
+    expect(delegateClient.models, ['gpt-6.1-sol', 'gpt-6.1-sol']);
     expect(delegateClient.instructionsSeen.first, contains('without another confirmation'));
     expect(planned, isEmpty, reason: 'the existing Luna delegate must not start a second planner');
     expect(python.codes, ['print(6 * 7)']);

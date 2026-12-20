@@ -131,6 +131,6 @@ void main() {
 class _NoSearchClient extends ResponsesClient {
   _NoSearchClient() : super(credentials: () async => null);
   @override
-  Future<ResponsesResult> searchWeb({required String model, required String query}) async =>
+  Future<ResponsesResult> searchWeb({required String model, required String query, Map<String, Object?>? reasoning}) async =>
       ResponsesResult(text: 'Unverified answer', functionCalls: const [], status: 'completed');
 }

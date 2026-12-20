@@ -158,6 +158,10 @@ void main() {
     }
     expect(await set('recording_quality', '16 kHz'), 'recording quality Small files (16 kHz)');
     expect(c.settings.recordingRate, 16000);
+    expect(await set('screenshot_quality', '70%'), contains('70'));
+    expect(c.settings.screenshotJpegQuality, 70);
+    await set('screenshot_quality', '1');
+    expect(c.settings.screenshotJpegQuality, 5, reason: 'the lowest quality');
     expect(await set('screenshot_delay', '1.5'), 'screenshot delay 1.5 s');
     expect(c.settings.screenshotDelayMs, 1500);
     expect(await set('reply_delay', '2.5 seconds'), 'reply delay 2.5 s');

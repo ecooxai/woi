@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../core/agents/agent_runs.dart';
+import '../../core/responses/request_timing.dart';
 import '../theme.dart';
 import '../widgets/contextual_find.dart';
+import '../widgets/request_timings.dart';
 
 enum _RunFilter { all, active, completed, failed, cancelled }
 
@@ -282,7 +284,7 @@ class _AgentRunCard extends StatelessWidget {
               const SizedBox(height: 9),
               Text(run.task, maxLines: 3, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w600, height: 1.4)),
               const SizedBox(height: 8),
-              Text('${run.toolName} · ${run.model}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(11, color: WoiColors.textDim)),
+              Text('${run.toolName} · ${run.model}${run.reasoning == null ? '' : ' · ${run.reasoning}'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(11, color: WoiColors.textDim)),
               const SizedBox(height: 5),
               Text(_timestamp(run.createdAt), style: body(11.5, color: WoiColors.textFaint)),
             ],
@@ -339,6 +341,7 @@ class _AgentRunDetail extends StatelessWidget {
           runSpacing: 8,
           children: [
             _RunMetadata(label: 'Model', value: run.model),
+            if (run.reasoning case final String level) _RunMetadata(label: 'Reasoning', value: level),
             _RunMetadata(label: 'Tool', value: run.toolName),
             _RunMetadata(label: 'Created', value: _timestamp(run.createdAt)),
             if (run.startedAt case final DateTime started) _RunMetadata(label: 'Started', value: _timestamp(started)),
@@ -363,6 +366,10 @@ class _AgentRunDetail extends StatelessWidget {
             },
             style: body(13, color: WoiColors.textDim, height: 1.5),
           ),
+        if (run.requests.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _DetailBlock(title: 'Model requests', text: requestTimingLines(run.requests).join('\n')),
+        ],
         if (run.steps.isNotEmpty) ...[
           const SizedBox(height: 22),
           Semantics(header: true, child: Text('Tool activity', style: body(15, weight: FontWeight.w600))),
@@ -410,6 +417,10 @@ class _ToolStep extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _DetailBlock(title: 'Arguments', text: step.arguments, json: true),
+          if (step.request case final RequestTiming request) ...[
+            const SizedBox(height: 12),
+            _DetailBlock(title: 'Model request', text: requestTimingLines([request]).join('\n')),
+          ],
           const SizedBox(height: 12),
           _DetailBlock(title: 'Tool result', text: step.result ?? 'No result recorded yet.', json: true),
         ],

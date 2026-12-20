@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../../platform/screen_capture.dart';
+import '../responses/reasoning.dart';
 import '../responses/responses_client.dart';
 import 'ui_elements.dart';
 
@@ -134,7 +135,7 @@ class VisionLocator implements ClickLocator {
     this.enabled,
     this.maxWidth = 1920,
     this.timeout = const Duration(seconds: 10),
-    this.reasoning = 'low',
+    this.effort,
   });
 
   final ResponsesClient client;
@@ -144,8 +145,8 @@ class VisionLocator implements ClickLocator {
   final int maxWidth;
   final Duration timeout;
 
-  /// Reasoning effort ('low' measured best: same accuracy, fewer stalls).
-  final String? reasoning;
+  /// The user's thinking level for the text model.
+  final String? Function()? effort;
 
   /// Last request (diagnostics).
   Duration? lastCapture, lastModel;
@@ -165,15 +166,16 @@ class VisionLocator implements ClickLocator {
       prompt.write('\nHint: the requester guessed about (${h.x}, ${h.y}); it may be off by 100 px or more.');
     }
     final ResponsesResult r;
+    final m = model();
     try {
       r = await client
           .create(
-            model: model(),
+            model: m,
             instructions: kLocateInstructions,
             input: [
               userMessage([inputImage(shot.png), inputText(prompt.toString())]),
             ],
-            reasoning: reasoning == null ? null : {'effort': reasoning},
+            reasoning: textReasoning(m, supportedEffort(m, effort?.call())),
           )
           .timeout(timeout);
     } on TimeoutException {

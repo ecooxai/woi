@@ -605,7 +605,7 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
       handler: (args, call) async {
         final r = await env.delegate.runTask(
           args.str('task'),
-          model: call.automaticallyAuthorized ? 'gpt-6-luna' : env.settings().delegateModel,
+          model: env.settings().delegateModel,
           context: args.strOrNull('context'),
         );
         return r.toJson();

@@ -6,13 +6,23 @@ import 'package:flutter/foundation.dart';
 
 import '../auth/auth.dart' show redactSecrets;
 import '../models/message.dart' show newId;
+import '../responses/request_timing.dart';
 import '../usage/model_guard.dart' show kCheapModel;
 
 enum AgentRunStatus { queued, running, completed, failed, cancelled }
 
 class AgentStep {
-  AgentStep({required this.toolName, required this.arguments, DateTime? startedAt, this.finishedAt, this.result})
-    : startedAt = startedAt ?? DateTime.now();
+  AgentStep({
+    required this.toolName,
+    required this.arguments,
+    DateTime? startedAt,
+    this.finishedAt,
+    this.result,
+    this.request,
+  }) : startedAt = startedAt ?? DateTime.now();
+
+  /// The model request that led to this step, up to the complete call.
+  final RequestTiming? request;
 
   final String toolName;
   final String arguments;
@@ -26,6 +36,7 @@ class AgentStep {
     'started_at': startedAt.toIso8601String(),
     if (finishedAt != null) 'finished_at': finishedAt!.toIso8601String(),
     if (result != null) 'result': redactSecrets(result!),
+    'request': ?request?.toJson(),
   };
 
   factory AgentStep.fromJson(Map<String, dynamic> value) => AgentStep(
@@ -34,6 +45,7 @@ class AgentStep {
     startedAt: DateTime.tryParse(value['started_at'] as String? ?? ''),
     finishedAt: DateTime.tryParse(value['finished_at'] as String? ?? ''),
     result: value['result'] as String?,
+    request: RequestTiming.fromJson(value['request']),
   );
 }
 
@@ -43,6 +55,7 @@ class AgentRun {
     required this.task,
     required this.toolName,
     this.model = kCheapModel,
+    this.reasoning,
     this.callId = '',
     this.conversationId = '',
     this.status = AgentRunStatus.queued,
@@ -53,14 +66,19 @@ class AgentRun {
     this.error,
     this.cancellationRequested = false,
     List<AgentStep>? steps,
+    List<RequestTiming>? requests,
   }) : id = id ?? newId('agent'),
        createdAt = createdAt ?? DateTime.now(),
-       steps = steps ?? [];
+       steps = steps ?? [],
+       requests = requests ?? [];
 
   final String id;
   final String task;
   final String toolName;
   final String model;
+
+  /// Thinking level, if one was requested.
+  final String? reasoning;
   final String callId;
   final String conversationId;
   final DateTime createdAt;
@@ -70,6 +88,9 @@ class AgentRun {
   String? result;
   String? error;
   final List<AgentStep> steps;
+
+  /// Every request this run made to a model.
+  final List<RequestTiming> requests;
   bool cancellationRequested;
   bool _cancellable = false;
 
@@ -83,6 +104,7 @@ class AgentRun {
     'task': redactSecrets(task),
     'tool': toolName,
     'model': model,
+    'reasoning': ?reasoning,
     'call_id': callId,
     'conversation_id': conversationId,
     'status': status.name,
@@ -93,6 +115,7 @@ class AgentRun {
     if (error != null) 'error': redactSecrets(error!),
     'cancellation_requested': cancellationRequested,
     'steps': [for (final step in steps) step.toJson()],
+    if (requests.isNotEmpty) 'requests': [for (final r in requests) r.toJson()],
   };
 
   factory AgentRun.fromJson(Map<String, dynamic> value) => AgentRun(
@@ -100,6 +123,7 @@ class AgentRun {
     task: value['task'] as String? ?? '',
     toolName: value['tool'] as String? ?? '',
     model: value['model'] as String? ?? kCheapModel,
+    reasoning: value['reasoning'] as String?,
     callId: value['call_id'] as String? ?? '',
     conversationId: value['conversation_id'] as String? ?? '',
     status: AgentRunStatus.values.asNameMap()[value['status']] ?? AgentRunStatus.failed,
@@ -113,6 +137,7 @@ class AgentRun {
       for (final item in value['steps'] as List? ?? const [])
         if (item is Map) AgentStep.fromJson(item.cast<String, dynamic>()),
     ],
+    requests: RequestTiming.listFromJson(value['requests']),
   );
 }
 
@@ -195,10 +220,18 @@ class AgentRunStore extends ChangeNotifier {
     required String task,
     required String toolName,
     String model = kCheapModel,
+    String? reasoning,
     String callId = '',
     String conversationId = '',
   }) {
-    final run = AgentRun(task: task, toolName: toolName, model: model, callId: callId, conversationId: conversationId);
+    final run = AgentRun(
+      task: task,
+      toolName: toolName,
+      model: model,
+      reasoning: reasoning,
+      callId: callId,
+      conversationId: conversationId,
+    );
     _runs.insert(0, run);
     _changed(run);
     return run;
@@ -238,8 +271,8 @@ class AgentRunStore extends ChangeNotifier {
     _changed(run);
   }
 
-  AgentStep beginStep(AgentRun run, String toolName, String arguments) {
-    final step = AgentStep(toolName: toolName, arguments: arguments);
+  AgentStep beginStep(AgentRun run, String toolName, String arguments, {RequestTiming? request}) {
+    final step = AgentStep(toolName: toolName, arguments: arguments, request: request);
     run.steps.add(step);
     _changed(run);
     return step;

@@ -5,6 +5,7 @@ for the API findings these notes build on.
 
 ```sh
 flutter run -d linux                              # dev
+flutter build linux --debug                       # quick try: ~14 s after a Dart edit
 flutter build linux --release                     # release bundle
 flutter analyze && flutter test                   # unit tests (no network)
 WOI_LIVE=1 flutter test --tags live test/live     # real OpenAI end-to-end tests

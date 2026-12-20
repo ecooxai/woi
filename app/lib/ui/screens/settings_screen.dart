@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_controller.dart';
 import '../../platform/audio_io.dart';
-import '../../platform/screen_capture.dart' show kScreenshotScales;
+import '../../platform/screen_capture.dart' show kMinScreenshotJpegQuality, kScreenshotScales;
 import '../../platform/android/android_accessibility.dart';
 import '../../core/auth/auth.dart';
 import '../../core/models/model_catalog.dart';
@@ -410,19 +410,19 @@ class _SettingsViewState extends State<SettingsView> {
         keywords: 'search internet web browse online sources tools',
       ),
       _Item(
-        'Luna pointer agent',
-        _s.liveModelClicks
-            ? 'Off with ${_s.voiceModel}: it clicks by itself.'
-            : _s.textModelEnabled
-            ? ''
-            : 'Off while the text model is disabled.',
+        'Text model for pointer actions',
+        !_s.textModelEnabled
+            ? 'Off while the text model is disabled.'
+            : _s.liveVideoModel
+            ? 'With ${_s.voiceModel} clicks are faster when this is off.'
+            : 'It finds click targets better than the realtime model.',
         (w) => _switch(
           w,
           _s.lunaPointerActive,
-          _s.liveModelClicks || !_s.textModelEnabled ? null : (v) => _apply(_s.copyWith(useLunaPointer: v)),
+          _s.textModelEnabled ? (v) => _apply(_s.withPointerAgent(v)) : null,
           key: const ValueKey('use-luna-pointer-switch'),
         ),
-        keywords: 'pointer mouse click move luna agent control',
+        keywords: 'pointer mouse click move luna agent control delegate',
       ),
       _Item(
         'Theme',
@@ -633,13 +633,13 @@ class _SettingsViewState extends State<SettingsView> {
       ),
       _Item(
         'Screenshot JPEG quality',
-        '',
+        'How much screenshots are compressed before they are sent to the AI. Lower is smaller and faster to send; small text gets harder to read.',
         (w) => _slider(
-          value: _s.screenshotJpegQuality.clamp(50, 100).toDouble(),
-          min: 50,
+          value: _s.screenshotJpegQuality.clamp(kMinScreenshotJpegQuality, 100).toDouble(),
+          min: kMinScreenshotJpegQuality.toDouble(),
           max: 100,
-          divisions: 10,
-          label: '${_s.screenshotJpegQuality}',
+          divisions: (100 - kMinScreenshotJpegQuality) ~/ 5,
+          label: '${_s.screenshotJpegQuality}%',
           semantic: 'Screenshot JPEG quality',
           onChanged: (v) => _preview(_s.copyWith(screenshotJpegQuality: v.round())),
           onChangeEnd: (v) => _apply(_s.copyWith(screenshotJpegQuality: v.round())),

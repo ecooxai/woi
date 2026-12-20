@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show File, FileMode, IOSink, Platform;
 import 'dart:math';
 import 'dart:typed_data';
@@ -19,6 +20,8 @@ import '../images/generated_image_context.dart';
 import '../media/media_context.dart';
 import '../models/message.dart';
 import '../models/message_file_attachment.dart';
+import '../responses/reasoning.dart';
+import '../responses/request_timing.dart';
 import '../util/usage_limit.dart';
 import '../settings/settings.dart';
 import '../storage/history_store.dart';
@@ -49,7 +52,12 @@ ContextOverhead contextOverhead(SessionConfig cfg, ContextAccounting accounting)
   toolSpecs: ContextManager.toolSpecTokens([for (final s in cfg.tools) s.toJson()]),
   toolSpecCount: cfg.tools.length,
   textModel: accounting == ContextAccounting.textEstimate && cfg.tools.isNotEmpty
-      ? ContextManager.textTokens(DelegationExecutor.basePrompt(directControl: liveModelSeesVideo(cfg.model)))
+      ? ContextManager.textTokens(
+          DelegationExecutor.basePrompt(
+            directControl: liveModelSeesVideo(cfg.model),
+            pointerAgent: cfg.tools.any((t) => t.name == 'control_pointer'),
+          ),
+        )
       : 0,
 );
 
@@ -199,6 +207,7 @@ class TurnPipeline extends ChangeNotifier {
     this.onTurnStart,
     this.onToolInterrupt,
     this.localCommand,
+    this.toolModel,
     this.onSelfTalk,
     this.stopWordSpotter,
     ScreenClipRecorder? screenClips,
@@ -231,6 +240,10 @@ class TurnPipeline extends ChangeNotifier {
   }
 
   final VoiceBackend Function() backendFactory;
+
+  /// The model that does a tool call, with its thinking level, so the chat
+  /// can name both from the start. Default: the caller.
+  final WorkModel Function(String tool, String? caller)? toolModel;
 
   /// Null where the screen is never streamed to the model.
   TurnScreenClips? _clips;
@@ -1244,6 +1257,9 @@ class TurnPipeline extends ChangeNotifier {
     final sub = _eventSub;
     _backend = null;
     _eventSub = null;
+    for (final id in _hostedSearches.keys.toList()) {
+      _onHostedSearch(HostedSearch(id, done: true, ok: false));
+    }
     final eventsClosed = sub?.cancel();
     final replayClosed = _endReplay();
     final micClosed = !keepMic || _micManaged ? _closeMic() : null;
@@ -3534,12 +3550,12 @@ class TurnPipeline extends ChangeNotifier {
         _awaitingResponse = false;
         _play(pcm16);
         _assistantPcm.add(pcm16);
-      case ToolCall(:final callId, :final name, :final argsJson, :final caller):
+      case ToolCall(:final callId, :final name, :final argsJson, :final caller, :final request):
         if (_holding && _echoSuspects.containsKey(_holdMsg?.id)) {
           _held.add(e); // no action before we know the turn was not echo
           return;
         }
-        _runTool(callId, name, argsJson, caller);
+        _runTool(callId, name, argsJson, caller, request);
       case Usage(:final totalContextTokens):
         context.onUsage(totalContextTokens);
       case BackendError(:final message, :final fatal, :final code):
@@ -3577,6 +3593,10 @@ class TurnPipeline extends ChangeNotifier {
         }
         _awaitingResponse = false;
         _changed();
+      case HostedSearch():
+        _onHostedSearch(e);
+      case HostedSearchAnswer():
+        _onHostedSearchAnswer(e);
       case SessionHistoryLarge():
         unawaited(_renewLiveSession());
       case ResponseDone():
@@ -3650,19 +3670,33 @@ class TurnPipeline extends ChangeNotifier {
     _persistSoon();
   }
 
-  Future<void> _runTool(String callId, String name, String argsJson, String? caller) async {
-    final info = ToolCallInfo(callId: callId, name: name, argsJson: argsJson, caller: caller ?? _sessionModel);
+  Future<void> _runTool(String callId, String name, String argsJson, String? caller, RequestTiming? request) async {
+    final worker = toolModel?.call(name, caller);
+    final info = ToolCallInfo(
+      callId: callId,
+      name: name,
+      argsJson: argsJson,
+      caller: worker?.model ?? caller ?? _sessionModel,
+      effort: worker?.effort,
+      requests: [if (request != null) _chosenBy(request, caller)],
+    );
     _addMessage(Message(kind: MessageKind.tool, tool: info));
     _toolsRunning++;
     _awaitingResponse = true;
     _changed();
     final b = _backend;
-    final outcome = await tools.dispatch(
-      name,
-      argsJson,
-      callId: callId,
-      onStatus: (s) {
-        info.status = s;
+    final outcome = await RequestTiming.collect(
+      () => tools.dispatch(
+        name,
+        argsJson,
+        callId: callId,
+        onStatus: (s) {
+          info.status = s;
+          _changed();
+        },
+      ),
+      (timing) {
+        info.requests.add(timing);
         _changed();
       },
     );
@@ -3675,6 +3709,71 @@ class TurnPipeline extends ChangeNotifier {
     if (identical(b, _backend)) b?.sendToolResult(callId, outcome.json);
     context.onConversationChanged();
     await _persistNow();
+    _changed();
+  }
+
+  /// [request] as the one that chose a call, with the model and thinking
+  /// level the session used for it.
+  RequestTiming _chosenBy(RequestTiming request, String? caller) => request.copyWith(
+    model: request.model.isEmpty ? caller ?? _sessionModel ?? '' : null,
+    effort: request.effort ?? (caller == null ? null : toolModel?.call('', caller).effort),
+    purpose: RequestTiming.chose,
+  );
+
+  /// Web searches the session's text model runs on the server, by ID.
+  final _hostedSearches = <String, ToolCallInfo>{};
+
+  void _onHostedSearch(HostedSearch s) {
+    final args = jsonEncode({if (s.query.isNotEmpty) 'query': s.query});
+    var info = _hostedSearches[s.id];
+    if (info == null) {
+      final worker = toolModel?.call('web_search', s.model);
+      _hostedSearches[s.id] = info = ToolCallInfo(
+        callId: s.id,
+        name: 'web_search',
+        argsJson: args,
+        caller: s.model ?? worker?.model,
+        effort: worker?.effort,
+        status: ToolStatus.running,
+        requests: [if (s.request != null) _chosenBy(s.request!, s.model ?? worker?.model)],
+      );
+      _addMessage(Message(kind: MessageKind.tool, tool: info));
+    }
+    if (s.query.isNotEmpty) info.argsJson = args;
+    if (s.done) {
+      _hostedSearches.remove(s.id);
+      info
+        ..status = s.ok ? ToolStatus.success : ToolStatus.error
+        ..resultJson = jsonEncode({'ok': s.ok, if (!s.ok) 'error': 'The search did not finish.'})
+        ..finishedAt = DateTime.now();
+      context.onConversationChanged();
+      _persistSoon();
+    }
+    _touchTurn();
+    _changed();
+  }
+
+  void _onHostedSearchAnswer(HostedSearchAnswer a) {
+    // Citation markers mean nothing without the service's own page list.
+    final text = a.text.replaceAll(RegExp(r'\uE200[^\uE201]*\uE201|\uE202[^\uE201]*\uE201'), '').trim();
+    final worker = toolModel?.call('web_search', a.model);
+    _addMessage(
+      Message(
+        kind: MessageKind.assistant,
+        text: text,
+        meta: {
+          'type': 'web_search',
+          'query': a.query,
+          'sources': a.sources,
+          'model': ?(a.model ?? worker?.model),
+          'reasoning': ?worker?.effort,
+          'duration_ms': ?a.duration?.inMilliseconds,
+          if (a.request != null)
+            'requests': [a.request!.copyWith(model: a.model ?? worker?.model, effort: worker?.effort).toJson()],
+        },
+      ),
+    );
+    _persistSoon();
     _changed();
   }
 

@@ -30,7 +30,7 @@ List<String> reasoningEffortChoices(String model) {
 
 /// Applies the user's text preference only where it is supported. A stale
 /// unsupported selection is reported before sending a request, never silently
-/// substituted. Dedicated pointer requests supply their own fixed reasoning.
+/// substituted.
 Map<String, Object?>? textReasoning(String model, String? effort) {
   if (effort == null) return null;
   final choices = reasoningEffortChoices(model);
@@ -42,3 +42,15 @@ Map<String, Object?>? textReasoning(String model, String? effort) {
   }
   return {'effort': effort};
 }
+
+/// The text model that does a job, with its thinking level (null: the
+/// provider's default).
+typedef WorkModel = ({String model, String? effort});
+
+/// How the chat names a model and its thinking level.
+String modelAndLevel(String model, String? effort) => effort == null ? model : '$model · reasoning $effort';
+
+/// [effort] if [model] is known to support it. For work the app starts by
+/// itself, where an unsupported level (for example after the usage guard
+/// picked another model) must not stop the action.
+String? supportedEffort(String model, String? effort) => reasoningEffortChoices(model).contains(effort) ? effort : null;

@@ -10,7 +10,7 @@ import 'fakes/fakes.dart';
 
 void main() {
   for (final mode in AuthMode.values) {
-    test('$mode uses exact Luna, no reasoning, one image, and pointer tools only', () async {
+    test('$mode uses the selected model and level, one image, and pointer tools only', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final url = Uri.parse('http://127.0.0.1:${server.port}/responses');
@@ -52,6 +52,9 @@ void main() {
       final screen = FakeScreen(width: 200, height: 100, originalWidth: 400, originalHeight: 200);
       final pointer = LunaPointerDelegate(
         client: client,
+        model: () => 'gpt-6.1-terra',
+        effort: () => 'low',
+        userText: () => 'please press test',
         capture: () => screen.capture(),
         input: input,
         enabled: () => true,
@@ -59,8 +62,9 @@ void main() {
       addTearDown(pointer.close);
       await pointer.control(action: 'click', request: 'Click the test button');
       expect(input.log, ['click 160 100 left']);
-      expect(body?['model'], 'gpt-6-luna');
-      expect(body?['reasoning'], {'effort': 'none'});
+      expect(body?['model'], 'gpt-6.1-terra');
+      expect((body?['reasoning'] as Map?)?['effort'], 'low');
+      expect(jsonEncode(body?['input']), contains('please press test'));
       expect(body?['tool_choice'], 'required');
       expect(body?['parallel_tool_calls'], isFalse);
       expect(body?['store'], isFalse);

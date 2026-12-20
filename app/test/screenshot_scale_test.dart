@@ -11,18 +11,18 @@ import 'package:woi/platform/screenshot_encode.dart';
 
 void main() {
   group('screenshot settings', () {
-    test('defaults: screen dp width and JPEG 80', () {
+    test('defaults: screen dp width and JPEG 50 %', () {
       const d = AppSettings();
       expect(d.screenshotScale, kScreenshotScaleDp);
-      expect(d.screenshotJpegQuality, 80);
+      expect(d.screenshotJpegQuality, 50);
       expect(kDefaultScreenshotScale, kScreenshotScaleDp);
-      expect(kDefaultScreenshotJpegQuality, 80);
+      expect(kDefaultScreenshotJpegQuality, 50);
     });
 
     test('older settings.json without the keys loads the defaults', () {
       final s = AppSettings.fromJson({'autoScreenshot': true, 'screenshotDelayMs': 900});
       expect(s.screenshotScale, kScreenshotScaleDp);
-      expect(s.screenshotJpegQuality, 80);
+      expect(s.screenshotJpegQuality, 50);
       expect(s.screenshotDelayMs, 900);
     });
 
@@ -38,9 +38,10 @@ void main() {
     });
 
     test('out-of-range or bad values are clamped / ignored', () {
-      final s = AppSettings.fromJson({'screenshotScale': 4, 'screenshotJpegQuality': 5});
+      final s = AppSettings.fromJson({'screenshotScale': 4, 'screenshotJpegQuality': 1});
       expect(s.screenshotScale, 1.0);
-      expect(s.screenshotJpegQuality, 50);
+      expect(s.screenshotJpegQuality, 5);
+      expect(AppSettings.fromJson({'screenshotJpegQuality': 5}).screenshotJpegQuality, 5);
       final t = AppSettings.fromJson({'screenshotScale': 'big', 'screenshotJpegQuality': 120});
       expect(t.screenshotScale, kScreenshotScaleDp);
       expect(t.screenshotJpegQuality, 100);
