@@ -457,6 +457,23 @@ class AppActions {
         final kbps = _kbps(lv);
         next = s.copyWith(screenVideoKbps: kbps);
         done = 'screen video bitrate ${bitrateLabel(kbps)}';
+      case 'recording_quality' || 'audio_quality' || 'recording_rate':
+        final rates = c.recordingRates;
+        final number = double.tryParse(RegExp(r'\d+(\.\d+)?').firstMatch(lv)?[0] ?? '');
+        final rate = number != null
+            ? (number < 1000 ? number * 1000 : number).round()
+            : lv.contains('high') || lv.contains('best')
+            ? 48000
+            : lv.contains('standard') || lv.contains('medium') || lv.contains('normal')
+            ? 24000
+            : lv.contains('small') || lv.contains('low')
+            ? 16000
+            : 0;
+        if (!rates.contains(rate)) {
+          throw AppActionError('recording quality must be ${rates.map(recordingRateLabel).join(', ')}');
+        }
+        next = s.copyWith(recordingRate: rate);
+        done = 'recording quality ${recordingRateLabel(rate)}';
       case 'auto_screenshot' || 'screenshots' || 'screenshot':
         final on = _onOff(lv, 'auto_screenshot');
         next = s.copyWith(autoScreenshot: on);
@@ -568,7 +585,7 @@ class AppActions {
       default:
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
-          'edit_apply_delay, echo_cancellation, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, reply_delay, idle_standby, '
+          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, reply_delay, idle_standby, '
           'use_luna_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );

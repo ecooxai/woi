@@ -144,6 +144,16 @@ const kChatPaneMaxFraction = 0.6;
 /// Choices for [AppSettings.editApplyDelay] (seconds).
 const kEditApplyDelays = [0, 3, 5, 10, kRequireApproval];
 
+/// Choices for [AppSettings.recordingRate] (Hz), best first.
+const kRecordingRates = [48000, 24000, 16000];
+
+/// "High (48 kHz)"
+String recordingRateLabel(int rate) => switch (rate) {
+  48000 => 'High (48 kHz)',
+  24000 => 'Standard (24 kHz)',
+  _ => 'Small files (${rate ~/ 1000} kHz)',
+};
+
 /// [AppSettings.screenVideoKbps] default, range and step.
 const kDefaultScreenVideoKbps = 1000;
 const kMinScreenVideoKbps = 250;
@@ -207,6 +217,7 @@ class AppSettings {
     this.cameraReplacesScreenshot = false,
     this.fallbackToDirectOnLimit = false,
     this.echoCancellation = true,
+    this.recordingRate = 48000,
     this.androidAudioRoute = AndroidAudioRoute.phone,
     this.stopWordDetection = true,
     this.stopWords = const ['stop'],
@@ -348,6 +359,11 @@ class AppSettings {
   /// microphone: PipeWire WebRTC echo canceller on Linux, the platform
   /// AEC/NS/AGC for Android Phone, software AEC for Android Media, and libwebrtc for gpt-live.
   final bool echoCancellation;
+
+  /// Sample rate (Hz) of the recordings saved in the chat, one of
+  /// [kRecordingRates]. The voice models take 24 kHz whatever this is; at 48
+  /// GPT-Live also gets its microphone audio less compressed.
+  final int recordingRate;
 
   /// Android only: [AndroidAudioRoute.phone] (default) or media.
   final AndroidAudioRoute androidAudioRoute;
@@ -494,6 +510,7 @@ class AppSettings {
     int? editApplyDelay,
     bool? cameraReplacesScreenshot,
     bool? echoCancellation,
+    int? recordingRate,
     AndroidAudioRoute? androidAudioRoute,
     bool? stopWordDetection,
     List<String>? stopWords,
@@ -545,6 +562,7 @@ class AppSettings {
     cameraReplacesScreenshot: cameraReplacesScreenshot ?? this.cameraReplacesScreenshot,
     fallbackToDirectOnLimit: fallbackToDirectOnLimit ?? this.fallbackToDirectOnLimit,
     echoCancellation: echoCancellation ?? this.echoCancellation,
+    recordingRate: recordingRate ?? this.recordingRate,
     androidAudioRoute: androidAudioRoute ?? this.androidAudioRoute,
     stopWordDetection: stopWordDetection ?? this.stopWordDetection,
     stopWords: stopWords ?? this.stopWords,
@@ -555,6 +573,10 @@ class AppSettings {
     useLatestModels: useLatestModels ?? this.useLatestModels,
     knownModels: knownModels ?? this.knownModels,
   );
+
+  /// The most GPT-Live's microphone audio may use (Opus); null: WebRTC's own
+  /// choice, about 32 kbit/s.
+  int? get liveMicKbps => recordingRate >= 48000 ? 64 : null;
 
   /// Whether a change requires reconnecting the live session.
   bool sessionDiffers(AppSettings o) =>
@@ -568,6 +590,7 @@ class AppSettings {
       o.realtimeModel != realtimeModel ||
       o.voice != voice ||
       o.liveVoice != liveVoice ||
+      (backendMode.isLive && o.liveMicKbps != liveMicKbps) ||
       (backendMode.isLive
           ? liveModelSeesVideo(voiceModel) &&
                 (o.liveEagerness != liveEagerness ||
@@ -617,6 +640,7 @@ class AppSettings {
     'cameraReplacesScreenshot': cameraReplacesScreenshot,
     'fallbackToDirectOnLimit': fallbackToDirectOnLimit,
     'echoCancellation': echoCancellation,
+    'recordingRate': recordingRate,
     'androidAudioRoute': androidAudioRoute.name,
     'stopWordDetection': stopWordDetection,
     'stopWords': stopWords,
@@ -697,6 +721,7 @@ class AppSettings {
       cameraReplacesScreenshot: b('cameraReplacesScreenshot', d.cameraReplacesScreenshot),
       fallbackToDirectOnLimit: b('fallbackToDirectOnLimit', d.fallbackToDirectOnLimit),
       echoCancellation: b('echoCancellation', d.echoCancellation),
+      recordingRate: kRecordingRates.contains(j['recordingRate']) ? j['recordingRate']! as int : d.recordingRate,
       androidAudioRoute: AndroidAudioRoute.values.asNameMap()[j['androidAudioRoute']] ?? d.androidAudioRoute,
       stopWordDetection: b('stopWordDetection', d.stopWordDetection),
       stopWords: j['stopWords'] is List

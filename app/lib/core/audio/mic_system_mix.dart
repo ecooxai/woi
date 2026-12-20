@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../platform/audio_io.dart';
 import 'wav.dart';
 
-/// Bounded, sample-aligned 24 kHz mono mixer. Both sources get equal headroom
+/// Bounded, sample-aligned mono mixer. Both sources get equal headroom
 /// and saturate safely; a stalled source contributes silence rather than
 /// retaining seconds of old audio and replaying it after recovery.
 class MicSystemPcmMixer {
@@ -50,7 +50,9 @@ class MicSystemPcmMixer {
 /// Owns both captures. Closing a cancelled or released hold closes both
 /// native streams, even when one of them ends unexpectedly.
 class MicSystemMixStream implements MicStream {
-  MicSystemMixStream(this._mic, this._system) {
+  MicSystemMixStream(this._mic, this._system, {int sampleRate = 24000})
+    : _frame = sampleRate ~/ 50,
+      _mixer = MicSystemPcmMixer(maxBufferedSamples: sampleRate ~/ 5) {
     _micSub = _mic.chunks.listen(_mixer.addMic, onError: _fail, onDone: _ended);
     _systemSub = _system.chunks.listen(
       _mixer.addSystem,
@@ -59,14 +61,15 @@ class MicSystemMixStream implements MicStream {
     );
     _timer = Timer.periodic(const Duration(milliseconds: 20), (_) {
       if (_closed) return;
-      final chunk = _mixer.take(480);
+      final chunk = _mixer.take(_frame);
       _level.value = rmsToMeter(pcm16Rms(chunk));
       _chunks.add(chunk);
     });
   }
 
   final MicStream _mic, _system;
-  final _mixer = MicSystemPcmMixer();
+  final int _frame; // 20 ms
+  final MicSystemPcmMixer _mixer;
   final _chunks = StreamController<Uint8List>.broadcast();
   final _level = ValueNotifier<double>(0);
   late final StreamSubscription<Uint8List> _micSub, _systemSub;
@@ -102,7 +105,7 @@ class MicSystemMixStream implements MicStream {
       // bounded, so this cannot append a stale multi-second recording tail.
       while (_mixer.pendingSamples > 0) {
         final pending = _mixer.pendingSamples;
-        _chunks.add(_mixer.take(pending > 480 ? 480 : pending));
+        _chunks.add(_mixer.take(pending > _frame ? _frame : pending));
       }
       _level.value = 0;
       await _chunks.close();

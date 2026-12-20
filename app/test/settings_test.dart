@@ -162,6 +162,13 @@ void main() {
       ['250 kbit/s', '1 Mbit/s', '1.25 Mbit/s', '1.5 Mbit/s'],
     );
     expect(AppSettings.fromJson(noVideo.toJson()).liveScreenVideo, isFalse);
+    expect(AppSettings.fromJson(const {}).recordingRate, 48000);
+    final smaller = keyed.copyWith(recordingRate: 16000);
+    expect(AppSettings.fromJson(smaller.toJson()).recordingRate, 16000);
+    expect(AppSettings.fromJson(const {'recordingRate': 11025}).recordingRate, 48000);
+    expect((keyed.liveMicKbps, smaller.liveMicKbps), (64, null));
+    expect(smaller.sessionDiffers(keyed), isTrue, reason: "the call's audio bitrate is fixed when it opens");
+    expect(smaller.sessionDiffers(keyed.copyWith(recordingRate: 24000)), isFalse);
     final older = live.copyWith(voiceModel: 'gpt-live-1.1');
     expect(older.copyWith(replyDelayMs: 3000).sessionDiffers(older), isFalse, reason: '1.1 does not use it');
     final sel = createVoiceBackend(BackendContext(settings: longer, credentials: () async => null));

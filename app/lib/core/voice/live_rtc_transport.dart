@@ -81,6 +81,7 @@ class LiveRtcOptions {
     this.autoGainControl = true,
     this.screenVideo = false,
     this.screenVideoKbps = 1000,
+    this.micKbps,
   });
 
   /// Case-insensitive substring of the input device label (null = default).
@@ -101,6 +102,28 @@ class LiveRtcOptions {
 
   /// The most that video may use (kbit/s); a still screen needs far less.
   final int screenVideoKbps;
+
+  /// The most the microphone's Opus audio may use (kbit/s); null leaves it to
+  /// WebRTC (about 32 for speech).
+  final int? micKbps;
+}
+
+/// [sdp] (the other side's answer) asking for Opus audio of up to [kbps].
+String withOpusBitrate(String sdp, int kbps) {
+  final pt = RegExp(r'^a=rtpmap:(\d+) opus/48000', multiLine: true, caseSensitive: false).firstMatch(sdp)?[1];
+  if (pt == null) return sdp;
+  final rate = 'maxaveragebitrate=${kbps * 1000}';
+  final fmtp = RegExp('^a=fmtp:$pt ([^\r\n]*)', multiLine: true);
+  if (fmtp.hasMatch(sdp)) {
+    return sdp.replaceFirstMapped(fmtp, (m) {
+      final kept = m[1]!.split(';').where((p) => p.trim().isNotEmpty && !p.trim().startsWith('maxaveragebitrate='));
+      return 'a=fmtp:$pt ${[...kept, rate].join(';')}';
+    });
+  }
+  return sdp.replaceFirstMapped(
+    RegExp('^a=rtpmap:$pt [^\r\n]*(\r?\n)', multiLine: true),
+    (m) => '${m[0]}a=fmtp:$pt $rate${m[1]}',
+  );
 }
 
 typedef LiveRtcTransportFactory = LiveRtcTransport Function();

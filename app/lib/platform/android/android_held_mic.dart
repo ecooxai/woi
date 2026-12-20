@@ -10,14 +10,14 @@ import 'android_bridge.dart';
 /// Microphone-only held recording, separate from normal listening, with an
 /// explicit native readiness event and an awaited microphone-release handoff.
 class AndroidHeldMic implements MicStream {
-  AndroidHeldMic._() {
+  AndroidHeldMic._(int sampleRate) {
     _subscription = const EventChannel('woi/android/held_audio')
-        .receiveBroadcastStream()
+        .receiveBroadcastStream({'sampleRate': sampleRate})
         .listen(_data, onError: _error, onDone: _done);
   }
 
-  static Future<AndroidHeldMic> open() async {
-    final stream = AndroidHeldMic._();
+  static Future<AndroidHeldMic> open({int sampleRate = 24000}) async {
+    final stream = AndroidHeldMic._(sampleRate);
     try {
       await stream._ready.future.timeout(const Duration(seconds: 8));
       return stream;

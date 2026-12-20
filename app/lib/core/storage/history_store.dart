@@ -6,8 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../platform/app_paths.dart';
+import '../audio/resample.dart';
 import '../audio/wav.dart';
 import '../models/message.dart';
+import '../voice/voice_backend.dart' show kVoiceSampleRate;
 
 class ConversationSummary {
   const ConversationSummary({
@@ -170,7 +172,8 @@ class HistoryStore {
   // per message, while unrelated messages keep saving independently.
   final Map<String, Future<AudioClip>> _audioWrites = {};
 
-  Future<AudioClip> saveAudio(String messageId, Uint8List pcm16) {
+  /// [sampleRate] is the rate of [pcm16]; [maxRate] makes the file smaller.
+  Future<AudioClip> saveAudio(String messageId, Uint8List pcm16, {int sampleRate = kVoiceSampleRate, int? maxRate}) {
     final path = p.join(paths.audioDir, '$messageId.wav');
     final snapshot = Uint8List.fromList(pcm16);
     final previous = _audioWrites[messageId];
@@ -180,8 +183,12 @@ class HistoryStore {
     late final Future<AudioClip> next;
     next = ready
         .then((_) async {
-          await writeWav(path, snapshot);
-          return AudioClip(path: path, durationMs: pcmDurationMs(snapshot.length));
+          final rate = maxRate != null && maxRate < sampleRate ? maxRate : sampleRate;
+          await writeWav(path, await resamplePcm16Async(snapshot, sampleRate, rate), sampleRate: rate);
+          return AudioClip(
+            path: path,
+            durationMs: pcmDurationMs(snapshot.length, sampleRate: sampleRate),
+          );
         })
         .whenComplete(() {
           if (identical(_audioWrites[messageId], next)) _audioWrites.remove(messageId);

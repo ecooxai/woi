@@ -23,14 +23,14 @@ import kotlin.math.sqrt
  * released before Dart may resume ordinary listening. */
 object WoiHeldAudio {
     private const val RATE = 24000
-    private const val FRAMES = 480
     private val lock = Any()
     private var sequence = 0
     @Volatile private var current: Capture? = null
     private val retiring = CopyOnWriteArrayList<Capture>()
     private var lastStatus: Map<String, Any?> = emptyMap()
 
-    private class Capture(val id: Int, val events: EventChannel.EventSink) {
+    private class Capture(val id: Int, val rate: Int, val events: EventChannel.EventSink) {
+        val frames = rate / 50 // 20 ms
         @Volatile var cancelled = false
         @Volatile var workerStarted = false
         val done = CountDownLatch(1)
@@ -49,6 +49,10 @@ object WoiHeldAudio {
         )
     }
 
+    /** The rate Dart asked for; every Android device converts to 48 kHz. */
+    internal fun rateOf(arguments: Any?): Int =
+        ((arguments as? Map<*, *>)?.get("sampleRate") as? Int)?.takeIf { it in 16000..48000 } ?: RATE
+
     private fun active(capture: Capture) = current === capture && !capture.cancelled
     fun isRequested() = current?.let { !it.cancelled } == true
     fun status(): Map<String, Any?> = (current?.status() ?: lastStatus) + mapOf(
@@ -65,7 +69,7 @@ object WoiHeldAudio {
                 events.error("held_audio", "Held microphone recording requires Android 10 or newer", null)
                 return
             }
-            val capture = Capture(++sequence, events)
+            val capture = Capture(++sequence, rateOf(arguments), events)
             current = capture
             try {
                 WoiForegroundService.startHeldAudio(WoiBridge.appContext)
@@ -99,16 +103,18 @@ object WoiHeldAudio {
 
     @Suppress("MissingPermission")
     private fun record(capture: Capture) {
+        val rate = capture.rate
+        val frames = capture.frames
         var microphone: AudioRecord? = null
         var aec: AcousticEchoCanceler? = null
         var recordingCallback: AudioManager.AudioRecordingCallback? = null
         try {
-            val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            check(min > 0) { "24 kHz microphone capture is unavailable" }
-            val size = max(min * 4, FRAMES * 2 * 4)
+            val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            check(min > 0) { "$rate Hz microphone capture is unavailable" }
+            val size = max(min * 4, frames * 2 * 4)
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
             val micRecord = AudioRecord.Builder()
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setAudioFormat(format).setBufferSizeInBytes(size).build()
@@ -139,7 +145,7 @@ object WoiHeldAudio {
             check(micRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "The microphone did not start recording"
             }
-            val micFrames = ShortArray(FRAMES)
+            val micFrames = ShortArray(frames)
             val queued = AtomicInteger(0)
             var ready = false
             while (active(capture)) {
@@ -156,16 +162,16 @@ object WoiHeldAudio {
                         if (active(capture)) capture.events.success(mapOf("ready" to true, "sources" to listOf("microphone")))
                     }
                 }
-                val pcm = ByteArray(FRAMES * 2)
+                val pcm = ByteArray(frames * 2)
                 var micPower = 0.0
-                for (i in 0 until FRAMES) {
+                for (i in 0 until frames) {
                     val sample = micFrames[i].toInt()
                     micPower += sample.toDouble() * sample
                     pcm[i * 2] = sample.toByte()
                     pcm[i * 2 + 1] = (sample shr 8).toByte()
                 }
                 capture.micPower += micPower
-                capture.samples += FRAMES
+                capture.samples += frames
                 check(queued.incrementAndGet() <= 25) { "Audio delivery stalled; recording cancelled" }
                 WoiBridge.main.post {
                     try {

@@ -386,7 +386,8 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
   @override
   Future<void> setAnswer(String sdp) async {
     final pc = _pc ?? (throw StateError('createOffer() first'));
-    await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+    final kbps = options.micKbps;
+    await pc.setRemoteDescription(RTCSessionDescription(kbps == null ? sdp : withOpusBitrate(sdp, kbps), 'answer'));
   }
 
   /// How long the mic must stay off before recording stops (push-to-talk

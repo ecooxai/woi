@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-/// Microphone capture: PCM16, 24 kHz, mono.
+/// Microphone capture: PCM16 mono, 24 kHz unless another rate was asked for.
 abstract class MicStream {
   /// Raw audio chunks (even byte length, typically 10–40 ms each).
   Stream<Uint8List> get chunks;
@@ -121,5 +121,16 @@ abstract interface class HeldAudioCapture {
   bool get includesSystemAudio;
 
   /// Opens the platform's held-recording source without starting screen share.
-  Future<MicStream> openHeldAudio();
+  Future<MicStream> openHeldAudio({int sampleRate = 24000});
+}
+
+/// Optional [AudioIO] capability: the microphone at a higher rate than the
+/// voice models take, for the saved recordings.
+abstract interface class RecordingMicCapable {
+  /// The best rate (Hz) this device records at.
+  int get maxRecordingRate;
+
+  /// A second capture of the microphone in use, or null when there is none
+  /// at [sampleRate]. [managed]: WebRTC owns the main capture.
+  Future<MicStream?> openRecordingMic(int sampleRate, {required bool managed});
 }

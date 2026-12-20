@@ -364,6 +364,21 @@ class _SettingsViewState extends State<SettingsView> {
         keywords: 'audio speakers music videos',
       ),
       _Item(
+        'Recording quality',
+        '',
+        detail: c.platform.audio is AudioRouted
+            ? 'High: held recordings at 48 kHz, and GPT-Live hears you less compressed. Spoken turns are saved at 24 kHz.'
+            : 'For the recordings in the chat. High saves the microphone itself, at about 6 MB a minute.',
+        (w) => _select<int>(
+          id: 'recording-quality',
+          options: c.recordingRates,
+          value: c.recordingRate,
+          label: recordingRateLabel,
+          onChanged: (v) => _apply(_s.copyWith(recordingRate: v)),
+        ),
+        keywords: 'audio microphone sample rate khz hz sound file size wav',
+      ),
+      _Item(
         'Reply delay',
         '',
         detail: _s.backendMode.isLive

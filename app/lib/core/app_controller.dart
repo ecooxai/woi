@@ -4,6 +4,7 @@ export 'clipboard/app_clipboard.dart';
 export 'prompts.dart';
 
 import 'dart:convert';
+import 'dart:math' show max, min;
 import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/foundation.dart';
@@ -57,6 +58,7 @@ import 'notes/note.dart';
 import 'notes/note_controller.dart';
 import 'notes/note_store.dart';
 import 'notes/pinned_note.dart';
+import 'audio/resample.dart';
 import 'audio/stop_word_spotter.dart';
 import 'pipeline/turn_pipeline.dart';
 import 'prompts.dart';
@@ -462,14 +464,19 @@ class AppController extends ChangeNotifier {
 
   HeldAudioRecorder? _heldAudio;
   String? _heldConversationId;
+  int _heldRate = kVoiceSampleRate;
   HeldAudioRecorder get heldAudio => _heldAudio ??= HeldAudioRecorder(
     open: () async {
       final audio = platform.audio;
       if (audio is! HeldAudioCapture) {
         throw UnsupportedError('Held audio recording is unavailable on this device');
       }
-      return (audio as HeldAudioCapture).openHeldAudio();
+      final rate = max(kVoiceSampleRate, recordingRate);
+      final mic = await (audio as HeldAudioCapture).openHeldAudio(sampleRate: rate);
+      _heldRate = rate;
+      return mic;
     },
+    sampleRate: () => _heldRate,
     suspendListening: () async {
       _heldConversationId = pipeline.conversation.id;
       await pipeline.suspendForRecording();
@@ -477,6 +484,7 @@ class AppController extends ChangeNotifier {
     resumeListening: () => pipeline.resumeAfterRecording(),
     submit: (pcm, isCurrent) async {
       final conversationId = _heldConversationId;
+      final rate = _heldRate;
       final includesSystemAudio = (platform.audio as HeldAudioCapture).includesSystemAudio;
       final sources = includesSystemAudio ? 'microphone and system audio' : 'microphone';
       final describe = realtimeAudioDescriber(
@@ -489,13 +497,15 @@ class AppController extends ChangeNotifier {
             'Return only the transcript. If music or other non-speech sounds matter, append a short '
             '[Audio: ...] description; do not invent words when speech is unclear.',
       );
-      final text = await describe(pcm, title: 'held $sources recording');
+      final voicePcm = await resamplePcm16Async(pcm, rate, kVoiceSampleRate);
+      if (!isCurrent()) return;
+      final text = await describe(voicePcm, title: 'held $sources recording');
       if (!isCurrent()) return;
       if (pipeline.conversation.id != conversationId) {
         throw StateError('Conversation changed before the recording could be sent');
       }
       if (text.trim().isEmpty) throw StateError('No transcript or audio description was returned');
-      await pipeline.sendRecordedAudio(pcm, text, includesSystemAudio: includesSystemAudio);
+      await pipeline.sendRecordedAudio(pcm, text, includesSystemAudio: includesSystemAudio, sampleRate: rate);
     },
     report: (message) => pipeline.notice(message),
   );
@@ -749,7 +759,23 @@ class AppController extends ChangeNotifier {
     stopWordDetection: _settings.stopWordDetection,
     stopWords: _settings.stopWords,
     idleStandby: Duration(seconds: _settings.idleStandbySeconds),
+    recordingRate: recordingRate,
   );
+
+  /// The recording qualities this device has, best first.
+  List<int> get recordingRates {
+    final most = switch (platform.audio) {
+      final RecordingMicCapable a => a.maxRecordingRate,
+      _ => kVoiceSampleRate,
+    };
+    return [
+      for (final r in kRecordingRates)
+        if (r <= most) r,
+    ];
+  }
+
+  /// [AppSettings.recordingRate], as far as this device can.
+  int get recordingRate => min(_settings.recordingRate, recordingRates.first);
 
   /// Instructions used by the next live session, without loading credentials.
   String get contextInstructions {
@@ -870,6 +896,7 @@ class AppController extends ChangeNotifier {
     } else if (next.androidAudioRoute != prev.androidAudioRoute) {
       await _applyAudioRoute(prev);
     }
+    if (next.recordingRate != prev.recordingRate) await pipeline.reopenRecordingMic();
     if (next.micMode != prev.micMode) {
       await pipeline.setMicMode(next.micMode);
       if (_inBackground) _scheduleBackgroundSuspend();

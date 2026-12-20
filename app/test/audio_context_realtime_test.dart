@@ -198,7 +198,7 @@ void main() {
     make(
       reader: (path) async {
         if (path == 'missing') throw const FileSystemException('missing');
-        return encodeWav(Uint8List(48), sampleRate: 16000);
+        return encodeWav(Uint8List(48), sampleRate: 96000);
       },
     );
     await backend.connect(

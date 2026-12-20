@@ -480,7 +480,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
       try {
         // User input_audio accepts PCM in the session format. WAV container
         // bytes are not PCM. Load just this clip, then release it next turn.
-        final pcm = decodePcm16Wav(await _readRecordedAudio(recording.path));
+        final pcm = await decodeRecordingForVoice(await _readRecordedAudio(recording.path));
         content = {
           'type': 'input_audio',
           'audio': base64Encode(pcm),

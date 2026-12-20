@@ -19,7 +19,8 @@ import 'pipewire_aec.dart';
 /// reference is the default sink's monitor: everything the speakers play is
 /// removed. An unavailable canceller is reported to the caller instead of
 /// silently exposing uncancelled speaker audio to voice activity detection.
-class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalEchoCapture, HeldAudioCapture {
+class LinuxAudioIO
+    implements AudioIO, EchoCancellable, RawMicCapable, ExternalEchoCapture, HeldAudioCapture, RecordingMicCapable {
   LinuxAudioIO({this.captureLatencyMs = 20, this.playbackLatencyMs = 40, PipewireEchoCancel? echoCanceller})
     : _aec = echoCanceller ?? PipewireEchoCancel(log: (m) => debugPrint('woi aec: $m'));
 
@@ -57,7 +58,8 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
     return EchoCaptureLease(deviceName: name, deviceLabel: _aec.sourceDescription, release: () async => _aec.release());
   }
 
-  (String, List<String>) _captureCommand({String? target}) {
+  (String, List<String>) _captureCommand({String? target, int rate = kVoiceSampleRate, int? latencyMs}) {
+    final latency = latencyMs ?? captureLatencyMs;
     final pw = which('pw-record');
     if (pw != null) {
       return (
@@ -66,13 +68,13 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
           '--raw',
           if (target != null) ...['--target', target],
           '--rate',
-          _rate,
+          '$rate',
           '--channels',
           '1',
           '--format',
           's16',
           '--latency',
-          '${captureLatencyMs}ms',
+          '${latency}ms',
           '-',
         ],
       );
@@ -84,10 +86,10 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
         [
           '--raw',
           if (target != null) '--device=$target',
-          '--rate=$_rate',
+          '--rate=$rate',
           '--channels=1',
           '--format=s16le',
-          '--latency-msec=$captureLatencyMs',
+          '--latency-msec=$latency',
         ],
       );
     }
@@ -145,10 +147,12 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
   }
 
   @override
-  Future<MicStream> openMic() async {
+  Future<MicStream> openMic() => _openMic();
+
+  Future<MicStream> _openMic({int rate = kVoiceSampleRate, int? latencyMs}) async {
     final lease = await acquireEchoCapture();
     try {
-      final (exe, args) = _captureCommand(target: lease?.deviceName ?? _source);
+      final (exe, args) = _captureCommand(target: lease?.deviceName ?? _source, rate: rate, latencyMs: latencyMs);
       final (e, a) = withDefaultSigpipe(exe, args);
       final proc = await Process.start(e, a);
       return _LinuxMic(proc, lease == null ? null : () => unawaited(lease.release()));
@@ -159,11 +163,19 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
   }
 
   @override
+  int get maxRecordingRate => 48000;
+
+  // Nobody waits for these chunks: larger ones cost less.
+  @override
+  Future<MicStream?> openRecordingMic(int sampleRate, {required bool managed}) =>
+      _openMic(rate: sampleRate, latencyMs: 60);
+
+  @override
   bool get includesSystemAudio => true;
 
   @override
-  Future<MicStream> openHeldAudio() async {
-    final mic = await openMic();
+  Future<MicStream> openHeldAudio({int sampleRate = kVoiceSampleRate}) async {
+    final mic = await _openMic(rate: sampleRate);
     try {
       final pw = which('pw-record');
       final String exe;
@@ -173,7 +185,7 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
         args = [
           '--raw',
           '--rate',
-          _rate,
+          '$sampleRate',
           '--channels',
           '1',
           '--format',
@@ -193,11 +205,11 @@ class LinuxAudioIO implements AudioIO, EchoCancellable, RawMicCapable, ExternalE
         if (sink.isEmpty || result.exitCode != 0) {
           throw StateError('System audio output is unavailable');
         }
-        args = ['--raw', '--device=$sink.monitor', '--rate=$_rate', '--channels=1', '--format=s16le'];
+        args = ['--raw', '--device=$sink.monitor', '--rate=$sampleRate', '--channels=1', '--format=s16le'];
       }
       final (e, a) = withDefaultSigpipe(exe, args);
       final system = _LinuxMic(await Process.start(e, a));
-      return MicSystemMixStream(mic, system);
+      return MicSystemMixStream(mic, system, sampleRate: sampleRate);
     } catch (_) {
       await mic.close();
       rethrow;
