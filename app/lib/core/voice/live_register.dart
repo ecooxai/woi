@@ -18,6 +18,7 @@ void registerGptLive() {
           echoCancellation: ctx.settings.echoCancellation,
           androidAudioRoute: ctx.settings.androidAudioRoute.name,
           screenVideo: ctx.settings.liveSeesScreenVideo,
+          screenVideoKbps: ctx.settings.screenVideoKbps,
         ),
         captureDeviceProvider: ctx.settings.echoCancellation && ctx.audio is ExternalEchoCapture
             ? (ctx.audio! as ExternalEchoCapture).acquireEchoCapture

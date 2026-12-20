@@ -65,9 +65,9 @@ abstract interface class LiveRtcScreenVideo {
 }
 
 /// How the screen is streamed: GPT-Live samples and shrinks the frames itself,
-/// and at this bitrate 720 lines stay as readable as 1080 (measured).
+/// and 720 lines stay as readable as 1080 (measured). The most it may use is
+/// [LiveRtcOptions.screenVideoKbps].
 const kScreenVideoFps = 8;
-const kScreenVideoKbps = 500;
 const kScreenVideoHeight = 720;
 
 /// Device and processing options for a WebRTC transport.
@@ -80,6 +80,7 @@ class LiveRtcOptions {
     this.noiseSuppression = true,
     this.autoGainControl = true,
     this.screenVideo = false,
+    this.screenVideoKbps = 1000,
   });
 
   /// Case-insensitive substring of the input device label (null = default).
@@ -97,6 +98,9 @@ class LiveRtcOptions {
 
   /// Offer a video line for [LiveRtcScreenVideo].
   final bool screenVideo;
+
+  /// The most that video may use (kbit/s); a still screen needs far less.
+  final int screenVideoKbps;
 }
 
 typedef LiveRtcTransportFactory = LiveRtcTransport Function();

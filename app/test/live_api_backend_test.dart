@@ -209,6 +209,7 @@ void main() {
     final click = (responses['tools'] as List).first as Map;
     expect((click['parameters'] as Map)['required'], contains('image_width'));
     expect(rig.screens.single.shares, [true]);
+    expect(rig.backend.sendsScreenVideo, isTrue);
     // Exact points still come from the app's full-size screenshot.
     rig.picture(1);
     expect(rig.pictures, hasLength(1));
@@ -231,6 +232,7 @@ void main() {
       expect((body['session']! as Map)['speech_eagerness'], 'high');
       expect(((body['session']! as Map)['audio'] as Map)['output'], {'voice': 'cove'});
       expect(rig.screens.single.shares.last, isFalse);
+      expect(rig.backend.sendsScreenVideo, isFalse);
       final error = rig.events.whereType<BackendError>().single;
       expect((error.code, error.fatal), ('live_key_refused', false));
       expect(error.message, isNot(contains('synthetic')));

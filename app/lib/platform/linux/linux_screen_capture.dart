@@ -8,10 +8,10 @@ import 'exec_util.dart';
 /// X11 full-screen capture via `ffmpeg -f x11grab` (~0.2 s for 1080p),
 /// falling back to ImageMagick `import` (~0.6 s).
 class LinuxScreenCapture implements ScreenCapture {
-  (int, int)? _cachedGeometry;
-  DateTime _geometryAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static (int, int)? _cachedGeometry;
+  static DateTime _geometryAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  Future<(int, int)> _displayGeometry() async {
+  static Future<(int, int)> displayGeometry() async {
     final now = DateTime.now();
     if (_cachedGeometry != null && now.difference(_geometryAt) < const Duration(seconds: 10)) {
       return _cachedGeometry!;
@@ -45,7 +45,7 @@ class LinuxScreenCapture implements ScreenCapture {
     int? jpegQuality = kDefaultScreenshotJpegQuality,
     int? maxWidth,
   }) async {
-    final (ow, oh) = await _displayGeometry();
+    final (ow, oh) = await displayGeometry();
     final (w, h) = screenshotSize(ow, oh, scale, maxWidth: maxWidth);
     final jpeg = jpegQuality != null;
     Uint8List bytes;

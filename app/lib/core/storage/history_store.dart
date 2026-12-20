@@ -23,7 +23,8 @@ class ConversationSummary {
 }
 
 /// Persists conversations as JSON plus media (wav/png) under the data dir:
-/// `conversations/{id}.json`, `audio/{msgId}.wav`, `images/{msgId}.png`.
+/// `conversations/{id}.json`, `audio/{msgId}.wav`, `images/{msgId}.png`,
+/// `videos/{msgId}.mp4`.
 class HistoryStore {
   HistoryStore(this.paths);
   final AppPaths paths;
@@ -133,6 +134,8 @@ class HistoryStore {
     return all.isEmpty ? null : load(all.first.id);
   }
 
+  bool isDeleted(String id) => _deleted.contains(id);
+
   Future<void> delete(String id) {
     _deleted.add(id);
     _pendingSaves.remove(id)?.cancel();
@@ -143,7 +146,7 @@ class HistoryStore {
 
   Iterable<String> _mediaPaths(Conversation c) sync* {
     for (final m in c.messages) {
-      for (final path in [m.audio?.path, m.image?.path]) {
+      for (final path in [m.audio?.path, m.image?.path, m.video?.path, m.video?.poster]) {
         if (path != null && p.isWithin(paths.dataDir, path)) yield path;
       }
     }

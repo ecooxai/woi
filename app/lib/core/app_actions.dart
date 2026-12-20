@@ -453,6 +453,10 @@ class AppActions {
         next = s.copyWith(liveScreenVideo: on);
         done =
             'live screen video ${on ? 'on' : 'off'}${on && s.apiKey.trim().isEmpty ? ' (needs a saved API key)' : ''}';
+      case 'screen_video_bitrate' || 'video_bitrate' || 'live_screen_video_bitrate':
+        final kbps = _kbps(lv);
+        next = s.copyWith(screenVideoKbps: kbps);
+        done = 'screen video bitrate ${bitrateLabel(kbps)}';
       case 'auto_screenshot' || 'screenshots' || 'screenshot':
         final on = _onOff(lv, 'auto_screenshot');
         next = s.copyWith(autoScreenshot: on);
@@ -553,7 +557,7 @@ class AppActions {
       default:
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
-          'edit_apply_delay, echo_cancellation, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screenshot_delay, reply_delay, idle_standby, '
+          'edit_apply_delay, echo_cancellation, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, reply_delay, idle_standby, '
           'use_luna_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );
@@ -574,6 +578,15 @@ class AppActions {
     if (_on.hasMatch(lv)) return true;
     if (_off.hasMatch(lv)) return false;
     throw AppActionError('$name must be on or off');
+  }
+
+  /// "1000" / "1 mbps" / "1.5 Mbit/s" / "500k" -> kbit/s.
+  static int _kbps(String lv) {
+    final m = RegExp(r'\d+(\.\d+)?').firstMatch(lv);
+    if (m == null) throw AppActionError('screen video bitrate needs a number, e.g. 1000 kbps or 1 Mbps');
+    var kbps = double.parse(m[0]!);
+    if (kbps < 10 || RegExp(r'\d\s*m').hasMatch(lv)) kbps *= 1000;
+    return kbps.round().clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps);
   }
 
   /// "off" / "on" (the default) / "90" / "2 min" / "90s" -> seconds.

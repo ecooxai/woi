@@ -66,6 +66,54 @@ class AudioClip {
       AudioClip(path: j['path'] as String, durationMs: (j['ms'] as num?)?.toInt() ?? 0);
 }
 
+/// What the model saw of the screen during one turn: a local recording made
+/// alongside the live video, at the same size, frame rate and bitrate limit.
+class VideoClip {
+  const VideoClip({
+    required this.path,
+    this.poster,
+    required this.durationMs,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.kbps,
+  });
+  final String path;
+
+  /// First frame, shown in the chat.
+  final String? poster;
+  final int durationMs;
+  final int width;
+  final int height;
+  final int fps;
+
+  /// The bitrate limit, not what was used.
+  final int kbps;
+
+  Map<String, Object?> toJson() => {
+    'path': path,
+    'poster': ?poster,
+    'ms': durationMs,
+    'w': width,
+    'h': height,
+    'fps': fps,
+    'kbps': kbps,
+  };
+
+  factory VideoClip.fromJson(Map<String, Object?> j) {
+    int i(String k) => (j[k] as num?)?.toInt() ?? 0;
+    return VideoClip(
+      path: j['path'] as String,
+      poster: j['poster'] as String?,
+      durationMs: i('ms'),
+      width: i('w'),
+      height: i('h'),
+      fps: i('fps'),
+      kbps: i('kbps'),
+    );
+  }
+}
+
 class ToolCallInfo {
   ToolCallInfo({
     required this.callId,
@@ -130,6 +178,7 @@ class Message {
     this.text = '',
     this.image,
     this.audio,
+    this.video,
     this.tool,
     DateTime? createdAt,
     this.interrupted = false,
@@ -145,6 +194,7 @@ class Message {
   String text;
   ImageAttachment? image;
   AudioClip? audio;
+  VideoClip? video;
   ToolCallInfo? tool;
   final DateTime createdAt;
 
@@ -167,6 +217,7 @@ class Message {
     if (text.isNotEmpty) 'text': text,
     if (image != null) 'image': image!.toJson(),
     if (audio != null) 'audio': audio!.toJson(),
+    if (video != null) 'video': video!.toJson(),
     if (tool != null) 'tool': tool!.toJson(),
     if (interrupted) 'interrupted': true,
     if (compacted) 'compacted': true,
@@ -179,6 +230,7 @@ class Message {
     text: j['text'] as String? ?? '',
     image: j['image'] is Map ? ImageAttachment.fromJson((j['image'] as Map).cast<String, Object?>()) : null,
     audio: j['audio'] is Map ? AudioClip.fromJson((j['audio'] as Map).cast<String, Object?>()) : null,
+    video: j['video'] is Map ? VideoClip.fromJson((j['video'] as Map).cast<String, Object?>()) : null,
     tool: j['tool'] is Map ? ToolCallInfo.fromJson((j['tool'] as Map).cast<String, Object?>()) : null,
     createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
     interrupted: j['interrupted'] == true,

@@ -144,6 +144,18 @@ void main() {
     expect(noVideo.liveUsesApiKey, isFalse);
     expect(keyed.copyWith(autoScreenshot: false).liveUsesApiKey, isFalse);
     expect(AppSettings.fromJson(const {}).liveScreenVideo, isTrue);
+    expect(AppSettings.fromJson(const {}).screenVideoKbps, 1000);
+    final sharper = keyed.copyWith(screenVideoKbps: 2000);
+    expect(sharper.sessionDiffers(keyed), isTrue, reason: 'it is fixed when the call opens');
+    expect(noVideo.copyWith(screenVideoKbps: 2000).sessionDiffers(noVideo), isFalse);
+    expect(AppSettings.fromJson(sharper.toJson()).screenVideoKbps, 2000);
+    expect(AppSettings.fromJson(const {'screenVideoKbps': 9}).screenVideoKbps, 250);
+    expect(
+      [
+        for (final k in [250, 1000, 1250, 1500]) bitrateLabel(k),
+      ],
+      ['250 kbit/s', '1 Mbit/s', '1.25 Mbit/s', '1.5 Mbit/s'],
+    );
     expect(AppSettings.fromJson(noVideo.toJson()).liveScreenVideo, isFalse);
     final older = live.copyWith(voiceModel: 'gpt-live-1.1');
     expect(older.copyWith(replyDelayMs: 3000).sessionDiffers(older), isFalse, reason: '1.1 does not use it');

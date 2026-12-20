@@ -114,6 +114,7 @@ All via `app_control set_setting key=... value=...`.
 | Workspace folder | `workspace` (must exist; "default" clears) | **added** |
 | Auto-screenshot | `auto_screenshot` | **added** |
 | Live screen video (GPT-Live 1.2, Linux X11, saved API key) | `live_screen_video` (from the next connection) | **added** |
+| Screen video bitrate | `screen_video_bitrate` (kbit/s, 250-4000; "1.5 Mbps" works too) | **added** |
 | Screenshot delay | `screenshot_delay` (seconds, 0-4) | **added** |
 | Camera replaces screenshot | `camera_replaces_screenshot` | **added** |
 | Thinking chime | `thinking_chime` | **added** |

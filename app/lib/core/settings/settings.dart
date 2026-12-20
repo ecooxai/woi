@@ -144,6 +144,16 @@ const kChatPaneMaxFraction = 0.6;
 /// Choices for [AppSettings.editApplyDelay] (seconds).
 const kEditApplyDelays = [0, 3, 5, 10, kRequireApproval];
 
+/// [AppSettings.screenVideoKbps] default, range and step.
+const kDefaultScreenVideoKbps = 1000;
+const kMinScreenVideoKbps = 250;
+const kMaxScreenVideoKbps = 4000;
+const kScreenVideoKbpsStep = 250;
+
+/// "500 kbit/s", "1 Mbit/s", "1.25 Mbit/s".
+String bitrateLabel(int kbps) =>
+    kbps < 1000 ? '$kbps kbit/s' : '${(kbps / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} Mbit/s';
+
 /// [AppSettings.replyDelayMs] default and range.
 const kDefaultReplyDelayMs = 0;
 const kMinReplyDelayMs = 0;
@@ -177,6 +187,7 @@ class AppSettings {
     this.screenshotDelayMs = 1200,
     this.autoScreenshot = true,
     this.liveScreenVideo = true,
+    this.screenVideoKbps = kDefaultScreenVideoKbps,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = 80,
     this.assistantKeepAliveSeconds = 120,
@@ -256,6 +267,9 @@ class AppSettings {
   /// Desktop: GPT-Live 1.2 watches the screen as live video. The ChatGPT login
   /// does not pass video on, so this opens the session with the saved API key.
   final bool liveScreenVideo;
+
+  /// The most the live screen video may use, in kbit/s.
+  final int screenVideoKbps;
 
   /// An API key is there for live sessions: chosen as the login (the saved one
   /// or OPENAI_API_KEY), or saved next to the ChatGPT login.
@@ -453,6 +467,7 @@ class AppSettings {
     int? screenshotDelayMs,
     bool? autoScreenshot,
     bool? liveScreenVideo,
+    int? screenVideoKbps,
     double? screenshotScale,
     int? screenshotJpegQuality,
     int? assistantKeepAliveSeconds,
@@ -501,6 +516,7 @@ class AppSettings {
     screenshotDelayMs: screenshotDelayMs ?? this.screenshotDelayMs,
     autoScreenshot: autoScreenshot ?? this.autoScreenshot,
     liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
+    screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
     assistantKeepAliveSeconds: assistantKeepAliveSeconds ?? this.assistantKeepAliveSeconds,
@@ -547,6 +563,7 @@ class AppSettings {
                     o.delegateModel != delegateModel ||
                     o.liveUsesApiKey != liveUsesApiKey ||
                     o.liveSeesScreenVideo != liveSeesScreenVideo ||
+                    (liveSeesScreenVideo && o.screenVideoKbps != screenVideoKbps) ||
                     (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
 
@@ -569,6 +586,7 @@ class AppSettings {
     'screenshotDelayMs': screenshotDelayMs,
     'autoScreenshot': autoScreenshot,
     'liveScreenVideo': liveScreenVideo,
+    'screenVideoKbps': screenVideoKbps,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
     'assistantKeepAliveSeconds': assistantKeepAliveSeconds,
@@ -641,6 +659,7 @@ class AppSettings {
       screenshotDelayMs: i('screenshotDelayMs', d.screenshotDelayMs).clamp(0, 10000),
       autoScreenshot: b('autoScreenshot', d.autoScreenshot),
       liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),
+      screenVideoKbps: i('screenVideoKbps', d.screenVideoKbps).clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps),
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),

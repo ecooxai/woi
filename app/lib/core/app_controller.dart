@@ -706,6 +706,8 @@ class AppController extends ChangeNotifier {
         backendFactory: _createBackend,
         audio: platform.audio,
         screen: platform.screen,
+        screenClips: platform.screenClips,
+        screenVideoKbps: () => _settings.screenVideoKbps,
         tools: tools,
         context: contextManager,
         store: history,

@@ -175,7 +175,13 @@ class LiveConnectTimings {
 ///   video track, which the login silently drops. A refused key falls back to
 ///   the login, unless the key itself is the login ([SessionConfig.credentials]).
 class LiveWebRtcBackend extends VoiceBackend
-    implements ManagedAudioBackend, ReplayableAudioBackend, LiveContextSync, PinnedNoteSync, ContextImageSink {
+    implements
+        ManagedAudioBackend,
+        ReplayableAudioBackend,
+        LiveContextSync,
+        PinnedNoteSync,
+        ContextImageSink,
+        ScreenVideoBackend {
   LiveWebRtcBackend({
     required this.transportFactory,
     RealtimeConnector? sideband,
@@ -418,6 +424,12 @@ class LiveWebRtcBackend extends VoiceBackend
 
   @override
   ContextAccounting get contextAccounting => ContextAccounting.textEstimate;
+
+  @override
+  bool get sendsScreenVideo {
+    final s = _session;
+    return s != null && !_closed && !s.closed && s.screenShared;
+  }
 
   /// An assistant turn is open, a tool or delegation (or typed action) runs,
   /// or the model was just handed a result it has not voiced yet.
@@ -752,6 +764,7 @@ class LiveWebRtcBackend extends VoiceBackend
     if (screen == null) return;
     unawaited(() async {
       final on = await screen.shareScreen(true);
+      s.screenShared = on && s.screen != null;
       await s.started.future;
       if (!on && s.screen != null && !_closed && !s.closed && identical(_session, s)) {
         _appendContext(_kScreenVideoLost, channel: 'developer');
@@ -910,6 +923,7 @@ class LiveWebRtcBackend extends VoiceBackend
         s.voice = voice;
         if (s.screen case final screen?) unawaited(screen.shareScreen(false));
         s.screen = null;
+        s.screenShared = false;
         callLine?.drop();
         callUri = Uri.parse(sessionsUrl);
         headers = creds.headers();
@@ -2309,6 +2323,9 @@ class _LiveSession {
 
   /// Set when this call has a video line for the screen that the server uses.
   LiveRtcScreenVideo? screen;
+
+  /// [screen] is being sent.
+  bool screenShared = false;
   RealtimeSocket? ws;
   LiveContextDeliveryQueue? contextDelivery;
   final delegationIds = <String>{};

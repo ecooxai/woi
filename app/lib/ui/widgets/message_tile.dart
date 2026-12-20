@@ -23,6 +23,7 @@ import 'context_meter.dart' show formatTokens;
 import 'glass.dart';
 import 'image_viewer.dart';
 import 'low_fps.dart';
+import 'screen_video_thumb.dart';
 import 'throttled_builder.dart';
 
 class MessageTile extends StatelessWidget {
@@ -362,6 +363,14 @@ class _Bubble extends StatelessWidget {
           if (m.image!.generated)
             _GeneratedImageInfo(image: m.image!, color: _bubblePalette.textDim),
           if (!isUser && textContent != null) const SizedBox(height: 10),
+        ],
+        if (m.video != null) ...[
+          const SizedBox(height: 10),
+          ScreenVideoThumb(
+            clip: m.video!,
+            viewer: viewer,
+            palette: _bubblePalette,
+          ),
         ],
         if (!isUser && textContent != null) textContent,
         if (m.meta['type'] == 'web_search')

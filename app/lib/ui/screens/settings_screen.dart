@@ -434,6 +434,25 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           keywords: 'desktop stream video share gpt-live api key fast',
         ),
+      if (screenVideoSupported)
+        _Item(
+          'Screen video bitrate',
+          '',
+          detail: 'The most the live screen video may use. Higher is sharper while things move.',
+          (w) => _slider(
+            value: _s.screenVideoKbps / kScreenVideoKbpsStep,
+            min: kMinScreenVideoKbps / kScreenVideoKbpsStep,
+            max: kMaxScreenVideoKbps / kScreenVideoKbpsStep,
+            divisions: (kMaxScreenVideoKbps - kMinScreenVideoKbps) ~/ kScreenVideoKbpsStep,
+            label: bitrateLabel(_s.screenVideoKbps),
+            semantic: 'Screen video bitrate',
+            onChanged: _s.liveScreenVideo && _s.hasLiveKey
+                ? (v) => _preview(_s.copyWith(screenVideoKbps: (v * kScreenVideoKbpsStep).round()))
+                : null,
+            onChangeEnd: (v) => _apply(_s.copyWith(screenVideoKbps: (v * kScreenVideoKbpsStep).round())),
+          ),
+          keywords: 'desktop stream video quality mbps kbps bandwidth gpt-live',
+        ),
       _Item(
         'Confirm shell commands',
         '',

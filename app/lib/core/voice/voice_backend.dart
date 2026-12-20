@@ -77,6 +77,12 @@ class SessionConfig {
   final bool phone;
 }
 
+/// A backend that can stream the screen to the model as video.
+abstract interface class ScreenVideoBackend {
+  /// Whether the model is getting the screen right now.
+  bool get sendsScreenVideo;
+}
+
 /// Events emitted by a [VoiceBackend].
 sealed class BackendEvent {
   const BackendEvent();
