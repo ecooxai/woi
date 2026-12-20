@@ -689,12 +689,13 @@ class ContextManager extends ChangeNotifier {
   /// transcripts. [maxChars] limits ordinary turns ([contextChars]), never those recordings;
   /// the meter therefore reports a genuine over-budget retained context.
   /// A backend replaying original audio can omit those transcripts here.
-  String recentTurns({int maxChars = kRecentTextChars, bool includeRetainedAudio = true}) {
+  String recentTurns({int? maxChars, bool includeRetainedAudio = true}) {
     final c = _conv;
     if (c == null) return '';
     final audioIds = retainedUserAudioMessages(c.messages).map((m) => m.id).toSet();
     final lines = <String>[];
-    var remaining = maxChars;
+    var remaining =
+        maxChars ?? (_accounting == ContextAccounting.textEstimate ? kLiveRecentTextChars : kRecentTextChars);
     if (includeRetainedAudio) {
       for (final m in c.messages) {
         if (!audioIds.contains(m.id)) continue;
