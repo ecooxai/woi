@@ -25,6 +25,14 @@ Built source revision of the APK and the Linux app: 2b648b3.
 - Builds: Linux 65 s, APK 119 s (103.0 MB). Secret scan: only the known public hits.
 - Linux app installed and restarted on the desktop.
 
+## Tried after the release, not shipped (no app change)
+- Speech sent faster after a wake (1.7 times) is not the reason for "I didn't catch that": four sentences, at normal and
+  1.25 times speaking speed, were all recognized (ChatGPT login, one run each).
+- Standby wakes on loudness, and GPT-Live then answers talk that is not meant for it. It ignored made-up knocking, a hum
+  and muffled speech, but answered an overheard sentence and a fragment. Two wordings of a "stay silent" rule in the
+  instructions did not stop this reliably: 1 of 6 sessions stayed silent for the overheard sentence. Removed again.
+- Possible real fix: an optional wake phrase in standby (the app already has a keyword spotter). Needs the user's decision.
+
 ## Outstanding
 - Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
 - Recent text beyond 20000 characters is still left out; compaction normally starts earlier.
