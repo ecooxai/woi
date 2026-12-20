@@ -218,6 +218,24 @@ void main() {
     expect(h.pipeline.standby, isTrue);
   });
 
+  for (final mode in [MicMode.handsFree, MicMode.pushToTalk]) {
+    test('standby summarizes text the next call would miss (${mode.name})', () async {
+      final h = await _Harness.create(micMode: mode, idle: Duration.zero);
+      addTearDown(h.close);
+      for (var i = 0; i < 100; i++) {
+        h.pipeline.conversation.add(Message(kind: MessageKind.user, text: 'question $i ${'word ' * 60}'));
+        h.pipeline.conversation.add(Message(kind: MessageKind.assistant, text: 'answer $i ${'word ' * 100}'));
+      }
+      expect(h.pipeline.conversation.summary ?? '', isEmpty);
+      h.idle = const Duration(milliseconds: 300);
+      await h.asleep();
+      await waitFor(() => (h.pipeline.conversation.summary ?? '').isNotEmpty);
+      expect(h.pipeline.standby, isTrue);
+      expect(h.server.calls, hasLength(1), reason: 'the summary opens no call');
+      expect(h.pipeline.context.recentTurns(), contains('question 99 '));
+    });
+  }
+
   test('an accepted context request prevents standby until its real answer arrives', () async {
     final h = await _Harness.create(micMode: MicMode.pushToTalk, acknowledgeContext: false);
     addTearDown(h.close);

@@ -570,6 +570,19 @@ class ContextManager extends ChangeNotifier {
 
   Future<void>? _running;
 
+  /// Before a pause after which a new session starts: compacts if that session
+  /// would miss text that is not in the summary yet ([recentTurns] is limited,
+  /// the threshold can be higher). Never blocks; null when nothing is missed.
+  Future<void>? compressBeforeNewSession() {
+    final leftOut = <Message>{};
+    _recentTurns(leftOut: leftOut);
+    if (leftOut.isEmpty || _compressing || !_compactable().any(leftOut.contains)) return null;
+    final last = _lastCompaction;
+    if (failures > 0 && last != null && DateTime.now().difference(last) < retryDelay) return null;
+    if (usageLimit?.activeAt(DateTime.now(), seenAt: _limitSeen) ?? false) return null;
+    return maybeCompress(force: true);
+  }
+
   /// Compacts what can be compacted now, or waits for the running compaction.
   Future<void> compactNow() async => await (maybeCompress(force: true) ?? (_compressing ? _running : null));
 
@@ -689,7 +702,10 @@ class ContextManager extends ChangeNotifier {
   /// transcripts. [maxChars] limits ordinary turns ([contextChars]), never those recordings;
   /// the meter therefore reports a genuine over-budget retained context.
   /// A backend replaying original audio can omit those transcripts here.
-  String recentTurns({int? maxChars, bool includeRetainedAudio = true}) {
+  String recentTurns({int? maxChars, bool includeRetainedAudio = true}) =>
+      _recentTurns(maxChars: maxChars, includeRetainedAudio: includeRetainedAudio);
+
+  String _recentTurns({int? maxChars, bool includeRetainedAudio = true, Set<Message>? leftOut}) {
     final c = _conv;
     if (c == null) return '';
     final audioIds = retainedUserAudioMessages(c.messages).map((m) => m.id).toSet();
@@ -711,7 +727,10 @@ class ContextManager extends ChangeNotifier {
       if (line == null) continue;
       if (!retained) {
         final size = contextChars(line) + 1;
-        if (size > remaining) continue;
+        if (size > remaining) {
+          leftOut?.add(m);
+          continue;
+        }
         remaining -= size;
       }
       lines.add(line);

@@ -409,6 +409,65 @@ void main() {
     expect(cm.recentTurns(maxChars: kRecentTextChars), isNot(contains('question 0 ')));
   });
 
+  group('before a pause', () {
+    void fill(int turns) {
+      for (var i = 0; i < turns; i++) {
+        conv.add(Message(kind: MessageKind.user, text: 'question $i ${'word ' * 20}'));
+        conv.add(Message(kind: MessageKind.assistant, text: 'answer $i ${'word ' * 35}'));
+      }
+    }
+
+    setUp(() => cm.threshold = 1000000);
+
+    test('nothing is summarized while a new session still gets every message', () {
+      fill(40);
+      expect(cm.compressBeforeNewSession(), isNull);
+      expect(compressor.calls, isEmpty);
+    });
+
+    test('text a new session would miss goes into the summary, once', () async {
+      fill(100);
+      expect(cm.recentTurns(), isNot(contains('question 0 ')));
+      final run = cm.compressBeforeNewSession();
+      expect(run, isNotNull);
+      expect(cm.compressBeforeNewSession(), isNull, reason: 'one is running');
+      await run;
+      expect(compressor.calls.single.first.text, startsWith('question 0 '));
+      expect(conv.summary, isNotEmpty);
+      final recent = cm.recentTurns();
+      for (final m in conv.messages.where((m) => !m.compacted && m.kind != MessageKind.system)) {
+        expect(recent, contains(m.text.trim()));
+      }
+      expect(cm.compressBeforeNewSession(), isNull);
+      expect(compressor.calls, hasLength(1));
+    });
+
+    test('GPT-Live only needs it beyond its larger share', () async {
+      cm.configure(accounting: ContextAccounting.textEstimate, overheadTokens: 5000);
+      fill(100);
+      expect(cm.compressBeforeNewSession(), isNull);
+      fill(200);
+      await cm.compressBeforeNewSession();
+      expect(compressor.calls, hasLength(1));
+    });
+
+    test('a usage limit is not asked again at every pause', () async {
+      cm.dispose();
+      cm = ContextManager(compressor: _FailingCompressor(), threshold: 1000000, minInterval: Duration.zero)
+        ..attach(conv);
+      fill(100);
+      final prev = debugPrint;
+      debugPrint = (String? m, {int? wrapWidth}) {};
+      try {
+        await cm.compressBeforeNewSession();
+      } finally {
+        debugPrint = prev;
+      }
+      expect(cm.usageLimit, isNotNull);
+      expect(cm.compressBeforeNewSession(), isNull);
+    });
+  });
+
   test('the text for a new session stays bounded, newest first, also in Chinese', () {
     for (var i = 0; i < 100; i++) {
       conv.add(Message(kind: MessageKind.user, text: 'n$i ${'字' * 200}'));
