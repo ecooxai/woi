@@ -872,6 +872,8 @@ class TurnPipeline extends ChangeNotifier {
       // WebRTC capture is released before a local wake mic opens, including
       // the optional onset/raw capture streams that close with the session.
       await _disconnectBackend(keepMic: true, requireClosed: true);
+      // The next session starts from the summary and limited recent text.
+      if (_standby && !_disposed) unawaited(context.compressBeforeNewSession());
       if (!_standby ||
           _disposed ||
           _suspended ||
