@@ -54,6 +54,11 @@ const kRawRecentTurns = 3;
 /// takes 16384 tokens of instructions and tools, hence not more.
 const kRecentTextChars = 20000;
 
+/// The same for GPT-Live, whose instructions may be longer (about 15000
+/// tokens). Compaction can be set to start later than at 5000 tokens of text;
+/// what lies between was forgotten.
+const kLiveRecentTextChars = 60000;
+
 /// Index of the first message of the [turns]-th last user turn that is still
 /// in the context; everything from there on is sent raw. 0 when there are no
 /// more than [turns] user turns (nothing is old yet), `messages.length` when

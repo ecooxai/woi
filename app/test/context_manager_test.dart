@@ -397,6 +397,18 @@ void main() {
     expect(recent, contains('question 0 '));
   });
 
+  test('a new GPT-Live call also gets what gathers below a higher limit', () {
+    cm.configure(accounting: ContextAccounting.textEstimate, overheadTokens: 5000);
+    for (var i = 0; i < 100; i++) {
+      conv.add(Message(kind: MessageKind.user, text: 'question $i ${'word ' * 20}'));
+      conv.add(Message(kind: MessageKind.assistant, text: 'answer $i ${'word ' * 35}'));
+    }
+    expect(cm.estimatedTokens, lessThan(14000), reason: 'a limit of 14000 does not start a compaction yet');
+    expect(cm.recentTurns().length, greaterThan(kRecentTextChars));
+    expect(cm.recentTurns(), contains('question 0 '));
+    expect(cm.recentTurns(maxChars: kRecentTextChars), isNot(contains('question 0 ')));
+  });
+
   test('the text for a new session stays bounded, newest first, also in Chinese', () {
     for (var i = 0; i < 100; i++) {
       conv.add(Message(kind: MessageKind.user, text: 'n$i ${'字' * 200}'));

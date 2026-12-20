@@ -1098,7 +1098,8 @@ class LiveWebRtcBackend extends VoiceBackend
 
   /// Applies a compaction to the live call. gpt-live keeps its own growing
   /// context and its instructions are immutable, so "apply" means: the next
-  /// delegation gets [summary] as memory right away, and once the call is
+  /// client delegation gets [summary] as memory right away (a model inside the
+  /// session keeps the memory the call was opened with), and once the call is
   /// idle (no user speech, no assistant turn or audio, no delegation or
   /// tool in flight, quiet for [swapQuiet]) a new call is prepared with
   /// instructions + [summary] + [recentTurns], muted, while the old one keeps

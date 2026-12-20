@@ -848,7 +848,11 @@ class AppController extends ChangeNotifier {
       tools: contextTools,
       credentials: creds,
       priorContext: c.summary,
-      recentContext: contextManager.recentTurns(includeRetainedAudio: activeBackendMode != BackendMode.direct),
+      recentContext: contextManager.recentTurns(
+        // The context manager learns the new mode only once it is connected.
+        maxChars: activeBackendMode.isLive ? kLiveRecentTextChars : kRecentTextChars,
+        includeRetainedAudio: activeBackendMode != BackendMode.direct,
+      ),
       retainedUserAudio: () => retainedUserAudioSnapshot(c),
       environment: environmentNote(),
       phone: platform.isMobile,
