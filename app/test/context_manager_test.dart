@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/context/compressor.dart';
 import 'package:woi/core/context/context_manager.dart';
+import 'package:woi/core/context/image_tiers.dart';
 import 'package:woi/core/auth/auth.dart';
 import 'package:woi/core/pipeline/turn_pipeline.dart';
 import 'package:woi/core/voice/delegation_executor.dart';
@@ -380,6 +381,31 @@ void main() {
     }
     await cm.maybeCompress(force: true);
     expect(cm.recentTurns(), 'User: question 1\nAssistant: answer 1\nUser: question 2\nAssistant: answer 2');
+  });
+
+  test('a new session gets every message that is not summarized yet', () {
+    // A conversation just under the 14000 token limit, mostly short turns:
+    // the old 4000 characters held a quarter of it, and the rest was in no
+    // summary either.
+    for (var i = 0; i < 48; i++) {
+      conv.add(Message(kind: MessageKind.user, text: 'question $i ${'word ' * 20}'));
+      conv.add(Message(kind: MessageKind.assistant, text: 'answer $i ${'word ' * 35}'));
+    }
+    final recent = cm.recentTurns();
+    expect(recent.length, inInclusiveRange(14000, kRecentTextChars));
+    expect(recent.split('\n'), hasLength(96));
+    expect(recent, contains('question 0 '));
+  });
+
+  test('the text for a new session stays bounded, newest first, also in Chinese', () {
+    for (var i = 0; i < 100; i++) {
+      conv.add(Message(kind: MessageKind.user, text: 'n$i ${'字' * 200}'));
+    }
+    final recent = cm.recentTurns();
+    expect(ContextManager.contextChars(recent), lessThanOrEqualTo(kRecentTextChars));
+    expect(recent.length, greaterThan(4000), reason: 'no less than before');
+    expect(recent, contains('n99 '));
+    expect(recent, isNot(contains('n0 ')));
   });
 
   test('switching conversations mid-compaction discards the result', () async {

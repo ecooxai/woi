@@ -47,6 +47,13 @@ String? imageDescriptionOf(Message m) => m.meta[ImageMeta.description] as String
 /// are summarized, and only images in older turns change tier.
 const kRawRecentTurns = 3;
 
+/// Conversation text a new voice session gets besides the summary, counted as
+/// English characters (about 5000 tokens). It must hold what a conversation
+/// gathers before it is compacted: text beyond it is neither in the summary
+/// nor sent, so the model would forget it after each standby. gpt-realtime
+/// takes 16384 tokens of instructions and tools, hence not more.
+const kRecentTextChars = 20000;
+
 /// Index of the first message of the [turns]-th last user turn that is still
 /// in the context; everything from there on is sent raw. 0 when there are no
 /// more than [turns] user turns (nothing is old yet), `messages.length` when

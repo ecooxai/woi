@@ -13,6 +13,7 @@
 #             only prints the clicks and the requests saved in the messages
 # TEXT_MODEL=false  run with the text model turned off: clicks are then declined
 # CARD=1      show a card with a changing number; prints what was shown/clicked
+# QA_SEED=file.json  start in this made-up conversation (qa/seed_conversation.py)
 # Variants can run side by side with their own QA_DISPLAY and QA_OUT.
 set -u
 umask 077
