@@ -7,6 +7,7 @@
 # usage: QA_BIN=<bundle/woi> qa/live_command_latency.sh [rounds] [ENV=value ...]
 # USE_KEY=1   copy the saved API key into the sandbox settings (deleted at the
 #             end), so that the session uses it and gets the screen as video
+# BACKEND=apiKeyLive  use the key as the only login (with USE_KEY=1)
 # CARD=1      show a card with a changing number; prints what was shown/clicked
 # Variants can run side by side with their own QA_DISPLAY and QA_OUT.
 set -u
@@ -43,7 +44,7 @@ pactl set-default-source qa_mic
 qa_make_sandbox || exit 1
 KEY=
 [ -n "${USE_KEY:-}" ] && KEY=$(python3 -I -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/share/woi/settings.json")))["apiKey"].strip())')
-qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"gpt-6-luna\",\"backendMode\":\"gptLive\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
+qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"gpt-6-luna\",\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
   WOI_AUDIO_SINK=qa_speaker WOI_AUDIO_SOURCE=qa_mic WOI_MIC_MODE=handsFree "$@" || exit 1
 ( while kill -0 "$APP_PID" 2>/dev/null; do
     echo "$(date +%s.%N) $(awk '{print $14 + $15}' "/proc/$APP_PID/stat") $(awk '/VmRSS/ {print $2}' "/proc/$APP_PID/status")"
