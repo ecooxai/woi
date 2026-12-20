@@ -28,14 +28,10 @@ ToolDefinition noteControlTool(AppActions actions) => ToolDefinition(
   spec: const ToolSpec(
     name: 'note_control',
     description:
-        'Control the notes (one note per conversation, shown as tabs). Text edits are previewed as a diff and '
-        'apply themselves after a few seconds unless the user rejects them. Actions: '
-        'append (text at the end), insert (text after the line containing "after", before "before", else at top), '
-        'replace ("find" -> "text"), delete_text (remove "find"; a matching list item or line is removed whole), '
-        'undo / redo (the editor\'s undo stack), new (empty note; "title" names it), list, switch ("name": title words, '
-        '"previous", or a number), rename ("title"; "name" picks another note), delete ("name" or this note; '
-        'the user confirms), copy (to the clipboard; "what": note [default], line, paragraph or section = the H1 '
-        'section, all at the editor cursor: "copy this paragraph").',
+        'Edit and manage the notes, one per conversation. append: text at the end. insert: text after the line '
+        'containing "after" or before the one containing "before", else at the top. replace: find by text. '
+        'delete_text: find. undo, redo. new: title. list. switch: name. rename: title, and name for another note. '
+        'delete: name, or this note. copy: what, at the cursor. name is title words, "previous" or a number.',
     parameters: {
       'type': 'object',
       'properties': {
@@ -43,16 +39,15 @@ ToolDefinition noteControlTool(AppActions actions) => ToolDefinition(
           'type': 'string',
           'enum': ['append', 'insert', 'replace', 'delete_text', 'undo', 'redo', 'new', 'list', 'switch', 'rename', 'delete', 'copy'],
         },
-        'text': {'type': 'string', 'description': 'Markdown to add, or the replacement'},
-        'find': {'type': 'string', 'description': 'Existing text to replace or delete'},
+        'text': {'type': 'string'},
+        'find': {'type': 'string'},
         'after': {'type': 'string'},
         'before': {'type': 'string'},
-        'name': {'type': 'string', 'description': 'Which note (title words, "previous", number)'},
-        'title': {'type': 'string', 'description': 'New title (rename, new)'},
+        'name': {'type': 'string'},
+        'title': {'type': 'string'},
         'what': {
           'type': 'string',
           'enum': ['note', 'line', 'paragraph', 'section'],
-          'description': 'What copy copies (at the cursor)',
         },
       },
       'required': ['action'],
@@ -123,23 +118,19 @@ ToolDefinition appControlTool(AppActions actions) => ToolDefinition(
   spec: const ToolSpec(
     name: 'app_control',
     description:
-        'Control Woi itself. show_view (view: note, chat, terminal, clipboard, agents, settings, split, single; selects that tab); '
-        'set_setting (key: theme [light|dark|system], mic_mode [hands_free|push_to_talk|muted], voice, '
-        'voice_model, compaction_threshold [tokens], run_in_terminal [on|off], edit_apply_delay [0|3|5|10|approval], '
-        'echo_cancellation [on|off], audio_route [phone|media; Android: phone = call path with echo cancellation], stop_word_detection [on|off; offline "stop" cuts Woi], stop_words [comma-separated English words, default stop], usage_guard [percent left below which delegation/compaction use gpt-6-luna; '
-        '0 = off], auto_screenshot, live_screen_video [gpt_live 1.2 sees the desktop as video, with the saved API key], screen_video_bitrate [kbit/s, 250-4000], screenshot_delay [s], reply_delay [s of silence that ends the user turn, 0-5; 0 = no wait; gpt_live 1.2: 0 = earliest reply], idle_standby [s without speech before the session closes and the mic waits for speech; 0 = off], camera_replaces_screenshot, thinking_chime, '
-        'confirm_commands, fallback_to_direct [on|off], backend [gpt_live|gpt_live_api_key|direct|api_key], compression_model / '
-        'delegate_model [gpt-6-luna|gpt-6.1-sol], chat_pane [percent of width in split view, 25-60], workspace '
-        '[folder]; value); '
-        'disconnect (ends the voice session after your reply; the user reconnects with Retry on the status chip); '
-        'reconnect (fresh session); clear_chat (deletes this chat\'s messages, keeps the note; the user approves); '
-        'compact (summarize the context now); '
-        'terminal_new; terminal_run (command typed into a shell tab; tab: number/title/"new"); terminal_close (tab); terminal_switch (tab); '
-        'terminal_rename (tab, title); '
-        'viewer_open (path), viewer_close, viewer_pause, viewer_play, viewer_seek (seconds: relative, or to=true for '
-        'absolute); apply_edit / reject_edit (the pending edit preview); undo_edit ("undo that": reverts your last '
-        'note or file edit); usage ("how much usage do I have left": the ChatGPT plan\'s 5-hour and weekly limits, '
-        'used/left percent and reset times).',
+        'Control Woi itself. show_view: view = note, chat, terminal, clipboard, agents, settings, split or '
+        'single. set_setting: key and value. On/off keys: run_in_terminal, echo_cancellation, '
+        'stop_word_detection, auto_screenshot, live_screen_video, camera_replaces_screenshot, thinking_chime, '
+        'confirm_commands, fallback_to_direct, web_search, use_luna_pointer. In seconds: edit_apply_delay (0, 3, '
+        '5, 10 or approval), screenshot_delay, reply_delay, idle_standby (0 = off). Others: theme (light, dark, '
+        'system), mic_mode (hands_free, push_to_talk, muted), voice, voice_model, backend (gpt_live, '
+        'gpt_live_api_key, direct, api_key), delegate_model (gpt-6-luna, gpt-6.1-sol, off), compression_model, '
+        'compaction_threshold (tokens), audio_route (phone, media), stop_words, usage_guard (percent), '
+        'screen_video_bitrate (kbit/s), image_model, image_quality, chat_pane (percent), workspace (folder). '
+        'terminal_run: command, and tab (number, title or "new"). terminal_close, terminal_switch: tab. '
+        'terminal_rename: tab, title. viewer_open: path. viewer_seek: seconds, relative or with to=true absolute. '
+        'apply_edit, reject_edit: the edit preview on screen. undo_edit: "undo that", your last note or file '
+        'edit. usage: how much of the ChatGPT plan is left. disconnect, reconnect, clear_chat, compact.',
     parameters: {
       'type': 'object',
       'properties': {

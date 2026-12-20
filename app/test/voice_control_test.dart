@@ -172,6 +172,22 @@ void main() {
     expect(c.settings.fallbackToDirectOnLimit, isFalse);
     await set('delegate_model', 'luna');
     expect(c.settings.delegateModel, 'gpt-6-luna');
+    // Turning the text model on or off reconnects, after the reply.
+    Future<void> textModel(String v, bool on) async {
+      await set('delegate_model', v);
+      for (var i = 0; i < 100 && c.settings.textModelEnabled != on; i++) {
+        await settle();
+      }
+      expect(c.settings.textModelEnabled, on, reason: v);
+    }
+
+    await textModel('off', false);
+    expect(c.settings.delegateModel, 'gpt-6-luna');
+    await textModel('on', true);
+    expect(c.settings.delegateModel, 'gpt-6-luna');
+    await textModel('off', false);
+    await textModel('sol', true);
+    expect(c.settings.delegateModel, 'gpt-6.1-sol');
     await set('compression_model', 'gpt-6-luna');
     expect(c.settings.compressionModel, 'gpt-6-luna');
     expect(await set('chat_pane', '50%'), 'chat pane 50% of the width');

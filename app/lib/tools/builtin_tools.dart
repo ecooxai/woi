@@ -259,12 +259,7 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
   return [
     pythonTool(runner: p.python, files: p.files, confirmations: env.confirmations, settings: env.settings),
     ToolDefinition(
-      spec: _spec(
-        'take_screenshot',
-        'Capture the whole screen. The image is attached to the conversation. '
-            'Coordinates for click_screen refer to this image.',
-        {},
-      ),
+      spec: _spec('take_screenshot', 'Capture the whole screen and attach the image.', {}),
       handler: (args, call) async {
         final s = env.settings();
         final shot = await p.screen.capture(scale: s.screenshotScale, jpegQuality: s.screenshotJpegQuality);
@@ -284,22 +279,19 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'click_screen',
-        'Click a UI element on screen. Always give target: the element\'s visible label in quotes, its kind and '
-            'where it is (e.g. "\'Save\' button in the Profile dialog", "\'Search\' field in the toolbar", '
-            '"gear icon at the top right"); Woi then finds it precisely. Also give x/y, your estimate in pixels '
-            'of the latest screenshot (a hint, and the click point if the target cannot be found). '
-            'For a spot on the screen itself rather than an element (e.g. "the center of the screen"), '
-            'set position and leave target empty.',
+        'Click an element. target: its visible label in quotes, kind and place ("\'Save\' button in the Profile '
+            'dialog"). Also give x/y, your estimate in pixels of the latest screenshot. For a spot of the screen '
+            'itself ("the center of the screen") set position and leave target empty.',
         {
-          'target': {'type': 'string', 'description': 'What to click: quoted visible label + kind + location'},
-          'position': {'type': 'string', 'enum': screenPositions, 'description': 'A screen spot, not an element'},
-          'x': {'type': 'integer', 'description': 'X in screenshot pixels (estimate)'},
-          'y': {'type': 'integer', 'description': 'Y in screenshot pixels (estimate)'},
+          'target': {'type': 'string'},
+          'position': {'type': 'string', 'enum': screenPositions},
+          'x': {'type': 'integer'},
+          'y': {'type': 'integer'},
           'button': {
             'type': 'string',
             'enum': ['left', 'right', 'middle'],
           },
-          'double': {'type': 'boolean', 'description': 'Double-click'},
+          'double': {'type': 'boolean'},
         },
       ),
       handler: (given, call) async {
@@ -346,14 +338,10 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'move_pointer',
-        'Move the pointer to a screen position without clicking or typing. '
-            'Coordinates use the latest screenshot, like click_screen. On a phone, '
-            'show the touch pointer at that position without tapping. A light-blue '
-            'indicator appears for one second before control; user movement cancels it. '
-            'Never retry input after the user takes control until a new user request.',
+        'Move the pointer without clicking, to x/y in pixels of the latest screenshot or to position.',
         {
-          'x': {'type': 'integer', 'description': 'X in latest screenshot pixels'},
-          'y': {'type': 'integer', 'description': 'Y in latest screenshot pixels'},
+          'x': {'type': 'integer'},
+          'y': {'type': 'integer'},
           'position': {'type': 'string', 'enum': screenPositions},
         },
       ),
@@ -396,12 +384,8 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'type_text',
-        'Insert literal text into the user\'s target editor immediately, before replying. '
-            'The Android keyboard may be hidden; the tool recovers the input connection or uses the editable field directly. '
-            'An actual editable target is still required. Does not interpret shortcuts. Pass long text whole: on a computer it '
-            'is pasted at once and the clipboard is put back afterwards. '
-            'Report the returned delivery accurately: dispatched confirms input was sent, not that the app changed; '
-            'applied means the editor acknowledged its edit action.',
+        'Type literal text into the user\'s editor, also while the Android keyboard is hidden. Not for shortcuts. '
+            'Pass long text whole; it is pasted at once. "dispatched" means sent, not that the app changed.',
         {
           'text': {'type': 'string'},
         },
@@ -440,15 +424,11 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'run_bash',
-        'Run a bash command on the user\'s computer and return stdout, stderr '
-            'and exit code (output is truncated).',
+        'Run a bash command; returns stdout, stderr and the exit code.',
         {
           'command': {'type': 'string'},
           'timeout_s': {'type': 'integer', 'description': 'Default 30, max 300'},
-          'cwd': {
-            'type': 'string',
-            'description': 'Working directory (default: the workspace dir). ~ and \$HOME expand.',
-          },
+          'cwd': {'type': 'string', 'description': 'Default: the workspace'},
         },
         ['command'],
       ),
@@ -482,11 +462,11 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'read_file',
-        'Read a text file. Paths may use ~. Use offset/limit (lines) for big files.',
+        'Read a text file; offset and limit (lines) for big ones.',
         {
           'path': {'type': 'string'},
           'offset': {'type': 'integer', 'description': '1-based first line'},
-          'limit': {'type': 'integer', 'description': 'Number of lines'},
+          'limit': {'type': 'integer'},
         },
         ['path'],
       ),
@@ -518,10 +498,10 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'list_dir',
-        'List a directory (directories first). t: f=file d=dir l=link.',
+        'List a directory. t: f=file d=dir l=link.',
         {
           'path': {'type': 'string'},
-          'hidden': {'type': 'boolean', 'description': 'Include dotfiles'},
+          'hidden': {'type': 'boolean'},
         },
         ['path'],
       ),
@@ -543,7 +523,7 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'write_file',
-        'Create or overwrite a text file. The user sees a diff and must approve.',
+        'Create or overwrite a text file. The user reviews the diff.',
         {
           'path': {'type': 'string'},
           'content': {'type': 'string'},
@@ -558,8 +538,7 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'edit_file',
-        'Replace exact text in a file. old_string must match exactly once unless '
-            'replace_all is true. The user sees a diff and must approve.',
+        'Replace exact text in a file; old_string must occur once unless replace_all. The user reviews the diff.',
         {
           'path': {'type': 'string'},
           'old_string': {'type': 'string'},
@@ -591,7 +570,7 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'show_file',
-        'Show a file to the user inside Woi (its own viewer window: image zoom, audio, embedded video player, text/code, rendered Markdown). Never opens external apps.',
+        'Show an image, audio, video, text or Markdown file to the user in Woi\'s own viewer.',
         {
           'path': {'type': 'string'},
           'kind': {
@@ -614,21 +593,15 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     ToolDefinition(
       spec: _spec(
         'delegate_task',
-        'Hand a complex multi-step task (coding, analysis, long writing) to a '
-            'GPT Luna worker with file and shell tools; get its spoken summary plus actual tool results. '
-            'task: the user\'s request in their words, as an instruction (not your answer). '
-            'Scripts, programs and documents are always saved as files in the workspace by the '
-            'delegate; never tell it to only return or print the text.',
+        'Hand complex multi-step work (coding, analysis, long writing) to a text model with file and shell tools. '
+            'It saves code and documents as files and returns a summary.',
         {
-          'task': {
-            'type': 'string',
-            'description':
-                'What the user asked for, e.g. "Write a Python script that finds duplicate files and save it"',
-          },
-          'context': {'type': 'string', 'description': 'Relevant details (paths, preferences); no answer text'},
+          'task': {'type': 'string', 'description': 'The request in the user\'s words, as an instruction'},
+          'context': {'type': 'string', 'description': 'Paths and preferences that matter'},
         },
         ['task'],
       ),
+      isEnabled: () => env.settings().textModelEnabled,
       handler: (args, call) async {
         final r = await env.delegate.runTask(
           args.str('task'),

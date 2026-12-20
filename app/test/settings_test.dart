@@ -25,6 +25,11 @@ void main() {
 
   test('image output choices persist and pointer routing refreshes session tools', () {
     final d = AppSettings.fromJson(const {});
+    expect(d.textModelEnabled, isTrue);
+    final alone = AppSettings.fromJson(d.copyWith(textModelEnabled: false, useLunaPointer: true).toJson());
+    expect((alone.textModelEnabled, alone.delegateModel), (false, d.delegateModel));
+    expect((alone.webSearchEnabled, alone.webSearchActive, alone.lunaPointerActive), (true, false, false));
+    expect(d.sessionDiffers(d.copyWith(textModelEnabled: false)), isTrue);
     expect(d.imageModel, 'gpt-image-2.6-flare');
     expect(d.imageQuality, 'low');
     expect(d.imageSize, '1024x1024');

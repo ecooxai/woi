@@ -334,7 +334,8 @@ class _SettingsViewState extends State<SettingsView> {
         (w) => _textModelControls(),
         full: true,
         keywords:
-            'thinking level effort delegated delegation background reasoning usage guard effective ${_s.delegateModel}',
+            'thinking level effort delegated delegation background reasoning usage guard effective disabled off '
+            '${_s.delegateModel}',
       ),
       _Item(
         'Use newest model versions',
@@ -385,17 +386,25 @@ class _SettingsViewState extends State<SettingsView> {
     _Group('preferences', 'Preferences', [
       _Item(
         'Web search',
-        '',
-        (w) => _switch(w, _s.webSearchEnabled, (v) => _apply(_s.copyWith(webSearchEnabled: v))),
+        _s.textModelEnabled ? '' : 'Off while the text model is disabled.',
+        (w) => _switch(
+          w,
+          _s.webSearchActive,
+          _s.textModelEnabled ? (v) => _apply(_s.copyWith(webSearchEnabled: v)) : null,
+        ),
         keywords: 'search internet web browse online sources tools',
       ),
       _Item(
         'Luna pointer agent',
-        _s.liveModelClicks ? 'Off with ${_s.voiceModel}: it clicks by itself.' : '',
+        _s.liveModelClicks
+            ? 'Off with ${_s.voiceModel}: it clicks by itself.'
+            : _s.textModelEnabled
+            ? ''
+            : 'Off while the text model is disabled.',
         (w) => _switch(
           w,
           _s.lunaPointerActive,
-          _s.liveModelClicks ? null : (v) => _apply(_s.copyWith(useLunaPointer: v)),
+          _s.liveModelClicks || !_s.textModelEnabled ? null : (v) => _apply(_s.copyWith(useLunaPointer: v)),
           key: const ValueKey('use-luna-pointer-switch'),
         ),
         keywords: 'pointer mouse click move luna agent control',
@@ -1260,6 +1269,8 @@ class _SettingsViewState extends State<SettingsView> {
               value: _s.delegateModel,
               ctl: _delegateModel,
               fallback: 'gpt-6-luna',
+              off: !_s.textModelEnabled,
+              setOff: () => _apply(_s.copyWith(textModelEnabled: false)),
               set: (v, {debounce = false}) {
                 final supported = AppSettings.textReasoningEffortChoicesFor(v);
                 final effort = supported.isEmpty || supported.contains(_s.textReasoningEffort)
@@ -1268,13 +1279,13 @@ class _SettingsViewState extends State<SettingsView> {
                     ? 'medium'
                     : supported.first;
                 _apply(
-                  _s.copyWith(delegateModel: v, textReasoningEffort: effort),
+                  _s.copyWith(delegateModel: v, textModelEnabled: true, textReasoningEffort: effort),
                   debounce: debounce,
                   field: 'delegateModel',
                 );
               },
             ),
-            _effectiveModelNotice(),
+            if (_s.textModelEnabled) _effectiveModelNotice() else _textModelOffNotice(),
           ],
         );
         final thinking = Column(
@@ -1290,7 +1301,7 @@ class _SettingsViewState extends State<SettingsView> {
               label: _cap,
               unavailable: (v) => efforts.contains(v) ? null : 'Unsupported by this model.',
               hint: efforts.isEmpty ? 'Not configurable' : null,
-              enabled: efforts.isNotEmpty,
+              enabled: efforts.isNotEmpty && _s.textModelEnabled,
               onChanged: (v) => _apply(_s.copyWith(textReasoningEffort: v)),
             ),
             if (unsupportedEffort)
@@ -1315,6 +1326,18 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         );
       },
+    ),
+  );
+
+  Widget _textModelOffNotice() => Padding(
+    key: const ValueKey('text-model-off-notice'),
+    padding: const EdgeInsets.only(top: 8),
+    child: Text(
+      _s.backendMode.isLive
+          ? 'The audio model works alone. ${_s.voiceModel} has no tools of its own, so it can only talk: no clicks, '
+                'typing, files or web search. Choose a realtime audio model to keep those.'
+          : 'The audio model works alone and uses its own tools to click, type and handle files. Web search is off.',
+      style: body(12.5, color: _s.backendMode.isLive ? WoiColors.amber : WoiColors.textDim),
     ),
   );
 
@@ -1412,6 +1435,7 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   static const _custom = '\u0000custom';
+  static const _modelOff = '\u0000off';
 
   Widget _modelControl({
     required String id,
@@ -1420,18 +1444,29 @@ class _SettingsViewState extends State<SettingsView> {
     required TextEditingController ctl,
     required String fallback,
     required void Function(String v, {bool debounce}) set,
+    bool off = false,
+    VoidCallback? setOff,
   }) {
-    final custom = _customModel.contains(id) || !options.contains(value);
+    final custom = !off && (_customModel.contains(id) || !options.contains(value));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _select<String>(
           id: id,
-          options: {...options, value, _custom}.toList(),
-          value: value,
-          label: (v) => v == _custom ? 'Custom model…' : v,
+          options: {if (setOff != null) _modelOff, ...options, value, _custom}.toList(),
+          value: off ? _modelOff : value,
+          label: (v) => switch (v) {
+            _custom => 'Custom model…',
+            _modelOff => 'Disabled',
+            _ => v,
+          },
           monoText: true,
           onChanged: (v) {
+            if (v == _modelOff) {
+              setState(() => _customModel.remove(id));
+              setOff!();
+              return;
+            }
             if (v == _custom) {
               setState(() => _customModel.add(id));
               return;

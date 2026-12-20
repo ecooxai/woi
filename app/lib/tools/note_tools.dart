@@ -42,7 +42,7 @@ List<ToolDefinition> noteTools(NoteController notes, {EditReview? review, EditHi
   ToolDefinition(
     spec: const ToolSpec(
       name: 'read_note',
-      description: 'Read the full Markdown note of this conversation (it is also pinned in your context).',
+      description: 'Read this conversation\'s Markdown note (it is also pinned in your context).',
       parameters: {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': false},
     ),
     handler: (args, call) async => {
@@ -56,11 +56,9 @@ List<ToolDefinition> noteTools(NoteController notes, {EditReview? review, EditHi
     spec: ToolSpec(
       name: 'update_note',
       description:
-          'Edit the conversation\'s Markdown note through the automatic Luna worker; edits remain undoable. '
-          'Record decisions, todos ("- [ ] task"), facts, names, dates and file paths proactively. '
-          'mode: append (add text at the end), replace_section (replace the body under "heading"; '
-          'creates the section if missing), replace_all (rewrite the whole note), check_item (tick off '
-          'the checklist item matching "item"; checked=false unticks).',
+          'Edit this conversation\'s Markdown note. append: text at the end. replace_section: new text under '
+          'heading, created if missing. replace_all: the whole note. check_item: tick off the item (checked=false '
+          'unticks).',
       parameters: {
         'type': 'object',
         'properties': {
@@ -68,9 +66,9 @@ List<ToolDefinition> noteTools(NoteController notes, {EditReview? review, EditHi
             'type': 'string',
             'enum': [for (final m in NoteEditMode.values) m.wire],
           },
-          'text': {'type': 'string', 'description': 'Markdown to add or the new content'},
-          'heading': {'type': 'string', 'description': 'Section heading for replace_section'},
-          'item': {'type': 'string', 'description': 'Checklist item text for check_item'},
+          'text': {'type': 'string'},
+          'heading': {'type': 'string'},
+          'item': {'type': 'string'},
           'checked': {'type': 'boolean'},
         },
         'required': ['mode'],

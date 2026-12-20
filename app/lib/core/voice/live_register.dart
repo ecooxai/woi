@@ -29,6 +29,7 @@ void registerGptLive() {
       sessionCredentials: byKey ? () => resolveCredentials(AuthMode.apiKey, ctx.settings.apiKey) : null,
       sessionVoice: ctx.settings.voice,
       sessionModel: ctx.settings.delegateModel,
+      textModel: ctx.settings.textModelEnabled,
       speechEagerness: ctx.settings.liveEagerness,
       delegationObserver: ctx.delegationObserver,
       delegationReasoningEffort: ctx.settings.textReasoningEffort,

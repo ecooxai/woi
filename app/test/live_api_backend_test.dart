@@ -27,6 +27,7 @@ class _Rig {
     this.toolResult,
     this.key,
     this.keyLogin = false,
+    this.textModel = true,
     bool captures = true,
     bool toChat = false,
     Duration look = const Duration(milliseconds: 20),
@@ -43,6 +44,7 @@ class _Rig {
           ? null
           : () async => Credentials(mode: AuthMode.apiKey, bearerToken: key!),
       sessionModel: 'gpt-6-sol',
+      textModel: textModel,
       sideband: server.connect,
       createCall: server.createCall,
       delegationModelFactory: (_) => planner,
@@ -63,6 +65,7 @@ class _Rig {
     });
   }
   final String model;
+  final bool textModel;
 
   /// API key for the session; also gives it a transport with screen video.
   final String? key;
@@ -218,6 +221,34 @@ void main() {
     expect(rig.screens.single.closed, isTrue);
   });
 
+  test('with the text model off GPT-Live works alone and is told so when it asks for work', () async {
+    final rig = _Rig(key: 'synthetic-key-a', textModel: false);
+    await rig.connect();
+    final session = rig.server.calls.single.$3['session']! as Map;
+    expect(session['delegation'], {'type': 'client'});
+    expect(session['instructions'], endsWith(kLiveScreenVideoAloneNote));
+    expect(rig.screens.single.shares, [true], reason: 'it still sees the screen');
+    rig.picture(1);
+    rig.heard('Click the blue button.');
+    for (var i = 0; i < 2; i++) {
+      rig.push({
+        'type': 'session.delegation.created',
+        'offset_ms': 300,
+        'delegation': {'id': 'dlg_1', 'type': 'delegation', 'target': 'client'},
+      });
+    }
+    await _wait(() => rig.socket.ofType('session.commentary.append').isNotEmpty);
+    final answer = rig.socket.ofType('session.commentary.append').single;
+    expect((answer['delegation_id'], answer['content']), ('dlg_1', kLiveNoBackendNote));
+    rig.push({'type': 'session.commentary.appended', 'client_event_id': answer['event_id']});
+    rig.backend.sendText('Hello there.');
+    await _wait(() => rig.socket.ofType('session.instructions.append').isNotEmpty);
+    expect(rig.tools, isEmpty);
+    expect(rig.planner.requests, isEmpty);
+    expect(rig.socket.sent.where((e) => '${e['type']}'.startsWith('response.')), isEmpty);
+    await rig.dispose();
+  });
+
   for (final status in [401, 429]) {
     test('a key refused with $status falls back to the login without video', () async {
       final rig = _Rig(key: 'synthetic-key-$status');
@@ -228,7 +259,7 @@ void main() {
       expect(headers['Authorization'], 'Bearer synthetic-token');
       expect(headers['chatgpt-account-id'], 'synthetic-account');
       expect(rig.socket.headers, headers);
-      expect(jsonEncode(body), isNot(contains('You now see the user')));
+      expect(jsonEncode(body), isNot(contains('as live video')));
       expect((body['session']! as Map)['speech_eagerness'], 'high');
       expect(((body['session']! as Map)['audio'] as Map)['output'], {'voice': 'cove'});
       expect(rig.screens.single.shares.last, isFalse);
@@ -290,7 +321,7 @@ void main() {
     expect((await done).method, ContextApplyMethod.reconnected);
     expect(rig.screens.last.shares, [true]);
     await _wait(() => rig.screens.first.closed);
-    expect(jsonEncode(rig.server.calls.last.$3), contains('You now see the user'));
+    expect(jsonEncode(rig.server.calls.last.$3), contains('as live video'));
     await rig.dispose();
   });
 

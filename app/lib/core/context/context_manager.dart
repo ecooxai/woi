@@ -68,9 +68,37 @@ class ContextCompactionFailed {
 }
 
 /// Where the context tokens go, from the same estimator as the meter total.
+/// Tokens of the fixed context of a session, part by part.
+class ContextOverhead {
+  const ContextOverhead({this.instructions = 0, this.toolSpecs = 0, this.toolSpecCount = 0, this.textModel = 0});
+
+  /// Instructions of the voice session.
+  final int instructions;
+
+  /// Names, descriptions and parameters of the tools the model may call.
+  final int toolSpecs;
+  final int toolSpecCount;
+
+  /// Instructions of the text model that works for a live session.
+  final int textModel;
+
+  int get total => instructions + toolSpecs + textModel;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ContextOverhead &&
+      other.instructions == instructions &&
+      other.toolSpecs == toolSpecs &&
+      other.toolSpecCount == toolSpecCount &&
+      other.textModel == textModel;
+
+  @override
+  int get hashCode => Object.hash(instructions, toolSpecs, toolSpecCount, textModel);
+}
+
 class ContextParts {
   const ContextParts({
-    required this.overhead,
+    required this.fixed,
     required this.summary,
     required this.text,
     required this.images,
@@ -93,7 +121,8 @@ class ContextParts {
   final int imagesDescribed;
 
   /// Instructions and tool definitions (voice session and delegation).
-  final int overhead;
+  final ContextOverhead fixed;
+  int get overhead => fixed.total;
 
   /// The conversation note, pinned every turn and never compacted.
   final int pinned;
@@ -234,7 +263,8 @@ class ContextManager extends ChangeNotifier {
   }
 
   ContextAccounting _accounting = ContextAccounting.usage;
-  int _overhead = 0;
+  ContextOverhead _fixed = const ContextOverhead();
+  int get _overhead => _fixed.total;
   Conversation? _conv;
   _Baseline? _baseline;
   bool _compressing = false;
@@ -269,12 +299,14 @@ class ContextManager extends ChangeNotifier {
   /// Whether the total is anchored on a backend usage report.
   bool get measured => _accounting == ContextAccounting.usage && _baseline != null;
 
-  /// Sets how the active backend's context is measured. [overheadTokens] is
-  /// the fixed part (instructions, tool definitions, delegation prompt).
-  void configure({required ContextAccounting accounting, int overheadTokens = 0}) {
-    if (accounting == _accounting && overheadTokens == _overhead) return;
+  /// Sets how the active backend's context is measured. [overhead] is the
+  /// fixed part (instructions, tool definitions, delegation prompt);
+  /// [overheadTokens] gives it as one number.
+  void configure({required ContextAccounting accounting, ContextOverhead? overhead, int overheadTokens = 0}) {
+    final fixed = overhead ?? ContextOverhead(instructions: overheadTokens);
+    if (accounting == _accounting && fixed == _fixed) return;
     _accounting = accounting;
-    _overhead = overheadTokens;
+    _fixed = fixed;
     _baseline = null;
     notifyListeners();
     maybeCompress();
@@ -297,6 +329,9 @@ class ContextManager extends ChangeNotifier {
   // ------------------------------------------------------------ estimator
 
   static int textTokens(String s) => (s.length / 4).ceil();
+
+  /// Tokens of tool definitions, given as JSON-ready maps.
+  static int toolSpecTokens(List<Map<String, dynamic>> specs) => specs.isEmpty ? 0 : textTokens(jsonEncode(specs));
 
   int _summaryTokens() => textTokens(_conv?.summary ?? '');
 
@@ -354,6 +389,9 @@ class ContextManager extends ChangeNotifier {
     final c = _conv;
     return _cost(m, c == null ? null : _latestImageId(c));
   }
+
+  /// [estimateMessage] on the scale of [parts] and the meter.
+  int messageTokens(Message m) => (estimateMessage(m) * _scale).round();
 
   /// Overhead + summary + live messages, without usage calibration.
   int estimateTokens() {
@@ -424,7 +462,7 @@ class ContextManager extends ChangeNotifier {
     final s = _scale;
     int k(int v) => (v * s).round();
     return ContextParts(
-      overhead: _overhead,
+      fixed: _fixed,
       pinned: _pinned,
       summary: k(_summaryTokens()),
       text: k(text),

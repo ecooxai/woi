@@ -1193,6 +1193,27 @@ void main() {
       await env.stop(t);
     });
 
+    testWidgets('the text model can be disabled and keeps its choice', (t) async {
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(backendMode: BackendMode.direct, delegateModel: 'gpt-6.1-sol'),
+      );
+      await pumpSettings(t, env, const Size(1000, 1000));
+      await choose(t, 'delegate-model', 'Disabled');
+      expect((env.c.settings.textModelEnabled, env.c.settings.delegateModel), (false, 'gpt-6.1-sol'));
+      expect(find.byKey(const ValueKey('text-model-off-notice')), findsOneWidget);
+      expect(find.textContaining('uses its own tools'), findsOneWidget);
+      expect(env.c.tools.specs.map((s) => s.name), isNot(anyOf(contains('delegate_task'), contains('web_search'))));
+      expect(env.c.tools.specs.map((s) => s.name), containsAll(['click_screen', 'type_text', 'read_file']));
+      expect(env.c.contextInstructions, isNot(anyOf(contains('delegate_task'), contains('web_search'))));
+      await choose(t, 'delegate-model', 'gpt-6-luna');
+      expect((env.c.settings.textModelEnabled, env.c.settings.delegateModel), (true, 'gpt-6-luna'));
+      expect(find.byKey(const ValueKey('text-model-off-notice')), findsNothing);
+      expect(env.c.tools.specs.map((s) => s.name), containsAll(['delegate_task', 'web_search']));
+      await env.stop(t);
+    });
+
     testWidgets('effective text model and full usage reason update while Advanced is closed', (t) async {
       final env = _Env();
       await env.start(t, savedSettings: const AppSettings(delegateModel: 'gpt-6.1-sol'));

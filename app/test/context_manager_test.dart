@@ -4,6 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/context/compressor.dart';
 import 'package:woi/core/context/context_manager.dart';
+import 'package:woi/core/auth/auth.dart';
+import 'package:woi/core/pipeline/turn_pipeline.dart';
+import 'package:woi/core/voice/delegation_executor.dart';
+import 'package:woi/core/voice/voice_backend.dart';
 import 'package:woi/core/models/message.dart';
 
 class _GatedCompressor implements Compressor {
@@ -75,6 +79,29 @@ void main() {
       cm.estimateMessage(Message(kind: MessageKind.system, text: 'x' * 40, image: _img, meta: {'type': 'screenshot'})),
       14 + 765,
     );
+  });
+
+  test('instructions, tool descriptions and the text model prompt are counted apart', () {
+    final cm = ContextManager(compressor: StubCompressor(), threshold: 100000)..attach(Conversation());
+    final cfg = SessionConfig(
+      model: 'gpt-live-1.2',
+      voice: 'cove',
+      instructions: 'x' * 400,
+      tools: const [
+        ToolSpec(name: 'a', description: 'First.', parameters: {'type': 'object'}),
+        ToolSpec(name: 'b', description: 'Second.', parameters: {'type': 'object'}),
+      ],
+      credentials: const Credentials(mode: AuthMode.apiKey, bearerToken: 'synthetic'),
+    );
+    final live = contextOverhead(cfg, ContextAccounting.textEstimate);
+    expect((live.instructions, live.toolSpecCount), (100, 2));
+    expect(live.toolSpecs, greaterThan(20));
+    expect(live.textModel, ContextManager.textTokens(DelegationExecutor.basePrompt(directControl: true)));
+    expect(contextOverhead(cfg, ContextAccounting.usage).textModel, 0);
+    cm.configure(accounting: ContextAccounting.textEstimate, overhead: live);
+    expect(cm.parts().fixed, live);
+    expect(cm.overheadTokens, 100 + live.toolSpecs + live.textModel);
+    expect(cm.estimatedTokens, live.total);
   });
 
   test('overhead (instructions + tools) is part of the total', () {
@@ -275,8 +302,12 @@ void main() {
 
   test('after a usage limit (429) automatic compaction waits for the reset; manual still tries', () async {
     cm.dispose();
-    cm = ContextManager(compressor: _FailingCompressor(), threshold: 1000, keepRecentTurns: 2, minInterval: Duration.zero)
-      ..attach(conv);
+    cm = ContextManager(
+      compressor: _FailingCompressor(),
+      threshold: 1000,
+      keepRecentTurns: 2,
+      minInterval: Duration.zero,
+    )..attach(conv);
     for (var i = 0; i < 6; i++) {
       _turn(conv);
     }

@@ -490,6 +490,7 @@ class AppActions {
         final on = _onOff(lv, 'web_search');
         next = s.copyWith(webSearchEnabled: on);
         done = on ? 'web search enabled' : 'web search disabled';
+        if (on && !s.textModelEnabled) done = '$done; not used while the text model is off';
       case 'image_model':
         if (value.trim().isEmpty) throw AppActionError('image_model must not be empty');
         next = s.copyWith(imageModel: value.trim());
@@ -530,11 +531,21 @@ class AppActions {
         }
         next = s.copyWith(backendMode: b);
         done = 'backend ${b.label}';
-      case 'compression_model' || 'compaction_model' || 'delegate_model' || 'delegation_model':
+      case 'compression_model' || 'compaction_model' || 'delegate_model' || 'delegation_model' || 'text_model':
+        final del = k.startsWith('deleg') || k.startsWith('text');
+        if (del && (_off.hasMatch(lv) || lv == 'none')) {
+          next = s.copyWith(textModelEnabled: false);
+          done = 'text model off: the audio model works alone';
+          break;
+        }
+        if (del && _on.hasMatch(lv)) {
+          next = s.copyWith(textModelEnabled: true);
+          done = 'text model ${s.delegateModel}';
+          break;
+        }
         final m = lv.contains('luna') ? 'gpt-6-luna' : (lv.contains('sol') ? 'gpt-6.1-sol' : null);
-        if (m == null) throw AppActionError('model must be gpt-6-luna or gpt-6.1-sol');
-        final del = k.startsWith('deleg');
-        next = del ? s.copyWith(delegateModel: m) : s.copyWith(compressionModel: m);
+        if (m == null) throw AppActionError('model must be gpt-6-luna or gpt-6.1-sol${del ? ', or off' : ''}');
+        next = del ? s.copyWith(delegateModel: m, textModelEnabled: true) : s.copyWith(compressionModel: m);
         done = '${del ? 'delegate' : 'compression'} model $m';
       case 'chat_pane' || 'chat_pane_fraction' || 'chat_width' || 'pane_split':
         final m = RegExp(r'[\d.]+').firstMatch(lv);

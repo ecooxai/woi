@@ -13,33 +13,27 @@ ToolDefinition imageGenerationTool({
   spec: const ToolSpec(
     name: 'generate_image',
     description:
-        'Generate a new image or edit an existing image in this chat using the image model, quality, '
-        'size and format selected in Settings. Use action edit for requested changes to an image; '
-        'provide its source_message_id when known, otherwise the latest image in this chat is used. '
-        'Edits send the actual source image to the image API. Starts in the background and returns '
-        'queued immediately. The finished image is posted at the bottom of the original chat and '
-        'added to context. Do not report queued work as finished or repeat it. One image per call.',
+        'Make a picture, or change one of this chat with action edit. Runs in the background: "queued" is not '
+        'finished, and the picture appears in the chat by itself. Call it once per request.',
     parameters: {
       'type': 'object',
       'properties': {
         'prompt': {
           'type': 'string',
-          'description': 'Complete visual description or editing instructions, 1–32,000 characters.',
+          'description': 'Complete visual description, or what to change',
         },
         'action': {
           'type': 'string',
           'enum': ['generate', 'edit'],
-          'description':
-              'generate for a new image; edit to modify an existing one.',
         },
         'source_message_id': {
           'type': 'string',
-          'description': 'For edit only: the image message reference ID from this chat. Omit to edit the latest image.',
+          'description': 'For edit; omit for the latest picture',
         },
         'size': {
           'type': 'string',
           'enum': ['auto', '1024x1024', '1536x1024', '1024x1536'],
-          'description': 'Optional size override. Omit to use Settings (default 1024x1024).',
+          'description': 'Omit to use Settings',
         },
       },
       'required': ['prompt'],

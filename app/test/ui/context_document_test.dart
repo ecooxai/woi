@@ -243,6 +243,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('every part shows its own token count, and every tool too', (tester) async {
+    await tester.pumpWidget(host());
+    await open(tester);
+    Finder tokens(String section) => find.descendant(
+      of: find.byKey(ValueKey('context-section-$section')),
+      matching: find.textContaining(RegExp(r' tokens$')),
+    );
+    expect(tester.widget<Text>(tokens('instructions')).data, '7 tokens');
+    expect(tokens('tools'), findsOneWidget);
+    expect(tokens('note'), findsOneWidget);
+    await toggle(tester, 'tools');
+    expect(tokens('tools'), findsNWidgets(2), reason: 'the heading and its one tool');
+    await toggle(tester, 'summary');
+    expect(tokens('summary'), findsOneWidget);
+    await toggle(tester, 'message-tool');
+    expect(tokens('message-tool'), findsOneWidget);
+    await toggle(tester, 'usage');
+    expect(tokens('usage'), findsOneWidget);
+  });
+
   testWidgets('summary note and tool results expose complete selectable content', (tester) async {
     await tester.pumpWidget(host());
     await open(tester);

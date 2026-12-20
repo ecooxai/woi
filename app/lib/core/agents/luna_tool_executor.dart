@@ -46,6 +46,7 @@ class LunaToolExecutor {
     this.conversationId,
     this.sessionIdentity,
     this.pointerEnabled,
+    this.enabled,
     this.maxConcurrent = 2,
     this.preparationTimeout = const Duration(seconds: 60),
   });
@@ -55,6 +56,10 @@ class LunaToolExecutor {
   final String Function()? conversationId;
   final String Function()? sessionIdentity;
   final bool Function()? pointerEnabled;
+
+  /// False while the user turned the text model off: every tool then runs as
+  /// the audio model called it.
+  final bool Function()? enabled;
   final int maxConcurrent;
   final Duration preparationTimeout;
   final Queue<_Execution> _pending = Queue();
@@ -68,6 +73,7 @@ class LunaToolExecutor {
     ToolInvocation call,
     ToolLocalExecutor executeLocally,
   ) {
+    if (!(enabled?.call() ?? true)) return executeLocally();
     final alreadyLuna =
         definition.name == 'delegate_task' ||
         (_pointerTools.contains(definition.name) && (pointerEnabled?.call() ?? true));

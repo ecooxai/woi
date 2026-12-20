@@ -140,20 +140,31 @@ class LiveApiSocket implements RealtimeSocket {
 
   // ------------------------------------------------------------------ socket
 
+  /// Answers to delegations on their way, by event ID.
+  final _delegationAppends = <String, String>{};
+
   @override
   Stream<String> get messages => _out.stream;
 
   @override
   void send(String text) {
     final event = (jsonDecode(text) as Map).cast<String, Object?>();
-    if (event['type'] != 'session.context.append') return _socket.send(text);
+    final delegationId = event['delegation_item_id'];
+    if (event['type'] != 'session.context.append' && delegationId == null) return _socket.send(text);
     final content = (event['content']! as List).map((c) => (c as Map)['text']).join();
+    final id = event['event_id'];
+    if (delegationId is String && id is String) _delegationAppends[id] = delegationId;
     _socket.send(
       jsonEncode({
-        // Thinking is read silently; instructions are answered aloud.
-        'type': event['channel'] == 'developer' ? 'session.thinking.append' : 'session.instructions.append',
+        // Thinking is read silently; instructions are answered aloud, and
+        // commentary is the app's word on work that was handed to it.
+        'type': delegationId != null
+            ? 'session.commentary.append'
+            : event['channel'] == 'developer'
+            ? 'session.thinking.append'
+            : 'session.instructions.append',
         'event_id': ?event['event_id'],
-        'delegation_id': null,
+        'delegation_id': delegationId,
         'content': content,
       }),
     );
@@ -200,14 +211,23 @@ class LiveApiSocket implements RealtimeSocket {
         if (_user.open) _user.endAfter(userQuietAnswered);
         _assistant.add(event, assistantQuiet);
       case 'session.instructions.appended' || 'session.thinking.appended' || 'session.commentary.appended':
-        _emit({'type': 'session.context.appended', 'event_id': event['client_event_id']});
+        final id = event['client_event_id'];
+        final delegation = _delegationAppends.remove(id);
+        _emit({
+          'type': delegation == null ? 'session.context.appended' : 'delegation.context.appended',
+          'event_id': id,
+          'delegation_item_id': ?delegation,
+        });
       case 'session.delegation.created':
         final delegation = _map(event['delegation']);
         final id = delegation['id'];
-        if (id is! String || delegation['target'] != 'responses' || _delegations.containsKey(id)) return;
-        _delegations.removeWhere((_, d) => d.finished);
-        _delegations[id] = LiveSessionDelegation(id, this);
-        _grow(_user.text);
+        if (id is! String || _delegations.containsKey(id)) return;
+        // With the target 'client' no model works on it: the app answers.
+        if (delegation['target'] == 'responses') {
+          _delegations.removeWhere((_, d) => d.finished);
+          _delegations[id] = LiveSessionDelegation(id, this);
+          _grow(_user.text);
+        }
         if (_user.open) _user.endAfter(userQuietAnswered);
         _emit({
           'type': 'delegation.created',

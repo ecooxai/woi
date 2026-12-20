@@ -29,11 +29,7 @@ class LocatedTarget {
   final String? label;
   final Rectangle<int>? bounds;
 
-  Map<String, Object?> toJson() => {
-    'located_by': method.name,
-    'locate_ms': elapsed.inMilliseconds,
-    'label': ?label,
-  };
+  Map<String, Object?> toJson() => {'located_by': method.name, 'locate_ms': elapsed.inMilliseconds, 'label': ?label};
 }
 
 /// Not found (or the locator failed); [reason] goes back to the model.
@@ -135,6 +131,7 @@ class VisionLocator implements ClickLocator {
     required this.client,
     required this.screen,
     required this.model,
+    this.enabled,
     this.maxWidth = 1920,
     this.timeout = const Duration(seconds: 10),
     this.reasoning = 'low',
@@ -143,6 +140,7 @@ class VisionLocator implements ClickLocator {
   final ResponsesClient client;
   final ScreenCapture screen;
   final String Function() model;
+  final bool Function()? enabled;
   final int maxWidth;
   final Duration timeout;
 
@@ -154,13 +152,18 @@ class VisionLocator implements ClickLocator {
 
   @override
   Future<LocatedTarget> locate(String target, {Point<int>? hint}) async {
+    if (!(enabled?.call() ?? true)) {
+      throw LocateFailure('the text model is off');
+    }
     final sw = Stopwatch()..start();
     // Full resolution, lossless: small targets survive (not the chat setting).
     final shot = await screen.capture(scale: 1, jpegQuality: null, maxWidth: maxWidth);
     lastCapture = sw.elapsed;
     final h = hint == null ? null : shot.fromScreen(hint.x, hint.y);
     final prompt = StringBuffer('Image size: ${shot.width}x${shot.height} pixels. Target: $target');
-    if (h != null) prompt.write('\nHint: the requester guessed about (${h.x}, ${h.y}); it may be off by 100 px or more.');
+    if (h != null) {
+      prompt.write('\nHint: the requester guessed about (${h.x}, ${h.y}); it may be off by 100 px or more.');
+    }
     final ResponsesResult r;
     try {
       r = await client

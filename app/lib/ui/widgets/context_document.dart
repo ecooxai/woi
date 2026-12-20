@@ -69,6 +69,7 @@ class ContextDocument extends StatelessWidget {
     final images = active.where((message) => message.image != null).length;
     final recordings = active.where((message) => message.audio != null).length;
     final textOnly = manager.accounting == ContextAccounting.textEstimate;
+    final parts = manager.parts();
     final sections = <Widget>[
       if (source != null && source.instructions.isNotEmpty)
         ContextDocumentSection(
@@ -76,25 +77,25 @@ class ContextDocument extends StatelessWidget {
           title: 'Session instructions',
           subtitle: 'Current session configuration',
           icon: Icons.tune_rounded,
+          tokens: ContextManager.textTokens(source.instructions),
           builder: (_) => _DocumentText(source.instructions),
         ),
       if (source != null && source.tools.isNotEmpty)
         ContextDocumentSection(
           key: const ValueKey('context-section-tools'),
-          title: 'Tool definitions',
+          title: 'Tool descriptions',
           subtitle: _count(source.tools.length, 'available tool'),
           icon: Icons.build_outlined,
-          builder: (_) => _DocumentText(
-            const JsonEncoder.withIndent('  ').convert([for (final tool in source.tools) tool.toJson()]),
-            code: true,
-          ),
+          tokens: ContextManager.toolSpecTokens([for (final tool in source.tools) tool.toJson()]),
+          builder: (_) => _ToolDefinitions(source.tools),
         ),
       if (source?.delegationInstructions case final String instructions when instructions.isNotEmpty)
         ContextDocumentSection(
           key: const ValueKey('context-section-delegation'),
-          title: 'Delegation instructions',
-          subtitle: 'Instructions for delegated tasks',
+          title: 'Text model instructions',
+          subtitle: 'For the work the voice model hands over',
           icon: Icons.account_tree_outlined,
+          tokens: ContextManager.textTokens(instructions),
           builder: (_) => _DocumentText(instructions),
         ),
       if (source != null && source.pinnedNote.isNotEmpty)
@@ -103,6 +104,7 @@ class ContextDocument extends StatelessWidget {
           title: 'Pinned note',
           subtitle: 'Included every turn',
           icon: Icons.push_pin_outlined,
+          tokens: ContextManager.textTokens(source.pinnedNote),
           builder: (_) => _DocumentText(source.pinnedNote),
         ),
       if (summary.isNotEmpty)
@@ -111,6 +113,7 @@ class ContextDocument extends StatelessWidget {
           title: 'Memory summary',
           subtitle: compacted > 0 ? '${_count(compacted, 'earlier message')} summarised' : 'Earlier conversation',
           icon: Icons.history_rounded,
+          tokens: parts.summary,
           builder: (_) => _DocumentText(summary),
         ),
       for (var index = 0; index < active.length; index++)
@@ -119,6 +122,7 @@ class ContextDocument extends StatelessWidget {
           title: '${index + 1}. ${_messageTitle(active[index])}',
           subtitle: _messageSubtitle(active[index]),
           icon: _messageIcon(active[index]),
+          tokens: manager.messageTokens(active[index]),
           builder: (_) => _ContextMessage(message: active[index], audio: audio, viewer: viewer, textOnly: textOnly),
         ),
       ContextDocumentSection(
@@ -126,6 +130,7 @@ class ContextDocument extends StatelessWidget {
         title: 'Usage details',
         subtitle: 'Token breakdown and compaction',
         icon: Icons.data_usage_rounded,
+        tokens: parts.total,
         builder: (_) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -277,12 +282,16 @@ class ContextDocumentSection extends StatefulWidget {
     required this.subtitle,
     required this.icon,
     required this.builder,
+    this.tokens,
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
   final WidgetBuilder builder;
+
+  /// Tokens this part takes in the context window.
+  final int? tokens;
 
   @override
   State<ContextDocumentSection> createState() => _ContextDocumentSectionState();
@@ -335,6 +344,7 @@ class _ContextDocumentSectionState extends State<ContextDocumentSection> with Au
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (widget.tokens case final tokens?) ...[_TokenCount(tokens), const SizedBox(width: 6)],
                       Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: WoiColors.textDim),
                     ],
                   ),
@@ -345,6 +355,48 @@ class _ContextDocumentSectionState extends State<ContextDocumentSection> with Au
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TokenCount extends StatelessWidget {
+  const _TokenCount(this.tokens);
+  final int tokens;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    '${formatTokenCount(tokens)} tokens',
+    style: mono(11.5, color: WoiColors.textDim).copyWith(fontFeatures: kTabular),
+  );
+}
+
+/// Every tool with its own size, the largest first.
+class _ToolDefinitions extends StatelessWidget {
+  const _ToolDefinitions(this.tools);
+  final List<ToolSpec> tools;
+
+  @override
+  Widget build(BuildContext context) {
+    final sized = [
+      for (final tool in tools) (tool, ContextManager.toolSpecTokens([tool.toJson()])),
+    ]..sort((a, b) => b.$2.compareTo(a.$2));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (tool, tokens) in sized) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(tool.name, style: mono(13, color: WoiColors.text)),
+              ),
+              _TokenCount(tokens),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _DocumentText(const JsonEncoder.withIndent('  ').convert(tool.toJson()), code: true),
+        ],
+      ],
     );
   }
 }
