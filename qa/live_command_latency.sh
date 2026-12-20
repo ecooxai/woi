@@ -16,6 +16,7 @@
 # THRESHOLD=  context size in tokens at which a compaction starts (10000)
 # CARD=1      show a card with a changing number; prints what was shown/clicked
 # QA_SEED=file.json  start in this made-up conversation (qa/seed_conversation.py)
+# CLICK_WAV="a.wav b.wav"  the spoken commands, ASK_WAV= the question
 # Variants can run side by side with their own QA_DISPLAY and QA_OUT.
 set -u
 umask 077
@@ -87,7 +88,7 @@ say() { # kind wav
   end=$(($(date +%s%3N) - $(tail_ms "$2")))
   if [ -n "$REALTIME" ]; then
     sleep "${WAIT:-20}"
-    awk -v a="$((end / 1000 - 4))" '/click/ ? $1 > a : 0' "$QA_OUT/card.txt"
+    awk -v a="$((end / 1000 - 4))" '/click|typed/ ? $1 > a : 0' "$QA_OUT/card.txt"
     return
   fi
   if [ "$1" = click ]; then want='^live session delegation|^gpt-live action [a-z_]+ t='; else want='^gpt-live turn open'; fi
@@ -113,10 +114,13 @@ say() { # kind wav
     sleep 5
     tail -n +"$from" "$APP_LOG" | sed -n 's/^gpt-live assistant: /  spoken: /p'
   fi
-  [ -n "${CARD:-}" ] && awk -v a="$((end / 1000 - 4))" '/click/ ? $1 > a : 0' "$QA_OUT/card.txt"
+  [ -n "${CARD:-}" ] && awk -v a="$((end / 1000 - 4))" '/click|typed/ ? $1 > a : 0' "$QA_OUT/card.txt"
   [ -n "${CARD:-}" ] && awk -v a="$((end / 1000))" '/card/ && $1 < a + 2 {p = q; q = $3 " " $4} END {print "  shown: " p ", then " q}' "$QA_OUT/card.txt"
 }
-for _ in $(seq "$ROUNDS"); do say click "$CLICK"; say answer "$ASK"; done
+for _ in $(seq "$ROUNDS"); do
+  for wav in $CLICK; do echo "- $(basename "$wav" .wav)"; say click "$wav"; done
+  say answer "$ASK"
+done
 grep -h '^webrtc screen' "$APP_LOG"
 # Model, level and times of every request, as saved in the messages.
 python3 -I - "$QA_OUT/data-latency/woi" <<'PY'

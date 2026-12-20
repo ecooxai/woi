@@ -95,6 +95,10 @@ class LiveApiSocket implements RealtimeSocket {
   String get userText => _user.text;
   int get userTurn => _user._seq;
 
+  /// An action tag (spoken_actions.dart) that is not finished: the model may
+  /// pause in the middle of its numbers, and the rest belongs to this turn.
+  static final _openTag = RegExp(r'<(?:[a-zA-Z _-]*|[a-zA-Z _-]+>\s*(?:[^<]*\([^)]*)?)$');
+
   /// Ends GPT-Live's open turn now, so what it says next is a new one.
   void endAssistantTurn() => _assistant.end();
 
@@ -238,6 +242,7 @@ class LiveApiSocket implements RealtimeSocket {
       case 'session.output_transcript.delta':
         if (_user.open) _user.endAfter(userQuietAnswered);
         _assistant.add(event, assistantQuiet);
+        if (_openTag.hasMatch(_assistant.text)) _assistant.endAfter(assistantQuiet * 3);
       case 'session.instructions.appended' || 'session.thinking.appended' || 'session.commentary.appended':
         final id = event['client_event_id'];
         final delegation = _delegationAppends.remove(id);

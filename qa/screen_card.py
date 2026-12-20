@@ -1,5 +1,5 @@
 """Full-screen card for screen tests: a number and colour that change, and a log
-of where it was clicked. usage: screen_card.py LOG [seconds per card]"""
+of where it was clicked and what was typed into its field. usage: screen_card.py LOG [seconds per card]"""
 import random, sys, time, tkinter as tk
 
 log = open(sys.argv[1], "a", buffering=1)
@@ -15,6 +15,14 @@ number = tk.Canvas(root, width=480, height=200, highlightthickness=0)
 number.place(relx=0.5, rely=0.3, anchor="center")
 save = tk.Label(root, text="Save", font=("DejaVu Sans", -28), bg="white", fg="black", width=12, height=2)
 save.place(relx=0.5, rely=0.5, anchor="center")
+
+delete = tk.Label(root, text="Delete", font=("DejaVu Sans", -28), bg="white", fg="black", width=12, height=2)
+delete.place(relx=0.8, rely=0.8, anchor="center")
+tk.Label(root, text="Name:", font=("DejaVu Sans", -24), bg="white", fg="black").place(relx=0.1, rely=0.8, anchor="center")
+name_field = tk.Entry(root, font=("DejaVu Sans", -28), bg="white", fg="black", width=16)
+name_field.place(relx=0.26, rely=0.8, anchor="center")
+name_field.bind("<Button-1>", lambda e: name_field.focus_force())  # there is no window manager
+name_field.bind("<KeyRelease>", lambda e: note(f"typed {name_field.get()!r} {e.keysym}"))
 
 
 def change():
@@ -35,6 +43,7 @@ def change():
     root.after(every, change)
 
 
-root.bind_all("<Button-1>", lambda e: note(f"click {e.x_root},{e.y_root}{' on Save' if e.widget is save else ''}"))
+names = {save: " on Save", delete: " on Delete", name_field: " on Name"}
+root.bind_all("<Button-1>", lambda e: note(f"click {e.x_root},{e.y_root}{names.get(e.widget, '')}"))
 change()
 root.mainloop()

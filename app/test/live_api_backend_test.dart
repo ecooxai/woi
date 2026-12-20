@@ -341,6 +341,21 @@ void main() {
       await rig.dispose();
     });
 
+    test('a long pause in the middle of the numbers is waited out', () async {
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
+      await rig.connect();
+      rig.heard('Click the blue button.');
+      rig.saidExactly('<click>(250');
+      // Longer than a reply's quiet end (1.2 s).
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(clicks(rig), isEmpty);
+      rig.saidExactly(',667)');
+      await _wait(() => clicks(rig).isNotEmpty);
+      expect(clicks(rig), [at]);
+      expect(jsonEncode(rig.socket.sent), isNot(contains('could not be read')));
+      await rig.dispose();
+    });
+
     test('an action the text model is also asked for is done once', () async {
       final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
       await rig.connect();

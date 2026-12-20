@@ -36,16 +36,54 @@ void main() {
     expect(p.acted, isTrue);
   });
 
-  test('a pause or the end of the reply completes a number', () {
-    final p = SpokenActionParser()..add('<click>(5, 7');
+  test('a pause or the end of the reply completes numbers without brackets', () {
+    final p = SpokenActionParser()..add('<click> 5, 7');
     expect(p.patience, isNotNull);
     p.settle();
     expect(p.takeActions().single.toString(), _call('click_screen', {'x': 5, 'y': 7}));
     expect(p.patience, isNull);
-    expect(_read(['<click>(5,7']).$2, [
+    expect(_read(['<click>5,7']).$2, [
       _call('click_screen', {'x': 5, 'y': 7}),
     ]);
-    expect(_read(['<click>(5,']).$2, isEmpty);
+  });
+
+  test('a pause inside an action is waited out', () {
+    for (final (pieces, call) in [
+      (['<double-click>', '(500', ',5', '00)'], _call('click_screen', {'x': 500, 'y': 500, 'double': true})),
+      (['<click>(5,', '7)'], _call('click_screen', {'x': 5, 'y': 7})),
+      (['<click> 5,', '7 <'], _call('click_screen', {'x': 5, 'y': 7})),
+      (['<scroll>(5,7', ',30', '0)'], _call('scroll_screen', {'x': 5, 'y': 7, 'direction': 'down', 'distance': 300})),
+      (
+        ['<drag>(1,2)', ',(3', ',4)<'],
+        _call('drag_pointer', {
+          'points': [
+            {'x': 1, 'y': 2},
+            {'x': 3, 'y': 4},
+          ],
+        }),
+      ),
+    ]) {
+      final p = SpokenActionParser();
+      for (final piece in pieces) {
+        expect(p.takeActions(), isEmpty, reason: '$pieces');
+        p.add(piece);
+        if (piece == pieces.last) break;
+        expect(p.patience, isNull, reason: '$pieces, after $piece');
+        p.settle();
+        expect(p.busy, isTrue);
+      }
+      expect(p.takeActions().single.toString(), call);
+    }
+    final drag = SpokenActionParser()..add('<drag>(1,2),(3,4)');
+    expect(drag.patience, isNotNull);
+    drag.settle();
+    expect(drag.takeActions(), hasLength(1));
+  });
+
+  test('a reply cut off inside a bracket does nothing: the number may go on', () {
+    for (final s in ['<click>(500,50', '<click>(5,', '<scroll>(500,400', '<scroll>(5,4,30', '<drag>(1,2),(3,4']) {
+      expect(_read([s]).$2, isEmpty, reason: s);
+    }
   });
 
   test('spellings the model was seen to use', () {

@@ -33,14 +33,21 @@ class SpokenActionParser {
   /// This reply contained an action tag.
   bool get acted => _acted;
 
-  /// How long to wait for more before [settle]; null when nothing is open.
-  /// Written text has pauses, and one in brackets ends with its bracket.
-  Duration? get patience => switch (_tag) {
-    null => null,
-    'type' ||
-    'keys' => _rest.trim().isEmpty || _rest.trimLeft().startsWith('(') ? null : const Duration(milliseconds: 900),
-    _ => const Duration(milliseconds: 350),
-  };
+  /// How long to wait for more before [settle]; null when nothing is open or
+  /// it cannot be complete yet. The model pauses in the middle of numbers, so
+  /// what began with a bracket ends with one, however long that takes.
+  Duration? get patience {
+    final tag = _tag;
+    final body = _rest.trim();
+    if (tag == null || body.isEmpty) return null;
+    if (tag == 'type' || tag == 'keys') return body.startsWith('(') ? null : const Duration(milliseconds: 900);
+    if (_unclosed(body) || !RegExp(r'[\d)]$').hasMatch(body)) return null;
+    final count = RegExp(_n).allMatches(body).length;
+    if (tag == 'drag' ? count < 4 || count.isOdd : count < 2) return null;
+    return Duration(milliseconds: body.endsWith(')') ? 700 : 900);
+  }
+
+  static bool _unclosed(String body) => '('.allMatches(body).length > ')'.allMatches(body).length;
 
   /// Adds a piece of the reply; returns its ordinary text.
   String add(String piece) {
@@ -51,7 +58,7 @@ class SpokenActionParser {
   /// Nothing more came for [patience].
   void settle() {
     final tag = _tag;
-    if (tag != null) _take(tag, ended: true);
+    if (tag != null && patience != null) _take(tag, ended: true);
   }
 
   /// The reply is over: takes what is complete and forgets the rest.
@@ -151,13 +158,15 @@ class SpokenActionParser {
     if (tag == 'type' || tag == 'keys') return _takeText(tag, ended: ended);
     final body = _numbers.firstMatch(_rest)![0]!;
     final closed = ended || body.length < _rest.length;
+    // Cut off inside a bracket: "(500,50" may have become 505.
+    final cut = body.length == _rest.length && _unclosed(body);
     var used = body.length;
     Map<String, Object?>? args;
     if (tag == 'drag') {
       // Any number of points may follow, so it ends with what comes after it.
       if (!closed) return false;
       final all = [for (final m in RegExp(_n).allMatches(body)) int.parse(m[1]!)];
-      if (all.length >= 4 && all.length.isEven) {
+      if (!cut && all.length >= 4 && all.length.isEven) {
         final points = [for (var i = 0; i < all.length; i += 2) _at(all[i], all[i + 1])];
         if (!points.contains(null)) args = {'points': points};
       }
@@ -171,7 +180,7 @@ class SpokenActionParser {
           !RegExp(r'^\.\d*$').hasMatch(body.substring(m.end)) &&
           (tag != 'scroll' || m[3] != null || body.substring(m.end).trimLeft().startsWith(')'));
       if (!certain && !closed) return false;
-      if (m != null) {
+      if (m != null && (certain || !cut)) {
         used = m.end;
         final at = _at(int.parse(m[1]!), int.parse(m[2]!));
         final distance = tag == 'scroll' && m[3] != null ? int.parse(m[3]!) : null;
