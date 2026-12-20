@@ -152,6 +152,12 @@ void main() {
     expect(await set('screen_video_bitrate', '500k'), 'screen video bitrate 500 kbit/s');
     expect(await set('screen_video_bitrate', '1'), 'screen video bitrate 1 Mbit/s');
     expect(c.settings.screenVideoKbps, 1000);
+    expect(await set('recording_quality', 'standard'), 'recording quality Standard (24 kHz) (reconnecting)');
+    for (var i = 0; i < 100 && c.settings.recordingRate != 24000; i++) {
+      await settle();
+    }
+    expect(await set('recording_quality', '16 kHz'), 'recording quality Small files (16 kHz)');
+    expect(c.settings.recordingRate, 16000);
     expect(await set('screenshot_delay', '1.5'), 'screenshot delay 1.5 s');
     expect(c.settings.screenshotDelayMs, 1500);
     expect(await set('reply_delay', '2.5 seconds'), 'reply delay 2.5 s');

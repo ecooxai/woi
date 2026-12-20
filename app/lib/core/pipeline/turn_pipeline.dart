@@ -10,6 +10,7 @@ import '../../platform/screen_capture.dart';
 import '../../platform/screen_clip_recorder.dart';
 import '../../tools/tool_registry.dart';
 import '../audio/earcon.dart';
+import '../audio/recording_track.dart';
 import '../audio/stop_word_spotter.dart';
 import '../audio/wav.dart';
 import '../context/context_manager.dart';
@@ -69,7 +70,12 @@ class PipelineOptions {
     this.stopWordDetection = false,
     this.stopWords = const ['stop'],
     this.idleStandby = Duration.zero,
+    this.recordingRate = kVoiceSampleRate,
   });
+
+  /// Sample rate of the saved recordings. Above the voice models' 24 kHz the
+  /// microphone is recorded a second time for them.
+  final int recordingRate;
 
   /// After this long with no activity, hands-free and managed Live push-to-talk
   /// close the session. Hands-free listens locally for speech; push-to-talk
@@ -301,6 +307,9 @@ class TurnPipeline extends ChangeNotifier {
   // an earlier one (its clip then starts with that one's audio).
   String? _utteranceItemId;
   bool _utteranceResumed = false;
+
+  // How much of a resumed turn's audio was there when it first ended.
+  int _resumedBytes = 0;
   final PcmRing _preRoll = PcmRing(kVoiceBytesPerSecond * 3 ~/ 10); // 300 ms
 
   // ---- pre-connect capture: the platform mic opens together with connect
@@ -1739,10 +1748,20 @@ class TurnPipeline extends ChangeNotifier {
 
   /// Persist the original clip and send its full transcription/description.
   /// This also works for WebRTC transports that cannot inject PCM over RTP.
-  Future<void> sendRecordedAudio(Uint8List pcm, String text, {bool includesSystemAudio = false}) async {
+  Future<void> sendRecordedAudio(
+    Uint8List pcm,
+    String text, {
+    bool includesSystemAudio = false,
+    int sampleRate = kVoiceSampleRate,
+  }) async {
     if (_disposed) return;
     final conversation = _conv;
-    final clip = await store.saveAudio(newId('recording'), pcm);
+    final clip = await store.saveAudio(
+      newId('recording'),
+      pcm,
+      sampleRate: sampleRate,
+      maxRate: options().recordingRate,
+    );
     if (_disposed || !identical(conversation, _conv)) {
       throw StateError('Conversation changed while the recording was being sent');
     }
@@ -1867,6 +1886,7 @@ class TurnPipeline extends ChangeNotifier {
       managed?.setInputEnabled(_forwarding);
       _mic = mic;
       _micSub = mic.chunks.listen(_onMicChunk);
+      unawaited(_openRecordingMic());
       _levelsChanged.value++;
       if (managed != null && options().onsetMicWithManagedAudio) {
         // One platform mic at a time: the wake recording's closes first.
@@ -1897,6 +1917,89 @@ class TurnPipeline extends ChangeNotifier {
     } catch (e) {
       debugPrint('barge-in mic unavailable: $e');
     }
+  }
+
+  // ---- the microphone again at a higher rate, for the saved clips
+
+  RecordingTrack? _track;
+  MicStream? _trackMic;
+  StreamSubscription<Uint8List>? _trackSub;
+  bool _trackOpening = false;
+
+  /// Turns whose clip is the high-rate recording (tests/diagnostics).
+  int highRateClips = 0;
+
+  /// Stays open while the main capture moves from the platform mic to WebRTC.
+  Future<void> _openRecordingMic() async {
+    final a = audio;
+    final rate = options().recordingRate;
+    if (_trackMic != null || _trackOpening || rate <= kVoiceSampleRate || a is! RecordingMicCapable) return;
+    _trackOpening = true;
+    final gen = _micGen;
+    try {
+      final m = await (a as RecordingMicCapable).openRecordingMic(rate, managed: _micManaged);
+      if (m == null) return;
+      if (gen != _micGen || _disposed) {
+        await m.close();
+        return;
+      }
+      if (_track?.sampleRate != rate) _track = RecordingTrack(rate)..speaking = _userSpeaking;
+      final track = _track!;
+      _trackMic = m;
+      _trackSub = m.chunks.listen((c) {
+        if (_forwarding) track.add(c);
+      });
+    } catch (e) {
+      debugPrint('recording mic unavailable ($e), saving the 24 kHz audio');
+    } finally {
+      _trackOpening = false;
+      // Closed and opened again, or set to another rate, meanwhile.
+      if (_mic != null && !_disposed) {
+        if (rate != options().recordingRate) {
+          unawaited(reopenRecordingMic());
+        } else if (gen != _micGen) {
+          unawaited(_openRecordingMic());
+        }
+      }
+    }
+  }
+
+  /// The setting changed: later turns use the new rate.
+  Future<void> reopenRecordingMic() async {
+    final sub = _trackSub, m = _trackMic;
+    _trackSub = null;
+    _trackMic = null;
+    _track = null;
+    _lastHighRate = null;
+    await sub?.cancel();
+    await m?.close();
+    if (_mic != null) await _openRecordingMic();
+  }
+
+  // The high-rate clip of [_lastUtterancePcm], for a turn that goes on.
+  Uint8List? _lastHighRate;
+
+  /// The high-rate recording of the turn whose 24 kHz audio is [pcm].
+  /// [earlier]: how much of it was already cut when the turn first ended.
+  Uint8List? _highRateClip(Uint8List pcm, int earlier) {
+    final track = _track;
+    if (track == null) return null;
+    final head = earlier > 0 ? _lastHighRate : null;
+    _lastHighRate = null;
+    if (earlier > 0 && head == null) return null;
+    final clip = track.cut(Uint8List.sublistView(pcm, earlier));
+    debugPrint(
+      'user clip: ${clip == null ? 'no match at' : 'recorded at'} ${track.sampleRate} Hz '
+      '(${pcmDurationMs(pcm.length)} ms, ${clip == null ? '-' : pcmDurationMs(clip.length, sampleRate: track.sampleRate)} ms)',
+    );
+    if (clip == null) return null;
+    highRateClips++;
+    return _lastHighRate = head == null
+        ? clip
+        : (BytesBuilder(copy: false)
+                ..add(head)
+                ..add(clip))
+              .takeBytes();
   }
 
   Future<void> _openKwsRawMic() async {
@@ -1951,6 +2054,7 @@ class TurnPipeline extends ChangeNotifier {
     _kwsRawMic = null;
     unawaited(rawSub?.cancel().then((_) => raw?.close()));
     preConnectFlushedBytes += _pending.bytes;
+    _track?.markStart(pcmDurationMs(_pending.bytes));
     pump.start(_pending.take(), mic, sub);
     // The turn that follows uses the screenshot taken at the first words; its
     // clip comes from the session itself.
@@ -1975,6 +2079,9 @@ class TurnPipeline extends ChangeNotifier {
     // Detached at once (before any await): an open that follows gets a new
     // mic instead of seeing this one still set.
     final sub = _micSub, m = _mic, os = _onsetSub, o = _onsetMic, ks = _kwsRawSub, r = _kwsRawMic;
+    final ts = _trackSub, t = _trackMic;
+    _trackSub = null;
+    _trackMic = null;
     _micSub = null;
     _mic = null;
     _micManaged = false;
@@ -1988,6 +2095,8 @@ class TurnPipeline extends ChangeNotifier {
     await o?.close();
     await ks?.cancel();
     await r?.close();
+    await ts?.cancel();
+    await t?.close();
     await replayClosed;
     _levelsChanged.value++;
   }
@@ -2531,6 +2640,7 @@ class TurnPipeline extends ChangeNotifier {
     if (deferred && !defer) _backend?.acceptTurn();
     _dropUntil = null;
     _userSpeaking = true;
+    _track?.speaking = true;
     _deferPending = defer;
     _deferredAt = defer ? now : null;
     onTurnStart?.call();
@@ -2554,6 +2664,7 @@ class TurnPipeline extends ChangeNotifier {
       msg.streaming = true;
       final prev = _lastUtteranceId == msg.id ? _lastUtterancePcm : null;
       if (prev != null) _utterancePcm.add(prev);
+      _resumedBytes = prev?.length ?? 0;
       _utteranceResumed = true;
       if (!_awaitingTranscript.contains(msg)) _awaitingTranscript.add(msg);
     } else {
@@ -2657,6 +2768,7 @@ class TurnPipeline extends ChangeNotifier {
     // often longer only because it also holds the end-of-turn silence (the
     // reply delay) that the stop event waits for.
     final serverPcm = _utteranceResumed ? null : _backend?.turnAudio(turnItem);
+    final earlier = _utteranceResumed ? _resumedBytes : 0;
     _utteranceResumed = false;
     final pcm = serverPcm != null && serverPcm.length >= kVoiceBytesPerSecond ~/ 5 ? serverPcm : localPcm;
     if (serverPcm != null) {
@@ -2685,9 +2797,16 @@ class TurnPipeline extends ChangeNotifier {
       _lastUtteranceId = msg.id;
       _lastUtterancePcm = pcm;
     }
+    _track?.speaking = false;
     if (msg != null && pcm.isNotEmpty) {
+      final high = _highRateClip(pcm, min(earlier, pcm.length));
       store
-          .saveAudio(msg.id, pcm)
+          .saveAudio(
+            msg.id,
+            high ?? pcm,
+            sampleRate: high == null ? kVoiceSampleRate : _track!.sampleRate,
+            maxRate: options().recordingRate,
+          )
           .then((clip) {
             msg.audio = clip;
             _persistSoon();

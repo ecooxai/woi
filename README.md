@@ -35,6 +35,13 @@ to submit. Android records the microphone only and never starts screen sharing
 for a held recording. Held recording on Android requires Android 10 or newer.
 Linux records microphone plus system audio. A cancelled hold sends nothing. At the two-minute limit, the clip waits for release or cancel.
 
+Settings, **Recording quality** sets what is saved in the chat: High (48 kHz, the
+default), Standard (24 kHz) or Small files (16 kHz). The voice models take 24 kHz
+audio, so on Linux High records the microphone a second time and saves the part
+that matches the turn; without a clear match the 24 kHz audio is saved. High also
+lets GPT-Live's microphone audio use up to 64 kbit/s. On Android only held
+recordings are saved at 48 kHz.
+
 Status and context usage are compact icons below the text field. Hover or click
 status for connection details; click the context ring for usage. Each assistant
 reply records its producing session model underneath the message. The camera is

@@ -18,7 +18,7 @@ import 'android_held_mic.dart';
 /// released ([micPaused]) and resumes when the mic is free. gpt-live does
 /// not use this: flutter_webrtc captures and plays with its own
 /// echo-cancelled audio device module.
-class AndroidAudioIO implements AudioIO, EchoCancellable, AudioRouted, HeldAudioCapture {
+class AndroidAudioIO implements AudioIO, EchoCancellable, AudioRouted, HeldAudioCapture, RecordingMicCapable {
   AndroidAudioIO({AndroidBridge? bridge}) : _bridge = bridge ?? AndroidBridge.instance;
 
   final AndroidBridge _bridge;
@@ -74,10 +74,17 @@ class AndroidAudioIO implements AudioIO, EchoCancellable, AudioRouted, HeldAudio
   bool get includesSystemAudio => false;
 
   @override
-  Future<MicStream> openHeldAudio() async {
+  Future<MicStream> openHeldAudio({int sampleRate = 24000}) async {
     await _ensureMicPermission();
-    return AndroidHeldMic.open();
+    return AndroidHeldMic.open(sampleRate: sampleRate);
   }
+
+  @override
+  int get maxRecordingRate => 48000; // held recordings
+
+  // Android gives the microphone to one recorder at a time.
+  @override
+  Future<MicStream?> openRecordingMic(int sampleRate, {required bool managed}) async => null;
 
   Future<void> _refreshAecStatus() async {
     // The recorder starts on the channel's listen; ask once it has.

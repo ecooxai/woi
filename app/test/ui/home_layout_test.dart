@@ -1099,6 +1099,24 @@ void main() {
       await env.stop(t);
     });
 
+    testWidgets('recording quality offers what this device can record', (t) async {
+      final env = _Env();
+      await env.start(t, savedSettings: const AppSettings(micMode: MicMode.muted));
+      await pumpSettings(t, env, const Size(360, 740));
+      await search(t, 'khz');
+      // The fake device has one microphone rate.
+      expect(env.c.recordingRates, [24000, 16000]);
+      expect(find.text('Standard (24 kHz)'), findsOneWidget);
+      await t.tap(find.text('Standard (24 kHz)'));
+      await _settle(t);
+      expect(find.text('High (48 kHz)'), findsNothing);
+      await t.tap(find.text('Small files (16 kHz)').last);
+      await _settle(t);
+      expect(env.c.settings.recordingRate, 16000);
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
     testWidgets('image output and Luna pointer settings save cleanly at phone width', (t) async {
       final env = _Env();
       await env.start(t, savedSettings: const AppSettings(micMode: MicMode.muted));

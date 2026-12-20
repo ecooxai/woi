@@ -125,7 +125,7 @@ ToolDefinition appControlTool(AppActions actions) => ToolDefinition(
         '5, 10 or approval), screenshot_delay, reply_delay, idle_standby (0 = off). Others: theme (light, dark, '
         'system), mic_mode (hands_free, push_to_talk, muted), voice, voice_model, backend (gpt_live, '
         'gpt_live_api_key, direct, api_key), delegate_model (gpt-6-luna, gpt-6.1-sol, off), compression_model, '
-        'compaction_threshold (tokens), audio_route (phone, media), stop_words, usage_guard (percent), '
+        'compaction_threshold (tokens), audio_route (phone, media), recording_quality (high, standard, small), stop_words, usage_guard (percent), '
         'screen_video_bitrate (kbit/s), image_model, image_quality, chat_pane (percent), workspace (folder). '
         'terminal_run: command, and tab (number, title or "new"). terminal_close, terminal_switch: tab. '
         'terminal_rename: tab, title. viewer_open: path. viewer_seek: seconds, relative or with to=true absolute. '

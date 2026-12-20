@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../voice/voice_backend.dart';
+import 'resample.dart';
 
 /// Wraps raw PCM16 mono in a RIFF/WAVE container.
 Uint8List encodeWav(Uint8List pcm16, {int sampleRate = kVoiceSampleRate}) {
@@ -37,7 +38,16 @@ Uint8List encodeWav(Uint8List pcm16, {int sampleRate = kVoiceSampleRate}) {
 /// header as audio. The Realtime input format is PCM16 mono at 24 kHz.
 /// Walk all RIFF chunks (including padded unknown chunks); reject truncated
 /// or incompatible files instead of playing/sending incorrectly decoded data.
-Uint8List decodePcm16Wav(Uint8List bytes, {int sampleRate = kVoiceSampleRate}) {
+Uint8List decodePcm16Wav(Uint8List bytes, {int sampleRate = kVoiceSampleRate}) => _decode(bytes, sampleRate).$1;
+
+/// A saved recording of any quality as the 24 kHz PCM a voice session takes.
+Future<Uint8List> decodeRecordingForVoice(Uint8List bytes) {
+  final (pcm, rate) = _decode(bytes, null);
+  return resamplePcm16Async(pcm, rate, kVoiceSampleRate);
+}
+
+/// [only]: the one accepted rate; null takes every usual one.
+(Uint8List, int) _decode(Uint8List bytes, int? only) {
   Never invalid(String detail) => throw FormatException('Unsupported recording: $detail');
   if (bytes.length < 12) invalid('incomplete WAV header');
   String tag(int offset) => String.fromCharCodes(bytes.sublist(offset, offset + 4));
@@ -46,6 +56,7 @@ Uint8List decodePcm16Wav(Uint8List bytes, {int sampleRate = kVoiceSampleRate}) {
   final end = data.getUint32(4, Endian.little) + 8;
   if (end < 12 || end > bytes.length) invalid('truncated RIFF data');
   var formatOk = false;
+  var sampleRate = only ?? 0;
   int? pcmStart;
   var pcmLength = 0;
   var offset = 12;
@@ -55,14 +66,17 @@ Uint8List decodePcm16Wav(Uint8List bytes, {int sampleRate = kVoiceSampleRate}) {
     final body = offset + 8;
     if (body + length > end) invalid('truncated $chunk chunk');
     if (chunk == 'fmt ') {
+      if (only == null && length >= 16) sampleRate = data.getUint32(body + 4, Endian.little);
       if (length < 16 ||
           data.getUint16(body, Endian.little) != 1 ||
           data.getUint16(body + 2, Endian.little) != 1 ||
+          sampleRate < 8000 ||
+          sampleRate > 48000 ||
           data.getUint32(body + 4, Endian.little) != sampleRate ||
           data.getUint32(body + 8, Endian.little) != sampleRate * 2 ||
           data.getUint16(body + 12, Endian.little) != 2 ||
           data.getUint16(body + 14, Endian.little) != 16) {
-        invalid('expected PCM16 mono at $sampleRate Hz');
+        invalid('expected PCM16 mono at ${only ?? 'a usual rate'}${only == null ? '' : ' Hz'}');
       }
       formatOk = true;
     } else if (chunk == 'data') {
@@ -74,7 +88,7 @@ Uint8List decodePcm16Wav(Uint8List bytes, {int sampleRate = kVoiceSampleRate}) {
     if (offset > end) invalid('missing chunk padding');
   }
   if (offset != end || !formatOk || pcmStart == null) invalid('missing or incomplete WAV chunks');
-  return Uint8List.sublistView(bytes, pcmStart, pcmStart + pcmLength);
+  return (Uint8List.sublistView(bytes, pcmStart, pcmStart + pcmLength), sampleRate);
 }
 
 Future<void> writeWav(String path, Uint8List pcm16, {int sampleRate = kVoiceSampleRate}) async {

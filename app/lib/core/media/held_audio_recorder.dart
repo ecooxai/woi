@@ -16,6 +16,7 @@ class HeldAudioRecorder extends ChangeNotifier {
     required this.submit,
     required this.report,
     this.maxDuration = const Duration(minutes: 2),
+    this.sampleRate,
   });
 
   final Future<MicStream> Function() open;
@@ -24,6 +25,9 @@ class HeldAudioRecorder extends ChangeNotifier {
   final Future<void> Function(Uint8List pcm, bool Function() isCurrent) submit;
   final void Function(String message) report;
   final Duration maxDuration;
+
+  /// The rate (Hz) of what [open] returned; 24000 without it.
+  final int Function()? sampleRate;
   _HeldSession? _session;
   bool _disposed = false;
 
@@ -50,6 +54,9 @@ class HeldAudioRecorder extends ChangeNotifier {
       if (session.ending) return;
       final mic = await open();
       session.mic = mic;
+      final bytesPerMs = (sampleRate?.call() ?? 24000) * 2 ~/ 1000;
+      session.bytesPerMs = bytesPerMs;
+      final maxBytes = maxDuration.inMilliseconds * bytesPerMs;
       if (session.ending) {
         session.openedAfterRelease = true;
         return;
@@ -59,10 +66,10 @@ class HeldAudioRecorder extends ChangeNotifier {
           // close() can flush the mixer's final partial frame after release.
           // Keep that tail until close completes; cancelled sessions discard it.
           if (session.cancelled || _disposed || session.limitReached) return;
-          final remaining = maxDuration.inMilliseconds * 48 - session.bytes.length;
+          final remaining = maxBytes - session.bytes.length;
           final count = (chunk.length < remaining ? chunk.length : remaining) & ~1;
           if (count > 0) session.bytes.add(Uint8List.fromList(chunk.sublist(0, count)));
-          if (session.bytes.length >= maxDuration.inMilliseconds * 48) {
+          if (session.bytes.length >= maxBytes) {
             session.limitReached = true;
             if (!session.ending) {
               report('Recording limit reached. Release to send, or cancel to discard.');
@@ -138,7 +145,7 @@ class HeldAudioRecorder extends ChangeNotifier {
           report('Audio capture setup finished. Hold the microphone again, then release to send.');
         } else if (!session.cancelled && !_disposed) {
           final pcm = session.bytes.takeBytes();
-          if (pcm.length >= 4800) {
+          if (pcm.length >= 100 * session.bytesPerMs) {
             await submit(pcm, () => !_disposed && !session.cancelled && identical(_session, session));
           } else {
             report('Recording was too short. Hold the microphone, then release to send.');
@@ -174,6 +181,7 @@ class _HeldSession {
   MicStream? mic;
   StreamSubscription<Uint8List>? sub;
   final bytes = BytesBuilder(copy: false);
+  int bytesPerMs = 48;
   Object? error;
   bool openedAfterRelease = false;
   bool limitReached = false;

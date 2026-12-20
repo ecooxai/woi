@@ -15,14 +15,15 @@ void main() {
   late List<MethodCall> calls;
   late Completer<void> listening;
   var cancelled = 0;
+  Object? listenArguments;
   var permission = true;
   Completer<bool>? stopAcknowledgement;
   var stopFails = false;
 
   Future<void> emit(Object? value) => messenger.handlePlatformMessage(name, codec.encodeSuccessEnvelope(value), (_) {});
 
-  Future<MicStream> openReadyMic() async {
-    final opening = AndroidAudioIO().openHeldAudio();
+  Future<MicStream> openReadyMic({int sampleRate = 24000}) async {
+    final opening = AndroidAudioIO().openHeldAudio(sampleRate: sampleRate);
     await listening.future;
     await emit({
       'ready': true,
@@ -60,8 +61,9 @@ void main() {
     });
     messenger.setMockMessageHandler(name, (message) async {
       final call = codec.decodeMethodCall(message);
-      if (call.method == 'listen' && !listening.isCompleted) {
-        listening.complete();
+      if (call.method == 'listen') {
+        listenArguments = call.arguments;
+        if (!listening.isCompleted) listening.complete();
       }
       if (call.method == 'cancel') cancelled++;
       return codec.encodeSuccessEnvelope(null);
@@ -105,6 +107,12 @@ void main() {
     await mic.close();
     expect(cancelled, 1);
     expect(screen.autoCapture, isFalse);
+  });
+
+  test('asks for the rate of the chosen recording quality', () async {
+    final mic = await openReadyMic(sampleRate: 48000);
+    expect(listenArguments, {'sampleRate': 48000});
+    await mic.close();
   });
 
   test('microphone permission denial never opens native capture', () async {

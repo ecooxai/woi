@@ -106,6 +106,7 @@ All via `app_control set_setting key=... value=...`.
 | Run in terminal | `run_in_terminal` | ✓ |
 | AI edit apply delay | `edit_apply_delay` | ✓ |
 | Echo cancellation | `echo_cancellation` | ✓ |
+| Recording quality | `recording_quality` (`high` 48 kHz, `standard` 24 kHz, `small` 16 kHz) | **added** |
 | Usage guard percent | `usage_guard` | ✓ |
 | Backend (gpt-live / Direct / API key) | `backend` `gpt_live` / `gpt_live_api_key` / `direct` / `api_key` (reconnects after the reply) | **added** |
 | Fallback to Direct at the usage limit | `fallback_to_direct` | **added** |
