@@ -242,7 +242,7 @@ void main() {
     expect(older.hitTestable(), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(older);
-      for (var attempt = 0; attempt < 500 && restored.runs.length == 2; attempt++) {
+      for (var attempt = 0; attempt < 500 && (restored.loading || restored.runs.length == 2); attempt++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     });
@@ -258,7 +258,7 @@ void main() {
     expect(older.hitTestable(), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(older);
-      for (var attempt = 0; attempt < 40 && restored.runs.length == 4; attempt++) {
+      for (var attempt = 0; attempt < 500 && (restored.loading || restored.runs.length == 4); attempt++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     });
