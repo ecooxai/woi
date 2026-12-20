@@ -13,11 +13,8 @@ ToolDefinition pointerControlTool({
   spec: const ToolSpec(
     name: 'control_pointer',
     description:
-        'Use for every requested click or pointer movement when available. '
-        'Send a clear description of ONE immediate action and its visible target; do not guess coordinates. '
-        'A dedicated gpt-6-luna agent sees a fresh screenshot and performs only that pointer action. '
-        'Use scroll_screen for page scrolling when available. Do not use shell commands or another agent to control the pointer. '
-        'Wait for the result and never retry after user cancellation until a new user request.',
+        'Click or move the pointer. Describe ONE action and its visible target, without coordinates; gpt-6-luna '
+        'takes a fresh screenshot and does it.',
     parameters: {
       'type': 'object',
       'properties': {
@@ -25,10 +22,7 @@ ToolDefinition pointerControlTool({
           'type': 'string',
           'enum': ['click', 'move'],
         },
-        'request': {
-          'type': 'string',
-          'description': 'Self-contained pointer action, target, location, and click type when needed.',
-        },
+        'request': {'type': 'string', 'description': 'Action, target, its place, and the click type'},
       },
       'required': ['action', 'request'],
       'additionalProperties': false,
@@ -71,10 +65,7 @@ ToolSpec withImageWidth(ToolSpec spec) {
       ...spec.parameters,
       'properties': {
         ...?(spec.parameters['properties'] as Map?)?.cast<String, Object?>(),
-        'image_width': {
-          'type': 'integer',
-          'description': 'Width in pixels of the image (screenshot or video frame) the point was read from',
-        },
+        'image_width': {'type': 'integer', 'description': 'Width in pixels of the image the point was read from'},
       },
       'required': [...?(spec.parameters['required'] as List?)?.cast<String>(), 'image_width'],
     },
@@ -125,11 +116,8 @@ ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function()
   spec: const ToolSpec(
     name: 'drag_pointer',
     description:
-        'Press at the first point, move through every point in order while holding, and release at the last point. '
-        'For dragging and dropping items, sliders, selecting text or an area, resizing, and drawing a line. '
-        'points are in pixels of the latest screenshot: two for a straight drag, more for a path. '
-        'Set hold to keep still for a long press first, which phones need to pick up an icon or list item; '
-        'it is not needed with a mouse.',
+        'Hold the button from the first point through every point to the last: drag items, move sliders, select, '
+        'resize, draw. Points are pixels of the latest screenshot.',
     parameters: {
       'type': 'object',
       'properties': {
@@ -137,12 +125,11 @@ ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function()
           'type': 'array',
           'minItems': 2,
           'maxItems': 100,
-          'description': 'The path: start, any points between, end.',
           'items': {
             'type': 'object',
             'properties': {
-              'x': {'type': 'integer', 'description': 'X in screenshot pixels'},
-              'y': {'type': 'integer', 'description': 'Y in screenshot pixels'},
+              'x': {'type': 'integer'},
+              'y': {'type': 'integer'},
             },
             'required': ['x', 'y'],
             'additionalProperties': false,
@@ -151,9 +138,8 @@ ToolDefinition dragPointerTool(DragInput input, {required Screenshot? Function()
         'button': {
           'type': 'string',
           'enum': ['left', 'middle', 'right'],
-          'description': 'Default left.',
         },
-        'hold': {'type': 'boolean', 'description': 'Long press before moving. Default false.'},
+        'hold': {'type': 'boolean', 'description': 'Long press first, to pick up an item on a phone'},
       },
       'required': ['points'],
       'additionalProperties': false,
@@ -192,14 +178,9 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
   spec: const ToolSpec(
     name: 'scroll_screen',
     description:
-        'Scroll the visible app or page up, down, left or right. '
-        'Direction means where to read next: down reveals later content. '
-        'How far: distance in pixels of the latest screenshot, or amount, 0.1 to 5 viewports, default 1. A mouse wheel '
-        'only comes close to a pixel distance. Optionally give x AND y, the place to scroll at, '
-        'in pixels of the latest screenshot. Omit coordinates to use the current main viewport. '
-        'On Android auto uses supported accessibility actions and falls back to a bounded gesture when refused; '
-        'gesture explicitly swipes the viewport. A dispatched result proves delivery, not that content moved '
-        '(the page may be at an edge); inspect the screen if needed. Never retry after user takeover without a new request.',
+        'Scroll the page; down shows later content. How far: distance in pixels of the latest screenshot, or '
+        'amount in viewports (default 1). x and y: the place to scroll at, in pixels of the latest screenshot; '
+        'else the main view. The result proves delivery, not that the page moved.',
     parameters: {
       'type': 'object',
       'properties': {
@@ -207,16 +188,14 @@ ToolDefinition scrollScreenTool(ScreenScrollInput input, {required Screenshot? F
           'type': 'string',
           'enum': ['up', 'down', 'left', 'right'],
         },
-        'amount': {'type': 'number', 'minimum': 0.1, 'maximum': 5, 'description': 'Viewport amounts; default 1.'},
-        'distance': {
-          'type': 'integer',
-          'description': 'Pixels of the latest screenshot to scroll, 1 to 10000; replaces amount.',
-        },
-        'x': {'type': 'integer', 'description': 'Optional pane anchor X in latest screenshot pixels; requires y.'},
-        'y': {'type': 'integer', 'description': 'Optional pane anchor Y in latest screenshot pixels; requires x.'},
+        'amount': {'type': 'number', 'minimum': 0.1, 'maximum': 5},
+        'distance': {'type': 'integer', 'description': '1 to 10000, instead of amount'},
+        'x': {'type': 'integer'},
+        'y': {'type': 'integer'},
         'strategy': {
           'type': 'string',
           'enum': ['auto', 'gesture'],
+          'description': 'Android: gesture swipes',
         },
       },
       'required': ['direction'],

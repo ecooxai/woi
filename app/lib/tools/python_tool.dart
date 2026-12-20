@@ -16,17 +16,13 @@ ToolDefinition pythonTool({
 }) => ToolDefinition(
   spec: const ToolSpec(
     name: 'python',
-    description:
-        'Run Python 3 code for calculations or data processing. Always use this tool '
-        'when a calculation is needed; print the result and answer from its output. '
-        'Returns stdout, stderr and exit_code. Each call is independent. '
-        'Use write_file/edit_file for requested file changes.',
+    description: 'Run Python 3 for every calculation and for data work; print() the result. Each call starts fresh.',
     parameters: {
       'type': 'object',
       'properties': {
-        'code': {'type': 'string', 'description': 'Python source. Use print() to return results.'},
-        'timeout_s': {'type': 'integer', 'description': 'Default 30 seconds, maximum 300.'},
-        'cwd': {'type': 'string', 'description': 'Working directory; defaults to the workspace. ~ and \$HOME expand.'},
+        'code': {'type': 'string'},
+        'timeout_s': {'type': 'integer', 'description': 'Default 30, max 300'},
+        'cwd': {'type': 'string', 'description': 'Default: the workspace'},
       },
       'required': ['code'],
       'additionalProperties': false,

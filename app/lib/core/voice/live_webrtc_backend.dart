@@ -66,18 +66,25 @@ String buildLiveReferenceReplyCue(WrittenResponse result) {
 
 /// Added to GPT-Live's instructions in a session that gets the screen as video.
 const kLiveScreenVideoNote = '''
-You now see the user's screen yourself, as live video. This replaces the rule above about delegating every question on
-what is on the screen: answer those directly from the newest frames, at once. Do not announce or mention the video.
-Still delegate at once: every click, pointer move, scroll, typing or key press, small text you cannot read for certain,
-and everything else your backend does. Seeing the screen does not let you act on it: a request to click or type that you
-do not delegate is simply not done. Earlier frames are history; never guess a detail you cannot see.''';
+You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
+without mentioning the video. Still delegate everything else, also small text you cannot read for certain. Seeing the
+screen does not let you act on it: a request to click or type that you do not delegate is simply not done.''';
+
+/// The same while the text model is off and nobody can act.
+const kLiveScreenVideoAloneNote = '''
+You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
+without mentioning the video. Say so when you cannot read something for certain. You cannot act on the screen.''';
+
+/// Answer to work GPT-Live hands over while there is nobody to do it.
+const kLiveNoBackendNote =
+    'Not done: the text model is turned off in Settings, so nothing can act on the device or look anything up. Answer '
+    'by yourself if you can; otherwise tell the user this in one short sentence.';
 
 /// Added for the text model in the same session, which gets sampled frames.
 const kLiveScreenFramesNote =
     'Video frames of the screen may also arrive, often smaller than the screenshots. Read points from the newest '
-    'screenshot where you can, and give image_width with every point: the width in pixels of the very image you read it '
-    "from. Act on the user's newest request only, also when it interrupted an answer. A request to click, type or scroll "
-    'is done only by calling the tool, again each time it is asked for, never by describing the screen.';
+    'screenshot where you can; image_width is the width in pixels of the very image you read the point from. Act on '
+    "the user's newest request only, by calling the tool again each time it is asked for, never by describing the screen.";
 
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
@@ -199,6 +206,7 @@ class LiveWebRtcBackend extends VoiceBackend
     this.sessionCredentials,
     this.sessionVoice = 'marin',
     this.sessionModel = 'gpt-6-luna',
+    this.textModel = true,
     this.sessionStartTimeout = const Duration(seconds: 15),
     this.delegationFastModel = 'gpt-6-luna',
     this.delegationReasoningEffort = 'medium',
@@ -251,6 +259,10 @@ class LiveWebRtcBackend extends VoiceBackend
   /// The user's text model: sees the screenshots and calls the tools inside a
   /// GPT-Live 1.2 session.
   final String sessionModel;
+
+  /// False: the user turned the text model off. GPT-Live has no tools of its
+  /// own, so it can then only talk.
+  final bool textModel;
 
   /// A key the server refused, so a reconnect does not ask again at once.
   static ({String key, DateTime until})? _refusedKey;
@@ -363,7 +375,7 @@ class LiveWebRtcBackend extends VoiceBackend
 
   void _offerPictures({bool speaking = false}) {
     final api = _session?.api;
-    if (api == null || _closed || _discardRetiredReplies) return;
+    if (api == null || !textModel || _closed || _discardRetiredReplies) return;
     // A running delegation gets its own fresh pictures with the tool results.
     if (api.delegating) return;
     final now = DateTime.now();
@@ -639,6 +651,7 @@ class LiveWebRtcBackend extends VoiceBackend
       'screen-video=${s.screen != null} via ${s.rtc.description}',
     );
 
+    if (!textModel) return;
     final api = liveModelSeesVideo(config.model);
     final dm =
         delegationModelFactory?.call(creds) ?? ResponsesDelegationModel(credentialsProvider ?? () async => creds);
@@ -866,12 +879,14 @@ class LiveWebRtcBackend extends VoiceBackend
         if (usesApi) 'transport': {'type': 'webrtc', 'sdp': offer} else 'sdp': offer,
         'session': {
           'model': model,
-          'instructions': s.screen == null ? instructions : '$instructions\n\n$kLiveScreenVideoNote',
+          'instructions': s.screen == null
+              ? instructions
+              : '$instructions\n\n${textModel ? kLiveScreenVideoNote : kLiveScreenVideoAloneNote}',
           'audio': {
             'output': {'voice': s.voice},
           },
           if (usesApi && !_refusedOptions.contains(_eagernessOption)) _eagernessOption: speechEagerness,
-          'delegation': usesApi
+          'delegation': usesApi && textModel
               ? {
                   'type': 'responses',
                   'responses': {
@@ -1567,7 +1582,7 @@ class LiveWebRtcBackend extends VoiceBackend
     final dm = _delegationModel;
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUpIfIdle());
     _offerPictures(speaking: true);
-    _session?.api?.offerNote(_pinnedNote);
+    if (textModel) _session?.api?.offerNote(_pinnedNote);
     _emit(SpeechStarted(itemId: key));
     return key;
   }
@@ -1607,6 +1622,18 @@ class LiveWebRtcBackend extends VoiceBackend
         : '';
     final ex = _executor;
     final session = _session;
+    if (!textModel && id.isNotEmpty && session != null && !session.closed) {
+      if (!session.delegationIds.add(id)) return;
+      debugPrint('gpt-live: declined delegation (text model off)');
+      unawaited(
+        session.contextDelivery!
+            .append(kLiveNoBackendNote, delegationId: id, purpose: LiveTextPurpose.actionResult)
+            .then((accepted) {
+              if (accepted && !_closed && identical(_session, session)) _settleLater();
+            }),
+      );
+      return;
+    }
     if (id.isEmpty || ex == null || session == null || session.closed) return;
     // Sideband duplicates must not execute the same tool request twice.
     if (!session.delegationIds.add(id)) return;
@@ -1809,6 +1836,13 @@ class LiveWebRtcBackend extends VoiceBackend
     }
     if (ex != null && onWrittenResult != null && referenceText != null && referenceText.trim().isNotEmpty) {
       _runReferenceAnswer(t, ex, referenceText, isReferenceCurrent, onWrittenResult);
+      return;
+    }
+    if (!textModel && attachments.isNotEmpty) {
+      _pendingAttachmentImages.clear();
+      _appendContext(
+        'The user typed: $t\nThey attached a picture. You cannot see it, because the text model is off: say so.',
+      );
       return;
     }
     // No user-text item on this transport. Context without a channel makes

@@ -177,6 +177,7 @@ class AppSettings {
     this.compressionThreshold = 10000,
     this.compressionModel = 'gpt-6-luna',
     this.delegateModel = 'gpt-6-luna',
+    this.textModelEnabled = true,
     this.textReasoningEffort = 'medium',
     this.imageModel = 'gpt-image-2.6-flare',
     this.imageQuality = 'low',
@@ -230,6 +231,10 @@ class AppSettings {
   final String compressionModel;
   final String delegateModel;
 
+  /// Off: the audio model never hands work to a text model. [delegateModel]
+  /// stays remembered.
+  final bool textModelEnabled;
+
   /// Thinking level for text tasks; pointer control keeps its own none effort.
   final String textReasoningEffort;
   static const textReasoningEffortChoices = kTextReasoningEffortChoices;
@@ -260,7 +265,10 @@ class AppSettings {
 
   /// [useLunaPointer] as it applies now; the saved choice returns with
   /// another voice model.
-  bool get lunaPointerActive => useLunaPointer && !liveModelClicks;
+  bool get lunaPointerActive => useLunaPointer && !liveModelClicks && textModelEnabled;
+
+  /// Searching the web is done by a text model.
+  bool get webSearchActive => webSearchEnabled && textModelEnabled;
   final int screenshotDelayMs;
   final bool autoScreenshot;
 
@@ -457,6 +465,7 @@ class AppSettings {
     int? compressionThreshold,
     String? compressionModel,
     String? delegateModel,
+    bool? textModelEnabled,
     String? textReasoningEffort,
     String? imageModel,
     String? imageQuality,
@@ -504,6 +513,7 @@ class AppSettings {
     compressionThreshold: compressionThreshold ?? this.compressionThreshold,
     compressionModel: compressionModel ?? this.compressionModel,
     delegateModel: delegateModel ?? this.delegateModel,
+    textModelEnabled: textModelEnabled ?? this.textModelEnabled,
     textReasoningEffort: textReasoningEffortChoices.contains(textReasoningEffort)
         ? textReasoningEffort!
         : this.textReasoningEffort,
@@ -550,6 +560,7 @@ class AppSettings {
   bool sessionDiffers(AppSettings o) =>
       o.backendMode != backendMode ||
       o.webSearchEnabled != webSearchEnabled ||
+      o.textModelEnabled != textModelEnabled ||
       o.useLunaPointer != useLunaPointer ||
       // Editing a saved API key must not reconnect an active Codex session.
       (authMode == AuthMode.apiKey && o.apiKey != apiKey) ||
@@ -576,6 +587,7 @@ class AppSettings {
     'compressionThreshold': compressionThreshold,
     'compressionModel': compressionModel,
     'delegateModel': delegateModel,
+    'textModelEnabled': textModelEnabled,
     'textReasoningEffort': textReasoningEffort,
     'imageModel': imageModel,
     'imageQuality': imageQuality,
@@ -640,6 +652,7 @@ class AppSettings {
       compressionThreshold: i('compressionThreshold', d.compressionThreshold).clamp(1000, 1000000),
       compressionModel: s('compressionModel', d.compressionModel),
       delegateModel: s('delegateModel', d.delegateModel),
+      textModelEnabled: b('textModelEnabled', d.textModelEnabled),
       textReasoningEffort: textReasoningEffortChoices.contains(j['textReasoningEffort'])
           ? j['textReasoningEffort'] as String
           : d.textReasoningEffort,

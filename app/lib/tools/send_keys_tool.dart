@@ -9,34 +9,22 @@ ToolDefinition sendKeysTool(InputControl input, {bool phone = false}) => ToolDef
   spec: ToolSpec(
     name: 'send_keys',
     description: phone
-        ? 'Press keys in the app the user was using on the phone (never in Woi). Use `action` for '
-              'copy/paste/cut/select_all/enter/back, or `keys` for system keys: "home" (go to the '
-              'launcher home screen), "back", "recents" (app switcher), "notifications", "quick_settings". '
-              'Unmodified arrow keys and pageup/pagedown scroll the page when no editor is active. '
-              'Explicit chords such as ctrl+c, ctrl+alt+shift+a, or meta+v preserve all modifiers and require Android 13+ keyboard input in an active external editor. A dispatched result means '
-              'the key events were sent, not that the app effect was verified. Use type_text for literal text.'
-        : 'Press keys in another app (never in Woi). Default target: the app the user was '
-              'using (active non-Woi window). Use `action` for edit intents, mapped per app '
-              '(e.g. copy in a terminal = ctrl+shift+c), or `keys` for explicit chords: '
-              '"ctrl+c", "ctrl+v", "ctrl+x", "ctrl+a", "ctrl+alt+shift+a", "meta+v", "esc", '
-              '"enter", "alt+tab", or a sequence "ctrl+a ctrl+c". Explicit keys preserve the exact '
-              'modifiers, including in a terminal; type_text inserts literal text and never interprets shortcuts.',
+        ? 'Press keys in the app the user was using. action for copy, paste and the like; keys for "home", '
+              '"back", "recents", "notifications", "quick_settings", arrows and pageup/pagedown (they scroll when '
+              'no editor is active), or exact chords such as "ctrl+c", which need Android 13+ and an active '
+              'editor. "dispatched" means sent, not that the app reacted.'
+        : 'Press keys in the app the user was using, or in window. action for copy, paste and the like, '
+              'mapped per app; keys for exact chords: "ctrl+c", "ctrl+alt+shift+a", "esc", "alt+tab", or several '
+              'in order: "ctrl+a ctrl+c". Meta is Super.',
     parameters: {
       'type': 'object',
       'properties': {
         'action': {
           'type': 'string',
           'enum': ['copy', 'paste', 'cut', 'select_all', 'undo', 'redo', 'escape', 'enter', 'back'],
-          'description': 'Edit intent (use keys for several presses in order).',
         },
-        'keys': {
-          'type': 'string',
-          'description': 'Exact chords: combine Ctrl, Alt, Shift, and Meta/Super with + and a final key; separate complete chords with spaces. Use keys OR action.',
-        },
-        'window': {
-          'type': 'string',
-          'description': 'Optional window title or class to target, e.g. "xterm", "firefox".',
-        },
+        'keys': {'type': 'string', 'description': 'Instead of action'},
+        'window': {'type': 'string', 'description': 'Title or class, e.g. "firefox"'},
       },
     },
   ),

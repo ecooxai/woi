@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show File, FileMode, IOSink, Platform;
 import 'dart:math';
 import 'dart:typed_data';
@@ -41,14 +40,17 @@ enum AssistantPhase { offline, idle, listening, userSpeaking, thinking, toolRunn
 
 /// Fixed context of a session: instructions and tool definitions, plus the
 /// delegation prompt for gpt-live (whose tools run in a delegation model).
-int contextOverhead(SessionConfig cfg, ContextAccounting accounting) {
-  var t = ContextManager.textTokens(cfg.instructions);
-  t += ContextManager.textTokens(jsonEncode([for (final s in cfg.tools) s.toJson()]));
-  if (accounting == ContextAccounting.textEstimate) {
-    t += ContextManager.textTokens(DelegationExecutor.instructions);
-  }
-  return t;
-}
+///
+/// A live session without tools has no text model (it is turned off), so the
+/// delegation prompt is not sent either.
+ContextOverhead contextOverhead(SessionConfig cfg, ContextAccounting accounting) => ContextOverhead(
+  instructions: ContextManager.textTokens(cfg.instructions),
+  toolSpecs: ContextManager.toolSpecTokens([for (final s in cfg.tools) s.toJson()]),
+  toolSpecCount: cfg.tools.length,
+  textModel: accounting == ContextAccounting.textEstimate && cfg.tools.isNotEmpty
+      ? ContextManager.textTokens(DelegationExecutor.basePrompt(directControl: liveModelSeesVideo(cfg.model)))
+      : 0,
+);
 
 /// Runtime knobs read on every turn (backed by AppSettings in the app).
 class PipelineOptions {
@@ -1142,7 +1144,7 @@ class TurnPipeline extends ChangeNotifier {
         if (!identical(_backend, b)) return;
         _sessionModel = cfg.model;
         debugPrint('[realtime] connect phase: sessionConfig ${cfgWatch.elapsedMilliseconds} ms');
-        context.configure(accounting: b.contextAccounting, overheadTokens: contextOverhead(cfg, b.contextAccounting));
+        context.configure(accounting: b.contextAccounting, overhead: contextOverhead(cfg, b.contextAccounting));
         if (b is ManagedAudioBackend) {
           final managed = b as ManagedAudioBackend;
           managed.setInputEnabled(_forwarding);

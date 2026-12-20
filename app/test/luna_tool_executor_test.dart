@@ -156,6 +156,23 @@ void main() {
       expect(executions, 5, reason: 'missing provider IDs never deduplicate separate requests');
     });
 
+    test('with the text model turned off the tool runs at once, without a model', () async {
+      final off = LunaToolExecutor(
+        store: store,
+        clientFactory: () => client,
+        conversationId: () => 'conversation',
+        sessionIdentity: () => session,
+        enabled: () => false,
+      );
+      final tools = ToolRegistry(interceptor: off.dispatch)
+        ..register(definition('read_file', (args, _) async => {'ok': true, 'read': args['value']}));
+      final result = await tools.dispatch('read_file', '{"value":"a"}', callId: 'x');
+      expect(result.json, '{"ok":true,"read":"a"}');
+      expect(client.requests, isEmpty);
+      expect(store.runs, isEmpty);
+      await off.shutdown();
+    });
+
     test('provider failure never runs local fallback', () async {
       var actions = 0;
       registry.register(definition('python', (_, _) async => {'ok': true, 'n': ++actions}));

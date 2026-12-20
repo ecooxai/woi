@@ -13,8 +13,6 @@ import 'camera_preview.dart';
 import 'chat_draft.dart';
 import 'context_meter.dart';
 import 'context_document.dart';
-import '../../core/context/context_manager.dart' show ContextAccounting;
-import '../../core/voice/delegation_executor.dart' show DelegationExecutor;
 import 'screen_share_button.dart';
 import 'controls.dart';
 import 'throttled_builder.dart';
@@ -264,10 +262,8 @@ class _InputBarState extends State<InputBar> {
                 documentData: () => ContextDocumentData(
                   instructions: c.contextInstructions,
                   pinnedNote: c.notes.text,
-                  tools: c.tools.specs,
-                  delegationInstructions: c.contextManager.accounting == ContextAccounting.textEstimate
-                      ? DelegationExecutor.instructions
-                      : null,
+                  tools: c.contextTools,
+                  delegationInstructions: c.contextTextModelInstructions,
                 ),
               ),
             ],

@@ -50,13 +50,13 @@ void main() {
           enabled.tools.map((t) => t.name),
           containsAll(['web_search', 'generate_image']),
         );
-        expect(enabled.instructions, contains('generate_image'));
-        expect(enabled.instructions, contains('web_search'));
-        if (mode == BackendMode.gptLive) {
-          expect(
-            enabled.instructions,
-            contains('image generation also go to delegation'),
-          );
+        if (mode.isLive) {
+          // GPT-Live has no tools: it hands these over by what they do.
+          expect(enabled.instructions, contains('pictures'));
+          expect(enabled.instructions, contains('web search'));
+        } else {
+          expect(enabled.instructions, contains('generate_image'));
+          expect(enabled.instructions, contains('web_search'));
         }
 
         final realtime = RealtimeWsBackend();

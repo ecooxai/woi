@@ -110,7 +110,7 @@ All via `app_control set_setting key=... value=...`.
 | Backend (gpt-live / Direct / API key) | `backend` `gpt_live` / `gpt_live_api_key` / `direct` / `api_key` (reconnects after the reply) | **added** |
 | Fallback to Direct at the usage limit | `fallback_to_direct` | **added** |
 | Compression model | `compression_model` | **added** |
-| Delegate model | `delegate_model` | **added** |
+| Text model | `delegate_model` (a model, or `off` / `on`) | **added** |
 | Workspace folder | `workspace` (must exist; "default" clears) | **added** |
 | Auto-screenshot | `auto_screenshot` | **added** |
 | Live screen video (GPT-Live 1.2, Linux X11, saved API key) | `live_screen_video` (from the next connection) | **added** |

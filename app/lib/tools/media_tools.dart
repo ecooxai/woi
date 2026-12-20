@@ -39,11 +39,8 @@ List<ToolDefinition> mediaTools(MediaToolsHost host) => [
   ToolDefinition(
     spec: _spec(
       'camera',
-      'Control camera input for the current Woi session. Open/switch only when the user asks to activate '
-          'or change the camera; mentioning a camera or asking about an image is not permission to start it. '
-          'Use open, close, status, or switch with facing front/back. Android may require a visible permission '
-          'window. Report pending/starting as pending, never as active; status confirms first-frame readiness. '
-          'While active, camera frames can accompany the user’s turns. Close also cancels a pending start.',
+      'Open, close, switch or check the camera; start it only when the user asks for that. Pending or starting is '
+          'not active yet; status tells.',
       {
         'action': {
           'type': 'string',
@@ -52,7 +49,7 @@ List<ToolDefinition> mediaTools(MediaToolsHost host) => [
         'facing': {
           'type': 'string',
           'enum': ['front', 'back'],
-          'description': 'Optional for open; required for switch. Android only.',
+          'description': 'Android only; needed for switch',
         },
       },
       ['action'],
@@ -79,12 +76,9 @@ List<ToolDefinition> mediaTools(MediaToolsHost host) => [
   ToolDefinition(
     spec: _spec(
       'screen_share',
-      'Start, stop, or check Android screen capture for the current Woi AI session. Start only when the '
-          'user asks to share/capture their screen with Woi, not merely because screen content is mentioned. '
-          'Android must show its real MediaProjection consent; never accept it for the user or bypass it. '
-          'permission_pending/starting is not active. Report the returned state and use status to confirm '
-          'capture after consent. Active screen frames can accompany turns. Stop also cancels pending consent. '
-          'This controls Woi input, not broadcasting to another recipient.',
+      'Start, stop or check sharing this phone\'s screen with Woi; start it only when the user asks for that. '
+          'Never accept Android\'s consent for the user. permission_pending or starting is not active yet; status '
+          'tells.',
       {
         'action': {
           'type': 'string',
@@ -102,11 +96,10 @@ List<ToolDefinition> mediaTools(MediaToolsHost host) => [
   ToolDefinition(
     spec: _spec(
       'inspect_media',
-      'Look at or listen to what is open in Woi\'s media viewer, to answer questions about it: an image is '
-          'attached as an image, a video as its current frame at the playing position (with the timestamp), '
-          'audio comes back as a transcript/description around the current position, text as an excerpt.',
+      'Look at or listen to what is open in Woi\'s media viewer: the image, the current video frame, an audio '
+          'transcript or a text excerpt.',
       {
-        'question': {'type': 'string', 'description': "The user's question about the media (optional)"},
+        'question': {'type': 'string'},
       },
     ),
     handler: (args, call) async {

@@ -15,7 +15,7 @@ String formatTokens(int t) => formatTokenCount(t);
 /// Where the context tokens go: the parts of [ContextManager.estimatedTokens].
 class ContextBreakdown {
   const ContextBreakdown({
-    this.overhead = 0,
+    this.fixed = const ContextOverhead(),
     this.note = 0,
     required this.summary,
     required this.text,
@@ -43,7 +43,9 @@ class ContextBreakdown {
   final int imagesReduced;
   final int imagesDescribed;
 
-  final int overhead;
+  /// Instructions and tool definitions, which every turn carries.
+  final ContextOverhead fixed;
+  int get overhead => fixed.total;
 
   /// The pinned conversation note.
   final int note;
@@ -72,7 +74,7 @@ class ContextBreakdown {
   static ContextBreakdown of(ContextManager m, Conversation? conv) {
     final p = m.parts();
     return ContextBreakdown(
-      overhead: p.overhead,
+      fixed: p.fixed,
       note: p.pinned,
       summary: p.summary,
       text: p.text,
@@ -449,18 +451,20 @@ class BreakdownTable extends StatelessWidget {
             decoration: BoxDecoration(color: dot, borderRadius: BorderRadius.circular(2)),
           ),
           const SizedBox(width: 8),
-          SizedBox(
-            width: large ? 170 : 130,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: k, style: body(fs)),
-                  if (sub != null)
-                    TextSpan(
-                      text: '  $sub',
-                      style: body(fs - 1, color: WoiColors.textFaint),
-                    ),
-                ],
+          Flexible(
+            child: SizedBox(
+              width: large ? 190 : 160,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: k, style: body(fs)),
+                    if (sub != null)
+                      TextSpan(
+                        text: '  $sub',
+                        style: body(fs - 1, color: WoiColors.textFaint),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -481,7 +485,10 @@ class BreakdownTable extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!large) ...[Text('Context window', style: body(13, weight: FontWeight.w700)), const SizedBox(height: 6)],
-        if (b.overhead > 0) row('Instructions & tools', '${b.overhead}', WoiColors.textFaint),
+        if (b.fixed.instructions > 0) row('Instructions', '${b.fixed.instructions}', WoiColors.textFaint),
+        if (b.fixed.toolSpecs > 0)
+          row('Tool descriptions', '${b.fixed.toolSpecs}', WoiColors.textDim, sub: '×${b.fixed.toolSpecCount}'),
+        if (b.fixed.textModel > 0) row('Text model prompt', '${b.fixed.textModel}', WoiColors.textFaint),
         row('Pinned note', '${b.note}', WoiColors.mint, sub: 'every turn'),
         row('Memory summary', '${b.summary}', WoiColors.violet),
         row('Speech & text', '${b.text}', WoiColors.cyan),
@@ -495,7 +502,7 @@ class BreakdownTable extends StatelessWidget {
         if (!b.textOnly) row('Audio', '${b.audio}', WoiColors.magenta),
         row('Tool calls', '${b.tools}', WoiColors.amber, sub: '×${b.toolCount}'),
         const SizedBox(height: 6),
-        Container(height: 1, width: large ? 250 : 210, color: WoiColors.stroke),
+        Container(height: 1, width: large ? 270 : 240, color: WoiColors.stroke),
         const SizedBox(height: 6),
         Text(
           '${b.measured ? 'Measured (last response)' : 'Estimated'} total  ${formatTokens(b.total)}',
@@ -509,7 +516,7 @@ class BreakdownTable extends StatelessWidget {
           Text('${b.compactedMessages} older messages summarised', style: body(fs - 0.5, color: WoiColors.textDim)),
         if (b.status != null && !compressing)
           SizedBox(
-            width: large ? 250 : 210,
+            width: large ? 270 : 240,
             child: Text(
               b.status!,
               style: body(fs - 0.5, weight: FontWeight.w600, color: WoiColors.amber),

@@ -58,6 +58,12 @@ android {
         }
     }
 
+    lint {
+        // Half of the time of a release build went to lint. Run it by itself:
+        // ./gradlew -PwoiReleaseLint=true :app:lintVitalArm64Release
+        checkReleaseBuilds = providers.gradleProperty("woiReleaseLint").orNull == "true"
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

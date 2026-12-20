@@ -67,7 +67,10 @@ class CodexUsageMeter extends StatelessWidget {
       lines.add(const SizedBox(height: 6));
       lines.add(Text(meta, style: body(11.5, color: WoiColors.textFaint)));
     }
-    for (final (what, c) in [('Compaction', controller.compactionChoice), ('Delegation', controller.delegationChoice)]) {
+    for (final (what, c) in [
+      ('Compaction', controller.compactionChoice),
+      if (controller.settings.textModelEnabled) ('Delegation', controller.delegationChoice),
+    ]) {
       if (!c.downgraded) continue;
       lines.add(const SizedBox(height: 6));
       lines.add(
@@ -100,7 +103,10 @@ class CodexUsageMeter extends StatelessWidget {
     final r = w.resetsAt;
     return Row(
       children: [
-        SizedBox(width: 40, child: Text(label, style: body(11.5, color: WoiColors.textDim))),
+        SizedBox(
+          width: 40,
+          child: Text(label, style: body(11.5, color: WoiColors.textDim)),
+        ),
         Expanded(
           flex: 2,
           child: ClipRRect(

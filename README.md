@@ -16,6 +16,11 @@ See docs/PLAN.md.
     flutter build apk --release --flavor arm64 --target-platform android-arm64
     adb install -r build/app/outputs/flutter-apk/app-arm64-release.apk
 
+Release builds leave out Android lint, which took half of the build time. Run it
+when Android code, the manifest or Gradle files changed:
+
+    cd android && ./gradlew -PwoiReleaseLint=true :app:lintVitalArm64Release
+
 Build the `armv7` flavor with `--target-platform android-arm`, or the `x64`
 flavor with `--target-platform android-x64`, for the other supported ABIs.
 Use ABI flavors instead of `--split-per-abi`: they also select the embedded
@@ -59,7 +64,10 @@ and account usage immediately below the selector; API shows the saved API-key
 field there. Audio models are selected separately in **Model**.
 The audio quick choices are **gpt-realtime-2.1** and **gpt-live-1.1**, with more
 models in a selector. Text model controls delegated reasoning and longer tasks;
-compaction keeps its separate model under Advanced.
+compaction keeps its separate model under Advanced. With Text model set to
+**Disabled** the audio model works alone: a realtime model keeps its own tools
+(no web search or delegated tasks), while GPT-Live, which has no tools of its
+own, can only talk.
 
 Voice offers **Marin** and **Echo** as quick choices and more voices in a selector.
 Realtime and gpt-live have distinct supported voice sets. Incompatible choices
