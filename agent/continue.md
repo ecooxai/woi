@@ -1,45 +1,38 @@
-# WOI continuation: 0.22.15, Woi remembers the recent conversation (2026-12-20)
+# WOI continuation: 0.22.16, no memory gap below a higher compaction limit (2026-12-20)
 
-Previous state: `agent/archive/continue-compaction-while-talking-20261220.md` (0.22.14: compaction while talking).
-Built source revision of the APK and the Linux app: 2b648b3.
+Previous state: `agent/archive/continue-recent-conversation-20261220.md` (0.22.15: recent conversation after standby).
+Built source revision of the APK and the Linux app: a00cd11.
 
 ## Done
-- A new voice session (one after every standby) got only 4000 characters of the text that is not summarized yet; the
-  rest was in neither place. Now up to 20000 (`kRecentTextChars`), also for gpt-realtime (was 8000).
-- The text model behind GPT-Live got only the summary, never the recent conversation, so a question about something
-  said earlier was answered with "I don't see that". It now gets the recent text too, marked as already dealt with:
-  read at each request where the app calls the model, fixed at the session start where OpenAI runs it (API key).
-  The direct pointer path still gets neither.
-- The voice model is told to answer from the conversation itself, without the text model.
-- `qa/seed_conversation.py` and `QA_SEED` start a test instance in a made-up conversation.
+- A new GPT-Live call got at most 20000 characters of the text that is not summarized yet, but with a compaction limit
+  of 14000 tokens about 29000 characters can gather first. What lay between was in neither place and forgotten after
+  each standby. GPT-Live now gets up to 60000 (`kLiveRecentTextChars`), and so does its text model.
+- `THRESHOLD=` in `qa/live_command_latency.sh` sets the compaction limit of a test instance.
 
 ## Observed
-- Live, made-up conversation of 15000 characters, fact in its first turn, gpt-6.1-terra without reasoning:
-  0.22.14 could not answer with the ChatGPT login; now correct with both logins. ChatGPT login: first voice 1.3 to
-  2.0 s after the speech. API key: 1.0 s, voice model alone. The text model's first event came after 0.7 to 1.1 s,
-  before 0.9 to 1.0 s: no visible slowdown, but only a few runs.
-- Finished click and typing requests in the history were not repeated (one run per login). A new click with that
-  history hit its target (one run, ChatGPT login).
-- Full Dart suite, 4 shards, 345 s, CPU average 91 %, least free RAM 23 GB: 1709 passed, 16 skipped, none failed. Over
-  five minutes because the machine was full; nothing hung. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
-- Builds: Linux 65 s, APK 119 s (103.0 MB). Secret scan: only the known public hits.
-- Linux app installed and restarted on the desktop.
-
-## Tried after the release, not shipped (no app change)
-- Speech sent faster after a wake (1.7 times) is not the reason for "I didn't catch that": four sentences, at normal and
-  1.25 times speaking speed, were all recognized (ChatGPT login, one run each).
-- Standby wakes on loudness, and GPT-Live then answers talk that is not meant for it. It ignored made-up knocking, a hum
-  and muffled speech, but answered an overheard sentence and a fragment. Two wordings of a "stay silent" rule in the
-  instructions did not stop this reliably: 1 of 6 sessions stayed silent for the overheard sentence. Removed again.
-- Possible real fix: an optional wake phrase in standby (the app already has a keyword spotter). Needs the user's decision.
+- Live, ChatGPT login, gpt-6.1-terra without reasoning, made-up conversation, fact in its first turn, temporary builds
+  that held back the compaction until the first spoken request:
+  - 24000 characters, limit 14000, one run each: old limit "I don't see a blue box", new limit right. First voice
+    2051 ms (old) and 2042 ms (new) after the speech.
+  - About 55000 characters: accepted by the server; the compaction ran during the first request and was done before the
+    question; four of four answers right. The call was not switched while the talk went on.
+  - 57000 characters plus the speaker labels went over 60000: the fact was cut off and the answers were wrong, as expected.
+- Not tried live: the API key login with this much text; a user speaking in the very seconds the summary is written.
+- Full Dart suite, 4 shards, 416 s, CPU average 93 %, least free RAM 21 GB: 1710 passed, 16 skipped, none failed. Over five
+  minutes because the machine was full; nothing hung. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
+- Builds: Linux 71 s, APK 219 s (103.0 MB, versionCode 2039; 119 s last time, cause not looked into). Secret scan: only the
+  known public hits.
+- Linux app installed and restarted on the desktop. APK not tried on a phone.
+- Quality score: 8/10. The gap is reproduced and closed; few live runs, no phone.
 
 ## Outstanding
+- gpt-realtime still gets 20000 characters at most (its instructions are limited to 16384 tokens); with a compaction limit
+  well above 10000 it can still forget what lies between. GPT-Live has the same gap only beyond 60000 characters.
+- After a compaction the model inside a GPT-Live session keeps the memory the call was opened with until the call is
+  switched, and the switch waits for 1.5 s of quiet. In a busy talk that can take long; nothing said in the call is lost.
+- Each new call, and each request to the text model, can carry up to about 15000 tokens of recent text.
+- Waiting for the user: wake phrase in standby, phone test, GitHub release.
 - Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
-- Recent text beyond 20000 characters is still left out; compaction normally starts earlier.
-- Each request to the text model now carries up to about 5000 more tokens.
-- Compaction seen live once with 0.22.15 (70000 characters of made-up conversation, ChatGPT login; done before the first question was spoken):
-  one summary, one switch to a new call, no repeat. The fact from the first turn was in the summary and five of five
-  answers were right. Not seen live: speaking during a compaction, which is what 0.22.14 fixed (unit tests only).
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
   `qa/live_command_latency.sh` or with `qa/private_pw.sh`.
 - No known failing tests: a failure in the full suite is new. No GitHub release.
