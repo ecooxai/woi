@@ -483,7 +483,7 @@ class _SettingsViewState extends State<SettingsView> {
         _Item(
           'Screen video bitrate',
           '',
-          detail: 'The most the live screen video may use. Higher is sharper while things move.',
+          detail: 'The most the live screen video may use. Below 1 Mbit/s clicks go wrong more often.',
           (w) => _slider(
             value: _s.screenVideoKbps / kScreenVideoKbpsStep,
             min: kMinScreenVideoKbps / kScreenVideoKbpsStep,

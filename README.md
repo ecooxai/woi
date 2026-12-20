@@ -183,8 +183,10 @@ mutes it.
 - *GPT-Live only*: the text model gets no pointer and keyboard tools. Tasks that need
   several looks at the screen may stop early.
 
-In tests on a made-up screen GPT-Live hit the target in 61 of 64 requests; the misses
-were one of several tiny icons next to each other. With the ChatGPT login or on a phone
+In the app on a made-up screen at 1 Mbit/s of video GPT-Live hit the target in 24 of 24
+requests, about 1.8 s after the end of speech; the text model hit 24 of 24 in about 3.4 s.
+At 250 kbit/s both mixed up targets (9 of 12 and 4 of 6 right), and among tiny icons next
+to each other GPT-Live sometimes takes the neighbour. With the ChatGPT login or on a phone
 there is no live video, so the text model keeps doing this work.
 
 **The text model** does delegated tasks, web searches and these pointer actions with

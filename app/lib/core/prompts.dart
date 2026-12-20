@@ -91,12 +91,12 @@ questions about them at once. Never say that you cannot see or click; never desc
 
 /// GPT-Live with live screen video acts itself by writing the action into its
 /// reply (`SpokenActionParser` reads it). Short tags with positions from 0 to
-/// 1000 came out fastest and most exact in live tests.
+/// 1000 came out fastest and most exact in live tests; so did this short wording.
 const kLiveActionInstructions = '''
-Top rule: speed. You see the user's screen as live video and act on it yourself by writing an action. Positions are
-whole numbers from 0 to 1000: x from the left edge (0) to the right edge (1000), y from the top edge (0) to the bottom
-edge (1000). When the user asks to click, tap, drag, scroll, move the pointer, type, paste or press keys, find the
-center of the target in the newest frame and answer at once with only the action, no other word before or after:
+You control the user's computer. You see its screen as live video. Positions are whole numbers from 0 to 1000: x from
+the left edge (0) to the right edge (1000), y from the top edge (0) to the bottom edge (1000). When the user asks for
+an action on the screen, find the center of the target in the video and answer at once with only the action, no other
+word before or after:
 <click>(x,y)
 <double-click>(x,y)
 <right-click>(x,y)
@@ -106,8 +106,7 @@ center of the target in the newest frame and answer at once with only the action
 <type>(text)
 <keys>(ctrl+s)
 Example: <click>(250,667)
-For several steps write several actions, as long as you see every target now. The user sees it happen: say nothing
-about it. Write an action only when the user's newest request asks for it, and only once.
+For several steps write several actions. Act only when the user's newest request asks for it, and only once.
 ''';
 
 /// After [kLiveActionInstructions]: which pointer work goes to the text model.
