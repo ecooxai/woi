@@ -17,9 +17,9 @@ Previous state: `agent/archive/continue-recording-quality-20261220.md`. Built so
   no resource shrinking (APK 131 KB larger). Times are in README.md.
 
 ## Observed
-- Full Dart suite: 4 shards, 358 s, CPU average 93 %, least free RAM 14 GB: 1695 passed, 16 skipped, 9 failed: the 8
-  known ones and "Load older" in agents_panel, whose wait was too short under load. Fixed in the test and rerun 12 times
-  under load, all pass; the full suite was not repeated after that.
+- Full Dart suite, 4 shards, 289 s, CPU average 91 %, least free RAM 14 GB: 1704 passed, 16 skipped, none failed. The
+  eight long-failing tests and "Load older" were outdated or badly timed tests, no app bugs; fixed after the 0.22.13
+  build, tests only.
 - Kotlin 50 of 50 pass, 7 s. Release lint passes, 34 s. Analyze clean.
 - Build times, quiet machine, before and after: Linux with a new version 136 s, 67 s; Linux unchanged 12 s, 6 s; APK
   with a new version and changed code 233 s (first build of that commit), 101 s; APK unchanged 11 s. Linux debug after
@@ -29,15 +29,16 @@ Previous state: `agent/archive/continue-recording-quality-20261220.md`. Built so
   the target, text model answered in 2.2 s. GPT-Live 1.2, API key: click on the target 3.6 s after speech, web answer
   voiced 11.9 s after speech. Requests with model, level and times were in the saved messages. App CPU average 34 to
   41 %, RAM peak 378 MB.
+- Live with the ChatGPT login, one run: click on the target, hosted web search result 3.8 s after the request.
 - Secret scan of APK and Linux bundle: no own secret; only the known public hits.
 
 ## Outstanding
-- Not tested: a real phone; hosted web search with the ChatGPT login; upload time of image generation and through a
+- Not tested: a real phone; upload time of image generation and through a
   proxy (not measured by the app).
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
   `qa/live_command_latency.sh` or with `qa/private_pw.sh`.
 - New installs think at "medium", so their delegated clicks are slower than the former fixed "low".
-- The 8 known failing tests: edit_cancellation 3, home_layout 2, note_control 2, context_document 1. No GitHub release.
+- No known failing tests: a failure in the full suite is new. No GitHub release.
 - Do not run a build and the full tests together.
 - Live trials use the user's quota or key: keep them few.
 - `../woi-live` is the worktree for Linux builds and `qa/live_restart.sh`; keep it. `../woi-pointer` is merged.
