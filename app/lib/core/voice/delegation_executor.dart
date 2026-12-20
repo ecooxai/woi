@@ -206,6 +206,12 @@ class DelegationToolRun {
   }
 }
 
+/// Tools that act on the screen like the user's hands.
+const kPointerKeyboardTools = {
+  'click_screen', 'control_pointer', 'move_pointer', 'drag_pointer', 'scroll_screen', 'type_text', 'send_keys', //
+  'key_combo', 'show_keyboard', 'hide_keyboard',
+};
+
 /// Outcome + timings of one delegation (all durations from `delegation.created`).
 class DelegationReport {
   DelegationReport({required this.id, required this.request}) : createdAt = DateTime.now();
@@ -253,10 +259,7 @@ class DelegationReport {
   /// A call was left out because the request before had already done it.
   bool repeated = false;
 
-  static const _controlTools = {
-    'click_screen', 'control_pointer', 'move_pointer', 'drag_pointer', 'scroll_screen', 'type_text', 'send_keys', //
-    'clipboard', 'show_keyboard', 'hide_keyboard',
-  };
+  static const _controlTools = {...kPointerKeyboardTools, 'clipboard'};
   static final _bareDone = RegExp(r'^(?:done\W*)?$', caseSensitive: false);
 
   /// Only pointer/keyboard steps ran, all of them worked, and the model had
@@ -401,6 +404,12 @@ class DelegationExecutor {
       'After the last step worked, your final text is exactly "Done." and nothing else. Write something else only when '
       'a step failed or the user also asked for an answer; then say just that in one short sentence.';
 
+  /// Instead of [controlInstructions] when GPT-Live alone clicks and types.
+  static const handsOffInstructions =
+      'The voice assistant itself does all pointer and keyboard work. You have no tools for it: ignore what is said '
+      'below about clicking and typing, and never do it with shell commands or python either. When a request needs it, '
+      'do the rest and say in one short sentence what is left to click or type.';
+
   /// The fixed prompt of the text model behind a live session.
   static String basePrompt({required bool directControl, bool pointerAgent = false}) =>
       directControl ? '$instructions\n${_controlFor(pointerAgent)}' : instructions;
@@ -419,7 +428,8 @@ class DelegationExecutor {
   );
 
   /// [request] asks for pointer or keyboard work that runs without a word.
-  bool isControlRequest(String request) => directControl && _controlRequest.hasMatch(request);
+  bool isControlRequest(String request) => directControl && asksForControl(request);
+  static bool asksForControl(String request) => _controlRequest.hasMatch(request);
 
   /// The level the user chose for the text model.
   String? get effort => reasoningEffortProvider == null ? reasoningEffort : reasoningEffortProvider!();
@@ -1293,13 +1303,15 @@ class DelegationExecutor {
   static const _sessionTurnTimeout = Duration(minutes: 2);
 
   /// Instructions for the model that works inside a live session.
+  /// [handsOff]: it got no pointer and keyboard tools.
   static String sessionInstructions({
     String? environment,
     String? pinnedNote,
     String? memory,
     bool pointerAgent = false,
+    bool handsOff = false,
   }) => [
-    _controlFor(pointerAgent),
+    handsOff ? handsOffInstructions : _controlFor(pointerAgent),
     instructions,
     'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. Pass the '
         'center of the element in it as x and y, never a guess: without a screen picture, or when the screen changed by '

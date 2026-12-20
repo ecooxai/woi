@@ -15,10 +15,12 @@ import '../net/early_connection.dart';
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
-import '../prompts.dart' show kRecentConversationNote;
+import '../prompts.dart' show kRecentConversationNote, withLiveActions;
 import '../responses/reasoning.dart';
+import '../responses/request_timing.dart';
 import '../../tools/pointer_tools.dart' show withImageWidth;
-import '../settings/settings.dart' show kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
+import '../settings/settings.dart'
+    show LivePointerControl, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
 import 'context_sync.dart';
 import 'delegation_executor.dart';
@@ -27,6 +29,7 @@ import 'live_audio_replay.dart';
 import 'live_context_delivery.dart';
 import 'live_rtc_transport.dart';
 import 'pinned_context.dart';
+import 'spoken_actions.dart';
 import 'voice_backend.dart';
 
 const kLiveModels = kVoiceModels;
@@ -76,10 +79,20 @@ const kLiveScreenVideoAloneNote = '''
 You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
 without mentioning the video. Say so when you cannot read something for certain. You cannot act on the screen.''';
 
+/// The same while GPT-Live writes its own pointer and keyboard actions.
+const kLiveScreenVideoActionsNote = '''
+You see the user's screen yourself, as live video: act on it and answer questions about it directly from the newest
+frames, at once, without mentioning the video.''';
+
 /// Answer to work GPT-Live hands over while there is nobody to do it.
 const kLiveNoBackendNote =
     'Not done: the text model is turned off in Settings, so nothing can act on the device or look anything up. Answer '
     'by yourself if you can; otherwise tell the user this in one short sentence.';
+
+/// The same while GPT-Live writes its own pointer and keyboard actions.
+const kLiveActionsOnlyNote =
+    'Not done: the text model is turned off in Settings. You can only write the pointer and keyboard actions from your '
+    'instructions, or answer by yourself; otherwise tell the user this in one short sentence.';
 
 /// Added for the text model in the same session, which gets sampled frames.
 const kLiveScreenFramesNote =
@@ -90,6 +103,11 @@ const kLiveScreenFramesNote =
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
     "screen. Don't announce this change.";
+
+const _kScreenActionsLost =
+    "The live view of the screen is off, so you no longer see the user's screen. Treat earlier frames as history and "
+    "write no more click, move, scroll or drag actions. Don't announce this change. When the user asks for one, or "
+    'about the screen, ';
 
 // ------------------------------------------------------------- call creation
 
@@ -208,6 +226,7 @@ class LiveWebRtcBackend extends VoiceBackend
     this.sessionVoice = 'marin',
     this.sessionModel = 'gpt-6-luna',
     this.textModel = true,
+    this.pointerControl = LivePointerControl.textModel,
     this.sessionStartTimeout = const Duration(seconds: 15),
     this.delegationFastModel = 'gpt-6-luna',
     this.delegationReasoningEffort = 'medium',
@@ -265,6 +284,13 @@ class LiveWebRtcBackend extends VoiceBackend
   /// False: the user turned the text model off. GPT-Live has no tools of its
   /// own, so it can then only talk.
   final bool textModel;
+
+  /// Whether GPT-Live clicks and types by itself in a session that shows it
+  /// the screen: it writes the action into its reply ([SpokenActionParser]).
+  final LivePointerControl pointerControl;
+
+  /// The text model gets no pointer and keyboard tools in [s].
+  bool _handsOff(_LiveSession s) => s.writesActions && pointerControl == LivePointerControl.liveOnly;
 
   /// A key the server refused, so a reconnect does not ask again at once.
   static ({String key, DateTime until})? _refusedKey;
@@ -557,7 +583,10 @@ class LiveWebRtcBackend extends VoiceBackend
   void _noteControlRequest() {
     final api = _session?.api;
     if (api == null || _controlAsked || api.userTurn == _controlTurn) return;
-    if (_executor?.isControlRequest(api.userText) != true) return;
+    if (!(_executor?.isControlRequest(api.userText) ??
+        (_writesActions && DelegationExecutor.asksForControl(api.userText)))) {
+      return;
+    }
     _controlTurn = api.userTurn;
     _controlAsked = true;
     // Speech is heard slightly before its transcript arrives.
@@ -575,6 +604,10 @@ class LiveWebRtcBackend extends VoiceBackend
     _controlAsked = false;
     if (!_ackHeld) return;
     _clearAck(emit: true);
+    if (_spoken.busy) {
+      _tagMuted = true;
+      return;
+    }
     if (_assistantOpen && _speakerMuted && !_interrupted && !_dropTurn && !_replyHeld) {
       _speakerMuted = false;
       _speaker(true, 'not a remark before a click');
@@ -615,6 +648,215 @@ class LiveWebRtcBackend extends VoiceBackend
   /// The user sees a click or typed text happen: no speech, no "Thinking…".
   void _settleSilently() {
     if (!_assistantOpen) _emit(const ResponseDone());
+  }
+
+  // ---- actions GPT-Live writes into its reply
+  final _spoken = SpokenActionParser();
+  Timer? _spokenTimer;
+
+  /// Actions of the reply in progress; null until it contains one.
+  _SpokenRun? _spokenRun;
+
+  /// The speaker is off because an action is being written.
+  bool _tagMuted = false;
+
+  /// Done since the user last spoke. GPT-Live may repeat one when it remarks
+  /// on it ([_spokenEcho]).
+  final _spokenDone = <String>{};
+  bool _spokenEcho = false;
+
+  /// Since the user last spoke: an action failed, or the text model got work.
+  bool _spokenFailed = false;
+  bool _handedOver = false;
+
+  /// The request, when it was typed.
+  String? _typedRequest;
+
+  bool get _writesActions => _session?.writesActions ?? false;
+  String get _userRequest => _typedRequest ?? _session?.api?.userText ?? '';
+
+  static final _wantsWords = RegExp(
+    r'\?|\b(?:tell|what|which|why|how|who|where|say|explain|describe|summari[sz]e)\b',
+    caseSensitive: false,
+  );
+  static final _moreSteps = RegExp(r'\b(?:and|then|after|before|until|when)\b', caseSensitive: false);
+
+  void _newRequest({String? typed}) {
+    _typedRequest = typed;
+    _spokenDone.clear();
+    _spokenEcho = _spokenFailed = _handedOver = false;
+  }
+
+  void _resetSpoken() {
+    _spokenTimer?.cancel();
+    _spoken
+      ..finish()
+      ..takeActions();
+    _spokenRun = null;
+    _tagMuted = false;
+  }
+
+  /// Takes the actions out of a piece of the reply; returns its other text.
+  String _readSpoken(String piece) {
+    final text = _spoken.add(piece);
+    _takeSpoken();
+    if (_tagMuted && text.trim().isNotEmpty && !_spoken.busy) {
+      _tagMuted = false;
+      if (_assistantOpen && _speakerMuted && !_interrupted && !_dropTurn && !_replyHeld && !_ackHeld) {
+        _speakerMuted = false;
+        _speaker(true, 'not an action');
+      }
+    }
+    return text;
+  }
+
+  void _takeSpoken() {
+    _spokenTimer?.cancel();
+    final patience = _spoken.patience;
+    if (patience != null) {
+      _spokenTimer = Timer(patience, () {
+        _spoken.settle();
+        _takeSpoken();
+      });
+    }
+    final session = _session;
+    if (session == null) return;
+    if (_spoken.acted && _spokenRun == null) {
+      _spokenRun = _SpokenRun(session, _actionGeneration);
+      _clearAck();
+      _controlAsked = true;
+      // The user sees it happen, so nothing of this reply is heard.
+      if (!_wantsWords.hasMatch(_userRequest)) {
+        _dropTurn = true;
+        _interrupted = true;
+      }
+    }
+    if ((_spoken.busy || _spoken.acted) && !_tagMuted) {
+      _tagMuted = true;
+      if (!_speakerMuted) _mute();
+    }
+    final run = _spokenRun;
+    if (run == null) return;
+    for (final action in _spoken.takeActions()) {
+      _startSpoken(run, action);
+    }
+  }
+
+  /// The reply is complete: returns [text] without its actions.
+  String _endSpoken(String text) {
+    _spokenTimer?.cancel();
+    final acted = _spoken.acted;
+    _spoken.finish();
+    _takeSpoken();
+    final run = _spokenRun;
+    if (acted && run != null && run.seen == 0) {
+      run.error = 'the position could not be read';
+      _spokenFinished(run);
+    }
+    if (!acted && run == null) return text;
+    final reader = SpokenActionParser();
+    return '${reader.add(text)}${reader.finish()}'.trim();
+  }
+
+  void _startSpoken(_SpokenRun run, SpokenAction action) {
+    run.seen++;
+    final ms = DateTime.now().millisecondsSinceEpoch;
+    String? skip;
+    if (_dropping || _discardRetiredReplies) {
+      skip = 'stopped';
+    } else if (_spokenFailed) {
+      skip = 'one before it failed';
+    } else if (_spokenEcho && _spokenDone.contains('$action')) {
+      skip = 'done already';
+    } else if (_handedOver && DelegationExecutor.asksForControl(_userRequest)) {
+      skip = 'the text model does it';
+    }
+    debugPrint('gpt-live action ${action.tool}${skip == null ? '' : ' left out ($skip)'} t=$ms');
+    if (skip != null) return;
+    _noteActivity();
+    final spoke = _userSpokeAt;
+    final took = _typedRequest != null || spoke == null ? null : DateTime.now().difference(spoke);
+    run.open++;
+    _runningActions++;
+    run.chain = run.chain.then((_) async {
+      try {
+        if (_current(run) && run.error == null) {
+          run.error = await _performSpoken(run, action, took);
+          if (run.error == null) _spokenDone.add('$action');
+        }
+      } catch (e) {
+        run.error = '$e';
+      } finally {
+        run.open--;
+        _runningActions--;
+      }
+      if (_current(run) && run.open == 0) _spokenFinished(run);
+    });
+  }
+
+  bool _current(_SpokenRun run) =>
+      !_closed && !run.session.closed && identical(_session, run.session) && run.generation == _actionGeneration;
+
+  /// Runs [action] as a tool call of the voice model; returns what went wrong.
+  Future<String?> _performSpoken(_SpokenRun run, SpokenAction action, Duration? took) async {
+    if (action.args.containsKey('image_width') && !run.session.screenShared) {
+      return 'the live view of the screen is off';
+    }
+    final id = 'live_${++_toolSeq}';
+    final args = jsonEncode(action.args);
+    final String result;
+    final runner = toolRunner;
+    if (runner != null) {
+      result = await runner(id, action.tool, args);
+    } else {
+      final done = _pendingTools[id] = Completer<String>();
+      _emit(
+        ToolCall(
+          id,
+          action.tool,
+          args,
+          request: took == null
+              ? null
+              : RequestTiming(model: run.session.model, purpose: RequestTiming.chose, total: took),
+        ),
+      );
+      result = await done.future.timeout(
+        const Duration(minutes: 6),
+        onTimeout: () {
+          _pendingTools.remove(id);
+          return '{"ok":false,"error":"tool timed out"}';
+        },
+      );
+    }
+    Object? reply;
+    try {
+      reply = jsonDecode(result);
+    } catch (_) {}
+    if (reply is! Map || (reply['ok'] != false && reply['error'] == null)) return null;
+    return '${reply['error'] ?? 'it did not work'}';
+  }
+
+  void _spokenFinished(_SpokenRun run) {
+    final error = run.error;
+    if (error == null) {
+      final silent = !_wantsWords.hasMatch(_userRequest) && !_userSpeaking;
+      _controlFinished(silent: true);
+      if (silent) _quietUntil = DateTime.now().add(const Duration(seconds: 4));
+      _settleSilently();
+      return;
+    }
+    if (_spokenFailed) return;
+    _spokenFailed = true;
+    _quietUntil = null;
+    debugPrint('gpt-live action failed');
+    // What it says next is about the failure and must be heard.
+    _controlAsked = true;
+    _controlFinished(silent: false);
+    _appendContext(
+      'The pointer or keyboard action was not done: ${error.length > 300 ? error.substring(0, 300) : error}. '
+      'Tell the user in one short sentence. Do not try again.',
+      purpose: LiveTextPurpose.actionResult,
+    );
   }
 
   String get transportDescription => _rtc?.description ?? '-';
@@ -665,7 +907,7 @@ class LiveWebRtcBackend extends VoiceBackend
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUp());
     _executor = DelegationExecutor(
       model: dm,
-      tools: config.tools,
+      tools: _handsOff(s) ? _withoutPointer(config.tools) : config.tools,
       runTool: toolRunner ?? _runToolViaPipeline,
       observer: delegationObserver,
       latestScreenshot: () => _latestImage,
@@ -687,12 +929,17 @@ class LiveWebRtcBackend extends VoiceBackend
   /// The tools of the text model inside the session. It searches the web on
   /// the server (6 s in a live test; 20 s as a function that asks another
   /// model), unless the account refused that.
-  List<Map<String, Object?>> _sessionTools(SessionConfig config, {required bool video}) => [
-    for (final t in config.tools)
+  List<Map<String, Object?>> _sessionTools(SessionConfig config, _LiveSession s) => [
+    for (final t in _handsOff(s) ? _withoutPointer(config.tools) : config.tools)
       if (t.name == _searchTool && !_refusedOptions.contains(_searchTool))
         {'type': _searchTool}
       else
-        (video ? withImageWidth(t) : t).toJson(),
+        (s.screen != null ? withImageWidth(t) : t).toJson(),
+  ];
+
+  static List<ToolSpec> _withoutPointer(List<ToolSpec> tools) => [
+    for (final t in tools)
+      if (!kPointerKeyboardTools.contains(t.name)) t,
   ];
 
   /// The service checks the tools only after the call has started, and keeps
@@ -710,7 +957,7 @@ class LiveWebRtcBackend extends VoiceBackend
         'session': {
           'delegation': {
             'type': 'responses',
-            'responses': {'tools': _sessionTools(config, video: s.screen != null)},
+            'responses': {'tools': _sessionTools(config, s)},
           },
         },
       }),
@@ -812,7 +1059,14 @@ class LiveWebRtcBackend extends VoiceBackend
       s.screenShared = on && s.screen != null;
       await s.started.future;
       if (!on && s.screen != null && !_closed && !s.closed && identical(_session, s)) {
-        _appendContext(_kScreenVideoLost, channel: 'developer');
+        _appendContext(
+          !s.writesActions
+              ? _kScreenVideoLost
+              : textModel && pointerControl == LivePointerControl.both
+              ? '${_kScreenActionsLost}delegate it.'
+              : '${_kScreenActionsLost}say in one short sentence that you cannot see the screen now.',
+          channel: 'developer',
+        );
       }
     }());
   }
@@ -907,13 +1161,25 @@ class LiveWebRtcBackend extends VoiceBackend
       }
       sw = Stopwatch()..start();
       final note = _pinnedNote;
+      String instructed() {
+        s.writesActions = s.screen != null && pointerControl != LivePointerControl.textModel;
+        if (s.screen == null) return instructions;
+        if (!s.writesActions) {
+          return '$instructions\n\n${textModel ? kLiveScreenVideoNote : kLiveScreenVideoAloneNote}';
+        }
+        final all = withLiveActions(
+          instructions,
+          textModel: textModel,
+          textModelActs: pointerControl == LivePointerControl.both,
+        );
+        return '$all\n\n$kLiveScreenVideoActionsNote';
+      }
+
       Map<String, Object?> request() => {
         if (usesApi) 'transport': {'type': 'webrtc', 'sdp': offer} else 'sdp': offer,
         'session': {
           'model': model,
-          'instructions': s.screen == null
-              ? instructions
-              : '$instructions\n\n${textModel ? kLiveScreenVideoNote : kLiveScreenVideoAloneNote}',
+          'instructions': instructed(),
           'audio': {
             'output': {'voice': s.voice},
           },
@@ -939,10 +1205,11 @@ class LiveWebRtcBackend extends VoiceBackend
                         pinnedNote: note,
                         memory: _delegationNote(),
                         pointerAgent: config.tools.any((t) => t.name == 'control_pointer'),
+                        handsOff: _handsOff(s),
                       ),
                       if (s.screen != null) kLiveScreenFramesNote,
                     ].join('\n\n'),
-                    'tools': _sessionTools(config, video: s.screen != null),
+                    'tools': _sessionTools(config, s),
                   },
                 }
               : {'type': 'client'},
@@ -1383,6 +1650,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _controlAsked = false;
     _controlTurn = 0;
     _clearAck();
+    _resetSpoken();
     _transcriptKey = null;
     _vad.reset();
     _player.clock.reset();
@@ -1426,7 +1694,7 @@ class LiveWebRtcBackend extends VoiceBackend
       case 'output_transcript.added':
         _touchPendingReply(progress: _itemText(ev).trim().isNotEmpty);
         _openAssistant(_int(ev['start_ms']));
-        final t = _itemText(ev);
+        final t = _writesActions ? _readSpoken(_itemText(ev)) : _itemText(ev);
         if (_ackHeld) {
           _onAckText(t);
         } else if (t.isNotEmpty && !_dropTurn) {
@@ -1521,6 +1789,8 @@ class LiveWebRtcBackend extends VoiceBackend
     _assistantStartMs = startMs;
     _emittedUntilMs = startMs;
     _interrupted = false;
+    _resetSpoken();
+    _spokenEcho = _staySilent;
     final remark = _controlAsked && !_dropping;
     _dropTurn = _dropping || _discardRetiredReplies || _staySilent || (remark && _runningActions > 0);
     _ackHeld = remark && !_dropTurn;
@@ -1566,8 +1836,11 @@ class LiveWebRtcBackend extends VoiceBackend
 
   void _closeAssistant(int endMs, String text) {
     if (!_assistantOpen) _openAssistant(endMs);
+    final said = _writesActions ? _endSpoken(text) : text;
+    // Telling about a failed action can already have closed it.
+    if (!_assistantOpen) return;
     _assistantCloseAtMs = endMs < _assistantStartMs ? _assistantStartMs : endMs;
-    _assistantClosingText = text;
+    _assistantClosingText = said;
     _flushAssistantAudio();
     if (_assistantOpen) {
       // Audio for the last frame may still be in flight.
@@ -1619,6 +1892,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _userSpeaking = true;
     _quietUntil = null;
     _controlAsked = false;
+    _newRequest();
     if (key != _dropKey) _dropUntil = null;
     final dm = _delegationModel;
     if (dm is ResponsesDelegationModel) unawaited(dm.warmUpIfIdle());
@@ -1668,7 +1942,11 @@ class LiveWebRtcBackend extends VoiceBackend
       debugPrint('gpt-live: declined delegation (text model off)');
       unawaited(
         session.contextDelivery!
-            .append(kLiveNoBackendNote, delegationId: id, purpose: LiveTextPurpose.actionResult)
+            .append(
+              session.writesActions ? kLiveActionsOnlyNote : kLiveNoBackendNote,
+              delegationId: id,
+              purpose: LiveTextPurpose.actionResult,
+            )
             .then((accepted) {
               if (accepted && !_closed && identical(_session, session)) _settleLater();
             }),
@@ -1698,6 +1976,18 @@ class LiveWebRtcBackend extends VoiceBackend
             }),
       );
       return;
+    }
+    if (session.writesActions) {
+      final request = _userRequest;
+      if (_spokenRun?.error == null &&
+          (_spokenDone.isNotEmpty || (_spokenRun?.open ?? 0) > 0) &&
+          DelegationExecutor.asksForControl(request) &&
+          !_moreSteps.hasMatch(request)) {
+        debugPrint('gpt-live: left out a delegation; its own action did it');
+        own?.abandon();
+        return;
+      }
+      _handedOver = true;
     }
     _dropAck();
     debugPrint('gpt-live delegation started t=${DateTime.now().millisecondsSinceEpoch}');
@@ -1838,8 +2128,16 @@ class LiveWebRtcBackend extends VoiceBackend
     final ex = _executor;
     return ex != null &&
         referenceText.trim().isNotEmpty &&
+        !_actsOnTyped(text, ex, hasAttachments: _pendingAttachmentImages.isNotEmpty) &&
         !_hasTypedAction(text.trim(), ex, hasAttachments: _pendingAttachmentImages.isNotEmpty);
   }
+
+  /// GPT-Live itself clicks or types what this typed request asks for.
+  bool _actsOnTyped(String text, DelegationExecutor? ex, {required bool hasAttachments}) =>
+      _writesActions &&
+      (ex == null || pointerControl == LivePointerControl.liveOnly) &&
+      !hasAttachments &&
+      DelegationExecutor.asksForControl(text);
 
   bool _hasTypedAction(String text, DelegationExecutor ex, {required bool hasAttachments}) =>
       hasAttachments ||
@@ -1867,13 +2165,16 @@ class LiveWebRtcBackend extends VoiceBackend
     _noteActivity();
     final t = text.trim();
     if (t.isEmpty) return;
+    _quietUntil = null;
+    _newRequest(typed: t);
     // Typed turn -> "turn open" (first audio) latency in QA logs.
     debugPrint('gpt-live typed turn t=${DateTime.now().millisecondsSinceEpoch}');
     final ex = _executor;
     // Typed text never starts a delegation on gpt-live, so action requests
     // are carried out here and the model only voices the real outcome.
     final attachments = Map<String, DelegationImage>.of(_pendingAttachmentImages);
-    if (ex != null && _hasTypedAction(t, ex, hasAttachments: attachments.isNotEmpty)) {
+    final ownAction = _actsOnTyped(t, ex, hasAttachments: attachments.isNotEmpty);
+    if (!ownAction && ex != null && _hasTypedAction(t, ex, hasAttachments: attachments.isNotEmpty)) {
       if (_runTypedAction(t, ex, attachedImages: attachments.values.toList(), onWrittenResult: onWrittenResult)) {
         for (final entry in attachments.entries) {
           if (identical(_pendingAttachmentImages[entry.key], entry.value)) {
@@ -1883,7 +2184,11 @@ class LiveWebRtcBackend extends VoiceBackend
       }
       return;
     }
-    if (ex != null && onWrittenResult != null && referenceText != null && referenceText.trim().isNotEmpty) {
+    if (!ownAction &&
+        ex != null &&
+        onWrittenResult != null &&
+        referenceText != null &&
+        referenceText.trim().isNotEmpty) {
       _runReferenceAnswer(t, ex, referenceText, isReferenceCurrent, onWrittenResult);
       return;
     }
@@ -2341,6 +2646,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _retirePendingReply();
     _executor?.cancelPending();
     _ackTimer?.cancel();
+    _spokenTimer?.cancel();
     _closeTimer?.cancel();
     _renewalTimer?.cancel();
     _applyTimer?.cancel();
@@ -2391,6 +2697,16 @@ class _LiveContextApply {
 
 // ------------------------------------------------------------------ helpers
 
+/// The actions GPT-Live wrote into one reply, carried out one after another.
+class _SpokenRun {
+  _SpokenRun(this.session, this.generation);
+  final _LiveSession session;
+  final int generation;
+  Future<void> chain = Future.value();
+  int seen = 0, open = 0;
+  String? error;
+}
+
 /// One gpt-live call: WebRTC media plus its sideband socket.
 class _LiveSession {
   _LiveSession(this.rtc, this.model, this.voice, {this.usesApi = false})
@@ -2409,6 +2725,9 @@ class _LiveSession {
 
   /// Set when this call has a video line for the screen that the server uses.
   LiveRtcScreenVideo? screen;
+
+  /// GPT-Live was told to write pointer and keyboard actions itself.
+  bool writesActions = false;
 
   /// [screen] is being sent.
   bool screenShared = false;

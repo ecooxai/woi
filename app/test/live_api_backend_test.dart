@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/auth/auth.dart';
-import 'package:woi/core/prompts.dart' show kRecentConversationNote;
+import 'package:woi/core/prompts.dart';
+import 'package:woi/core/settings/settings.dart' show LivePointerControl;
 import 'package:woi/core/voice/context_sync.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
@@ -29,6 +30,7 @@ class _Rig {
     this.key,
     this.keyLogin = false,
     this.textModel = true,
+    LivePointerControl control = LivePointerControl.textModel,
     String Function()? recent,
     bool captures = true,
     bool toChat = false,
@@ -47,6 +49,7 @@ class _Rig {
           : () async => Credentials(mode: AuthMode.apiKey, bearerToken: key!),
       sessionModel: 'gpt-6-sol',
       textModel: textModel,
+      pointerControl: control,
       recentConversation: recent,
       sideband: server.connect,
       createCall: server.createCall,
@@ -105,6 +108,8 @@ class _Rig {
       push({'type': 'session.input_transcript.delta', 'delta': ' $words', 'start_ms': 100, 'end_ms': 300});
   void said(String words) =>
       push({'type': 'session.output_transcript.delta', 'delta': ' $words', 'start_ms': 400, 'end_ms': 600});
+  void saidExactly(String words) =>
+      push({'type': 'session.output_transcript.delta', 'delta': words, 'start_ms': 400, 'end_ms': 600});
   List<String> get captions => [for (final e in events.whereType<AssistantTranscriptDelta>()) e.text.trim()];
   void delegate(String id) => push({
     'type': 'session.delegation.created',
@@ -265,6 +270,182 @@ void main() {
     expect(rig.planner.requests, isEmpty);
     expect(rig.socket.sent.where((e) => '${e['type']}'.startsWith('response.')), isEmpty);
     await rig.dispose();
+  });
+
+  group('GPT-Live writes its own clicks and typing', () {
+    Map<String, Object?> session(_Rig rig) => (rig.server.calls.last.$3['session']! as Map).cast();
+    Map<String, Object?> responses(_Rig rig) => ((session(rig)['delegation']! as Map)['responses'] as Map).cast();
+    List<String> clicks(_Rig rig) => [
+      for (final (name, args) in rig.tools)
+        if (name != 'take_screenshot') '$name ${args is String ? args : jsonEncode(args)}',
+    ];
+    const at = 'click_screen {"x":250,"y":667,"image_width":1000,"image_height":1000}';
+
+    test('who may act decides the instructions and the tools of the text model', () async {
+      for (final control in LivePointerControl.values) {
+        final rig = _Rig(key: 'synthetic-key-a', control: control);
+        await rig.connect();
+        final own = control != LivePointerControl.textModel;
+        final text = '${session(rig)['instructions']}';
+        expect(text, own ? startsWith(kLiveActionInstructions.trim()) : isNot(contains('<click>')));
+        expect(
+          text,
+          control == LivePointerControl.liveOnly
+              ? contains('never delegate pointer')
+              : isNot(contains('never delegate pointer')),
+        );
+        expect(
+          [for (final t in responses(rig)['tools']! as List) (t as Map)['name']],
+          control == LivePointerControl.liveOnly
+              ? ['take_screenshot']
+              : ['click_screen', 'take_screenshot', 'control_pointer'],
+        );
+        await rig.dispose();
+      }
+    });
+
+    test('with the ChatGPT login the text model keeps the work', () async {
+      final rig = _Rig(control: LivePointerControl.liveOnly);
+      await rig.connect();
+      expect(session(rig)['instructions'], isNot(contains('<click>')));
+      expect(jsonEncode(responses(rig)['tools']), contains('click_screen'));
+      await rig.dispose();
+    });
+
+    test('GPT-Live is told when the screen cannot be shown, and clicks nothing', () async {
+      final rig = _Rig(key: 'synthetic-key-a', captures: false, control: LivePointerControl.both);
+      await rig.connect();
+      await _wait(() => jsonEncode(rig.socket.sent).contains('delegate it.'));
+      rig.heard('Click the blue button.');
+      rig.said('<click>(250,667)');
+      await _wait(() => jsonEncode(rig.socket.sent).contains('live view of the screen is off'));
+      expect(clicks(rig), isEmpty);
+      await rig.dispose();
+    });
+
+    test('a click runs before the reply ends, is not shown and not repeated', () async {
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
+      await rig.connect();
+      rig.heard('Click the blue button.');
+      for (final piece in ['<cli', 'ck>(250', ',66']) {
+        rig.saidExactly(piece);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(clicks(rig), isEmpty, reason: 'the number may go on');
+      rig.saidExactly('7)');
+      await _wait(() => clicks(rig).isNotEmpty);
+      rig.saidExactly(' Done.');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(clicks(rig), [at]);
+      expect(rig.captions.join(), isEmpty, reason: 'the user sees the click');
+      await rig.dispose();
+    });
+
+    test('an action the text model is also asked for is done once', () async {
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
+      await rig.connect();
+      rig.heard('Click the blue button.');
+      rig.said('<click>(250,667)');
+      await _wait(() => clicks(rig).isNotEmpty);
+      rig.delegate('dlg_1');
+      rig.calls('dlg_1', [
+        ('call_1', 'click_screen', {'x': 1, 'y': 1}),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(clicks(rig), [at]);
+      expect(rig.captions.join(), isNot(contains('click')));
+      await rig.dispose();
+    });
+
+    test('work that was delegated first is not done by a tag as well', () async {
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
+      await rig.connect();
+      rig.heard('Click the blue button.');
+      rig.delegate('dlg_1');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      rig.said('<click>(250,667)');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(clicks(rig), isEmpty);
+      await rig.dispose();
+    });
+
+    test('several actions run in order and a failure stops the rest and is told', () async {
+      var n = 0;
+      final rig = _Rig(
+        key: 'synthetic-key-a',
+        textModel: false,
+        control: LivePointerControl.both,
+        toolResult: (name) async {
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          return ++n == 2 ? '{"ok":false,"error":"no such place"}' : '{"ok":true}';
+        },
+      );
+      await rig.connect();
+      expect(session(rig)['delegation'], {'type': 'client'});
+      expect(session(rig)['instructions'], contains(kLiveActionAloneInstructions.trim()));
+      rig.heard('Click the field, type hello and press enter.');
+      rig.said('<click>(250,667) <type>(hello) <keys>(enter)');
+      await _wait(() => rig.socket.ofType('session.instructions.append').isNotEmpty);
+      expect([for (final c in clicks(rig)) c.split(' ').first], ['click_screen', 'type_text']);
+      expect(jsonEncode(rig.socket.ofType('session.instructions.append')), contains('no such place'));
+      rig.said('That did not work.');
+      await _wait(() => rig.captions.join(' ').contains('did not work'));
+      await rig.dispose();
+    });
+
+    test('saying stop leaves out the actions that have not begun', () async {
+      final first = Completer<String>();
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.liveOnly, toolResult: (_) => first.future);
+      await rig.connect();
+      rig.heard('Click the blue button and type hello.');
+      rig.said('<click>(250,667) <type>(hello)');
+      await _wait(() => clicks(rig).isNotEmpty);
+      rig.backend.cancelPendingTools();
+      first.complete('{"ok":true}');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(clicks(rig), [at]);
+      await rig.dispose();
+    });
+
+    test('a typed request is left to GPT-Live when only it may act', () async {
+      for (final (control, own) in [(LivePointerControl.liveOnly, true), (LivePointerControl.both, false)]) {
+        final rig = _Rig(key: 'synthetic-key-a', control: control);
+        await rig.connect();
+        rig.backend.sendText('Click the blue button.');
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        if (!own) await _wait(() => clicks(rig).isNotEmpty);
+        expect(clicks(rig).isEmpty, own, reason: 'the text model route runs it at once');
+        if (own) {
+          rig.said('<click>(250,667)');
+          await _wait(() => clicks(rig).isNotEmpty);
+          expect(clicks(rig), [at]);
+        }
+        await rig.dispose();
+      }
+    });
+
+    test('ordinary text is untouched, also with a smaller-than sign', () async {
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
+      await rig.connect();
+      rig.heard('Which is smaller?');
+      rig.said('3 < 5, so three.');
+      await _wait(() => rig.captions.join(' ').contains('three'));
+      expect(rig.captions.join(' '), '3 < 5, so three.');
+      expect(clicks(rig), isEmpty);
+      await rig.dispose();
+    });
+
+    test('the chat shows the action as a tool call of GPT-Live', () async {
+      final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both, toChat: true);
+      await rig.connect();
+      rig.heard('Scroll down a bit.');
+      rig.said('<scroll>(500,500,300)');
+      await _wait(() => rig.events.whereType<ToolCall>().isNotEmpty);
+      final call = rig.events.whereType<ToolCall>().single;
+      expect((call.name, call.caller), ('scroll_screen', null));
+      expect(jsonDecode(call.argsJson), containsPair('distance', 300));
+      await rig.dispose();
+    });
   });
 
   for (final status in [401, 429]) {

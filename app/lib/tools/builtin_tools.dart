@@ -256,6 +256,14 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     return {'ok': true, 'path': o.path, 'bytes': o.bytes, '+': o.added, '-': o.removed};
   }
 
+  Future<Screenshot?> measure() async {
+    final s = env.settings();
+    return env.lastScreenshot = await p.screen.capture(
+      scale: s.screenshotScale,
+      jpegQuality: s.screenshotJpegQuality,
+    );
+  }
+
   return [
     pythonTool(runner: p.python, files: p.files, confirmations: env.confirmations, settings: env.settings),
     ToolDefinition(
@@ -273,8 +281,9 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
       },
     ),
     if (p.input is ScreenScrollInput)
-      scrollScreenTool(p.input as ScreenScrollInput, reference: () => env.lastScreenshot),
-    if (p.input is DragInput) dragPointerTool(p.input as DragInput, reference: () => env.lastScreenshot),
+      scrollScreenTool(p.input as ScreenScrollInput, reference: () => env.lastScreenshot, capture: measure),
+    if (p.input is DragInput)
+      dragPointerTool(p.input as DragInput, reference: () => env.lastScreenshot, capture: measure),
     if (p.input is TouchKeyboardInput) hideKeyboardTool((p.input as TouchKeyboardInput).hideKeyboard),
     ToolDefinition(
       spec: _spec(
@@ -295,9 +304,12 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
         },
       ),
       handler: (given, call) async {
+        // GPT-Live read the point from its video: it stands as it is.
+        final units = inScreenUnits(given);
+        if (units && env.lastScreenshot == null) await measure();
         final args = pointsInShot(given, env.lastScreenshot);
         final pointer = env.pointerDelegate;
-        if (pointer != null && env.settings().lunaPointerActive) {
+        if (pointer != null && !units && env.settings().lunaPointerActive) {
           return pointer(
             tool: call.name,
             callId: call.callId,
@@ -308,10 +320,10 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
         }
         final x = args['x'] is num ? args.integer('x', 0) : null;
         final y = args['y'] is num ? args.integer('y', 0) : null;
-        final live = env.settings().liveModelClicks;
+        final live = units || env.settings().liveModelClicks;
         // A live model that saw the screen picks the point itself. It also fills
         // in target and position, which must not move that point (0,0 is filler).
-        final exact = live && x != null && y != null && (x != 0 || y != 0);
+        final exact = live && x != null && y != null && (units || x != 0 || y != 0);
         final plan = await planClick(
           target: exact ? '' : args.str('target'),
           position: exact ? '' : args.str('position'),
@@ -346,9 +358,12 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
         },
       ),
       handler: (given, call) async {
+        // GPT-Live read the point from its video: it stands as it is.
+        final units = inScreenUnits(given);
+        if (units && env.lastScreenshot == null) await measure();
         final args = pointsInShot(given, env.lastScreenshot);
         final pointer = env.pointerDelegate;
-        if (pointer != null && env.settings().lunaPointerActive) {
+        if (pointer != null && !units && env.settings().lunaPointerActive) {
           return pointer(
             tool: call.name,
             callId: call.callId,
@@ -363,10 +378,10 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
         final plan = await planClick(
           // As for click_screen: a live model's own point wins over a filled-in position.
           position:
-              env.settings().liveModelClicks &&
+              (units || env.settings().liveModelClicks) &&
                   args['x'] is num &&
                   args['y'] is num &&
-                  (args['x'] != 0 || args['y'] != 0)
+                  (units || args['x'] != 0 || args['y'] != 0)
               ? ''
               : args.str('position'),
           x: args['x'] is num ? args.integer('x', 0) : null,

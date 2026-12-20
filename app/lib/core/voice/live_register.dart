@@ -32,6 +32,7 @@ void registerGptLive() {
       sessionModel: ctx.settings.delegateModel,
       delegationFastModel: ctx.settings.delegateModel,
       textModel: ctx.settings.textModelEnabled,
+      pointerControl: ctx.settings.livePointerControl,
       speechEagerness: ctx.settings.liveEagerness,
       delegationObserver: ctx.delegationObserver,
       delegationReasoningEffort: ctx.settings.textReasoningEffort,

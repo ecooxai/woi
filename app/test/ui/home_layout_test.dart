@@ -1102,6 +1102,38 @@ void main() {
       await env.stop(t);
     });
 
+    testWidgets('who clicks and types with GPT-Live is a choice, off without the video', (t) async {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = true;
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(
+          backendMode: BackendMode.apiKeyLive,
+          voiceModel: 'gpt-live-1.2',
+          apiKey: 'qa-only-key',
+          micMode: MicMode.muted,
+        ),
+      );
+      await pumpSettings(t, env, const Size(360, 740));
+      await search(t, 'clicks and typing');
+      final only = find.byKey(const ValueKey('radio-live-pointer-liveOnly'));
+      expect(
+        t.widget<RadioGroup<LivePointerControl>>(find.byType(RadioGroup<LivePointerControl>)).groupValue,
+        LivePointerControl.both,
+      );
+      await t.tap(only);
+      await _settle(t);
+      expect(env.c.settings.livePointerControl, LivePointerControl.liveOnly);
+      expect(find.textContaining('may stop early'), findsOneWidget);
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
+      await _settle(t);
+      expect(t.widget<InkWell>(only).onTap, isNull);
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
     testWidgets('recording quality offers what this device can record', (t) async {
       final env = _Env();
       await env.start(t, savedSettings: const AppSettings(micMode: MicMode.muted));

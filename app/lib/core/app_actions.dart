@@ -455,6 +455,18 @@ class AppActions {
         next = s.copyWith(liveScreenVideo: on);
         done =
             'live screen video ${on ? 'on' : 'off'}${on && s.apiKey.trim().isEmpty ? ' (needs a saved API key)' : ''}';
+      case 'live_pointer_control' || 'live_pointer' || 'gpt_live_pointer':
+        final who = RegExp(r'only|alone').hasMatch(lv)
+            ? (lv.contains('text') ? LivePointerControl.textModel : LivePointerControl.liveOnly)
+            : RegExp(r'both|first').hasMatch(lv)
+            ? LivePointerControl.both
+            : lv.contains('text')
+            ? LivePointerControl.textModel
+            : throw AppActionError('live_pointer_control must be text_model, both or live_only');
+        next = s.copyWith(livePointerControl: who);
+        done =
+            'clicks and typing with GPT-Live: ${who.label}'
+            '${s.liveScreenVideo && s.hasLiveKey ? '' : ' (needs the live screen video)'}';
       case 'screen_video_bitrate' || 'video_bitrate' || 'live_screen_video_bitrate':
         final kbps = _kbps(lv);
         next = s.copyWith(screenVideoKbps: kbps);
@@ -602,7 +614,7 @@ class AppActions {
       default:
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
-          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, screenshot_quality, reply_delay, idle_standby, '
+          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, live_pointer_control, screen_video_bitrate, screenshot_delay, screenshot_quality, reply_delay, idle_standby, '
           'text_model_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );

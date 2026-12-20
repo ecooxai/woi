@@ -11,6 +11,7 @@
 # DELEGATE=, EFFORT=  text model and its reasoning level (gpt-6-luna, medium)
 # BACKEND=direct|apiKey  a gpt-realtime session: waits WAIT s (20) per request and
 #             only prints the clicks and the requests saved in the messages
+# CONTROL=textModel|both|liveOnly  who clicks and types with live video (both)
 # TEXT_MODEL=false  run with the text model turned off: clicks are then declined
 # THRESHOLD=  context size in tokens at which a compaction starts (10000)
 # CARD=1      show a card with a changing number; prints what was shown/clicked
@@ -50,7 +51,7 @@ pactl set-default-source qa_mic
 qa_make_sandbox || exit 1
 KEY=
 [ -n "${USE_KEY:-}" ] && KEY=$(python3 -I -c 'import json, os; print(json.load(open(os.path.expanduser("~/.local/share/woi/settings.json")))["apiKey"].strip())')
-qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"${DELEGATE:-gpt-6-luna}\",\"textReasoningEffort\":\"${EFFORT:-medium}\",\"textModelEnabled\":${TEXT_MODEL:-true},\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"compressionThreshold\":${THRESHOLD:-10000},\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
+qa_launch_app latency "{\"apiKey\":\"$KEY\",\"delegateModel\":\"${DELEGATE:-gpt-6-luna}\",\"textReasoningEffort\":\"${EFFORT:-medium}\",\"textModelEnabled\":${TEXT_MODEL:-true},\"livePointerControl\":\"${CONTROL:-both}\",\"backendMode\":\"${BACKEND:-gptLive}\",\"voiceModel\":\"gpt-live-1.2\",\"idleStandbySeconds\":0,\"compressionThreshold\":${THRESHOLD:-10000},\"replyDelayDefault\":0,\"replyDelayMs\":${REPLY_DELAY:-0}}" \
   WOI_AUDIO_SINK=qa_speaker WOI_AUDIO_SOURCE=qa_mic WOI_MIC_MODE=handsFree "$@" || exit 1
 ( while kill -0 "$APP_PID" 2>/dev/null; do
     echo "$(date +%s.%N) $(awk '{print $14 + $15}' "/proc/$APP_PID/stat") $(awk '/VmRSS/ {print $2}' "/proc/$APP_PID/status")"
@@ -89,19 +90,22 @@ say() { # kind wav
     awk -v a="$((end / 1000 - 4))" '/click/ ? $1 > a : 0' "$QA_OUT/card.txt"
     return
   fi
-  if [ "$1" = click ]; then want='^live session delegation'; else want='^gpt-live turn open'; fi
-  until tail -n +"$from" "$APP_LOG" | grep -q "$want"; do
+  if [ "$1" = click ]; then want='^live session delegation|^gpt-live action [a-z_]+ t='; else want='^gpt-live turn open'; fi
+  until tail -n +"$from" "$APP_LOG" | grep -qE "$want"; do
     sleep 0.2; t=$((t + 1)); [ $t -gt 75 ] && { echo "$1: nothing within 15 s"; return; }
   done
   if [ "$1" = click ]; then
     tail -n +"$from" "$APP_LOG" | awk -v e="$end" '
       /^gpt-live delegation started/ && !s {sub(/.*t=/, ""); s = $0 - e}
+      /^gpt-live action/ {sub(/^gpt-live action /, ""); a = $1; sub(/.*t=/, ""); printf "click: GPT-Live wrote %s, complete %d ms after speech\n", a, $0 - e; exit}
       /^live session delegation/ {
         match($0, /first_tool=[0-9]+/); f = substr($0, RSTART + 11, RLENGTH - 11)
         match($0, /tools_done=[0-9]+/); d = substr($0, RSTART + 11, RLENGTH - 11)
         match($0, /tools=\[[^]]*\]/); n = substr($0, RSTART, RLENGTH)
         printf "click: delegated %d, tool call %d, done %d ms after speech  %s\n", s, s + f, s + d, n; exit }'
-    sleep 3
+    sleep 4
+    tail -n +"$from" "$APP_LOG" | grep -E '^gpt-live action|^gpt-live delegation started|^gpt-live speaker|left out' | sed -E 's/t=([0-9]+)$/\1/' |
+      awk -v e="$end" '{$NF = ($NF - e) " ms"; print "    " $0}'
     tail -n +"$from" "$APP_LOG" | sed -n 's/^gpt-live assistant: /  spoken: /p'
   else
     at=$(tail -n +"$from" "$APP_LOG" | sed -n 's/^gpt-live turn open.* t=//p' | head -1)

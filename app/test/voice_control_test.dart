@@ -151,6 +151,10 @@ void main() {
     expect(c.settings.autoScreenshot, isFalse);
     expect(await set('live_screen_video', 'off'), 'live screen video off');
     expect(c.settings.liveScreenVideo, isFalse);
+    expect(await set('live_pointer_control', 'live_only'), contains('GPT-Live only (needs the live screen video)'));
+    expect(c.settings.livePointerControl, LivePointerControl.liveOnly);
+    expect(await set('live_pointer_control', 'text model'), contains('Text model'));
+    expect(await set('live_pointer_control', 'both'), contains('GPT-Live first'));
     expect(await set('screen_video_bitrate', '2 Mbps'), 'screen video bitrate 2 Mbit/s');
     expect(c.settings.screenVideoKbps, 2000);
     expect(await set('screen_video_bitrate', '500k'), 'screen video bitrate 500 kbit/s');
