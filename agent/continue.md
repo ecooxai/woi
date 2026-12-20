@@ -17,7 +17,11 @@ Built source revision of the APK and the Linux app: a00cd11.
   - About 55000 characters: accepted by the server; the compaction ran during the first request and was done before the
     question; four of four answers right. The call was not switched while the talk went on.
   - 57000 characters plus the speaker labels went over 60000: the fact was cut off and the answers were wrong, as expected.
-- Not tried live: the API key login with this much text; a user speaking in the very seconds the summary is written.
+- Live, API key login, released build, 28000 characters, limit 16000, two sessions: three of three answers right, first voice
+  1.2 to 1.3 s after the speech; three of three clicks hit their target, 2.5 to 3.2 s after the speech. In one session the
+  voice model said "Seventeen apples." after the click, before the question. Such a turn after a click is muted and not
+  saved (seen in the log of the second session; the first log was deleted before this was checked).
+- Not tried live: a user speaking in the very seconds the summary is written.
 - Full Dart suite, 4 shards, 416 s, CPU average 93 %, least free RAM 21 GB: 1710 passed, 16 skipped, none failed. Over five
   minutes because the machine was full; nothing hung. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
 - Builds: Linux 71 s, APK 219 s (103.0 MB, versionCode 2039; 119 s last time, cause not looked into). Secret scan: only the
