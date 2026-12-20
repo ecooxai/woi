@@ -76,7 +76,12 @@ add_dependencies(flutter flutter_assemble)
 add_custom_command(
   OUTPUT ${FLUTTER_LIBRARY} ${FLUTTER_LIBRARY_HEADERS}
     ${CMAKE_CURRENT_BINARY_DIR}/_phony_
-  COMMAND ${CMAKE_COMMAND} -E env
+  # keep_mtimes.sh: the tool copies these files again for every new app version;
+  # unchanged ones keep their timestamp so that no C++ is recompiled for them.
+  COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/../../tool/keep_mtimes.sh"
+    "${CMAKE_BINARY_DIR}/keep-engine"
+    "${FLUTTER_LIBRARY}" "${EPHEMERAL_DIR}/flutter_linux" --
+    ${CMAKE_COMMAND} -E env
     ${FLUTTER_TOOL_ENVIRONMENT}
     "${FLUTTER_ROOT}/packages/flutter_tools/bin/tool_backend.sh"
       ${FLUTTER_TARGET_PLATFORM} ${CMAKE_BUILD_TYPE}

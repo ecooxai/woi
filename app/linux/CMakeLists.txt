@@ -74,7 +74,21 @@ set_target_properties(${BINARY_NAME}
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+#
+# The fvp plugin rewrites this header while CMake configures. Put the old
+# timestamp back when the content is the same, or fvp is recompiled every time.
+set(FVP_VERSION_HEADER
+  "${FLUTTER_MANAGED_DIR}/ephemeral/.plugin_symlinks/fvp/lib/src/version.h")
+set(FVP_VERSION_SAVED "${CMAKE_BINARY_DIR}/fvp-version.h")
+execute_process(COMMAND cp -p "${FVP_VERSION_HEADER}" "${FVP_VERSION_SAVED}"
+  OUTPUT_QUIET ERROR_QUIET)
 include(flutter/generated_plugins.cmake)
+execute_process(COMMAND cmp -s "${FVP_VERSION_HEADER}" "${FVP_VERSION_SAVED}"
+  RESULT_VARIABLE FVP_VERSION_CHANGED OUTPUT_QUIET ERROR_QUIET)
+if(FVP_VERSION_CHANGED EQUAL 0)
+  execute_process(
+    COMMAND touch -r "${FVP_VERSION_SAVED}" "${FVP_VERSION_HEADER}")
+endif()
 
 
 # === Installation ===
