@@ -577,20 +577,22 @@ class ContextManager extends ChangeNotifier {
     // A late transcript, saved recording, edit or conversation switch must
     // never let an outdated summary archive content it did not actually see.
     final previousSummary = conv.summary;
-    final audioIds = retainedUserAudioMessages(conv.messages).map((m) => m.id).toList();
     final revisions = {for (final m in batch) m: jsonEncode(m.toJson())};
     bool current() => !_disposed && generation == _contextGeneration && identical(conv, _conv);
     try {
       final result = await compressor.compress(batch, model: compressionModel, previousSummary: previousSummary);
       if (!current()) return;
       final eligible = _compactable().toSet();
-      final currentAudioIds = retainedUserAudioMessages(conv.messages).map((m) => m.id).toList();
-      if (conv.summary != previousSummary ||
-          !listEquals(audioIds, currentAudioIds) ||
-          batch.any((m) => !eligible.contains(m) || revisions[m] != jsonEncode(m.toJson()))) {
-        // New audio may move a previously protected recording into this
-        // batch. Re-summarize before committing; do not archive unseen text.
+      final kept = batch.where((m) => !eligible.contains(m)).length;
+      final edited = batch.where((m) => revisions[m] != jsonEncode(m.toJson())).length;
+      if (conv.summary != previousSummary || kept > 0 || edited > 0) {
+        // The summary no longer matches what it would archive: do it again.
+        // Only the batch counts. A recording made meanwhile pushes an older
+        // one out of the five kept, but that one isn't in the batch: it stays
+        // in context until the next compaction. (Restarting for it threw away
+        // every summary while the user kept talking.)
         // Bound work if history is continuously changing in a busy session.
+        debugPrint('context: ${batch.length} summarized messages changed ($edited edited, $kept kept after all)');
         final next = _compactable();
         if (next.isNotEmpty) {
           if (restart < 2) {

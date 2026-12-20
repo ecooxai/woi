@@ -145,7 +145,7 @@ void main() {
     expect(context.recentTurns(maxChars: 10, includeRetainedAudio: false), isEmpty);
   });
 
-  test('new audio during the summary await restarts before committing a stale window', () async {
+  test('new audio during the summary await keeps the summary; the released recording waits for the next one', () async {
     conversation.summary = 'Earlier facts.';
     for (var i = 0; i < 7; i++) {
       conversation.add(_audio(i));
@@ -156,11 +156,18 @@ void main() {
     conversation.add(_audio(7));
     summary.gate!.complete();
     await pending;
-    expect(summary.batches, hasLength(2));
-    expect(summary.previous, ['Earlier facts.', 'Earlier facts.']);
-    expect(summary.batches.last.map((m) => m.id), ['u0', 'u1', 'u2']);
-    expect(_activeAudio(conversation), ['u3', 'u4', 'u5', 'u6', 'u7']);
+    expect(summary.batches, hasLength(1));
+    expect(summary.previous, ['Earlier facts.']);
+    expect(_activeAudio(conversation), ['u2', 'u3', 'u4', 'u5', 'u6', 'u7'], reason: 'u2 was not summarized');
     expect(conversation.summary, 'Facts: saved text.');
+    expect(retainedUserAudioMessages(conversation.messages).map((m) => m.id), ['u3', 'u4', 'u5', 'u6', 'u7']);
+    expect(context.recentTurns(maxChars: 10000), contains('recording 2:'));
+
+    summary.gate = null;
+    await context.maybeCompress(force: true);
+    expect(summary.batches.last.map((m) => m.id), ['u2']);
+    expect(summary.previous.last, 'Facts: saved text.');
+    expect(_activeAudio(conversation), ['u3', 'u4', 'u5', 'u6', 'u7']);
   });
 
   test('a late saved recording cannot be archived by a stale text summary', () async {
@@ -240,13 +247,25 @@ void main() {
     expect(context.lastError, isA<StateError>());
   });
 
-  test('continuously changing audio bounds retries and leaves the original summary untouched', () async {
-    conversation.summary = 'Original summary.';
+  test('talking through every summary call still compacts at the first attempt', () async {
     for (var i = 0; i < 7; i++) {
       conversation.add(_audio(i));
     }
     var next = 7;
     summary.afterAwait = () => conversation.add(_audio(next++));
+    await context.maybeCompress(force: true);
+    expect(summary.batches, hasLength(1));
+    expect(context.failures, 0);
+    expect(conversation.summary, 'Facts: saved text.');
+    expect(conversation.messages.where((m) => m.compacted).map((m) => m.id), ['u0', 'u1']);
+  });
+
+  test('continuously edited messages bound retries and leave the original summary untouched', () async {
+    conversation.summary = 'Original summary.';
+    for (var i = 0; i < 7; i++) {
+      conversation.add(_audio(i));
+    }
+    summary.afterAwait = () => conversation.messages.first.text += ' corrected';
     await context.maybeCompress(force: true);
     expect(summary.batches, hasLength(3));
     expect(summary.previous, everyElement('Original summary.'));
