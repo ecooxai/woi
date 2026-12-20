@@ -686,10 +686,10 @@ class ContextManager extends ChangeNotifier {
 
   /// Plain text of active history, newest last. The five retained user
   /// recordings are included across compacted gaps, with their full available
-  /// transcripts. [maxChars] limits ordinary turns, never those recordings;
+  /// transcripts. [maxChars] limits ordinary turns ([contextChars]), never those recordings;
   /// the meter therefore reports a genuine over-budget retained context.
   /// A backend replaying original audio can omit those transcripts here.
-  String recentTurns({int maxChars = 4000, bool includeRetainedAudio = true}) {
+  String recentTurns({int maxChars = kRecentTextChars, bool includeRetainedAudio = true}) {
     final c = _conv;
     if (c == null) return '';
     final audioIds = retainedUserAudioMessages(c.messages).map((m) => m.id).toSet();
@@ -699,7 +699,7 @@ class ContextManager extends ChangeNotifier {
       for (final m in c.messages) {
         if (!audioIds.contains(m.id)) continue;
         final line = renderForContext(m);
-        if (line != null) remaining -= line.length + 1;
+        if (line != null) remaining -= contextChars(line) + 1;
       }
     }
     for (final m in c.messages.reversed) {
@@ -709,12 +709,27 @@ class ContextManager extends ChangeNotifier {
       final line = renderForContext(m);
       if (line == null) continue;
       if (!retained) {
-        if (line.length + 1 > remaining) continue;
-        remaining -= line.length + 1;
+        final size = contextChars(line) + 1;
+        if (size > remaining) continue;
+        remaining -= size;
       }
       lines.add(line);
     }
     return lines.reversed.join('\n');
+  }
+
+  /// Length of [s] in characters of English text with as many tokens: a
+  /// Chinese or Japanese character is about a token, a Cyrillic one half.
+  static int contextChars(String s) {
+    var n = 0;
+    for (final c in s.codeUnits) {
+      n += c < 0x80
+          ? 1
+          : c < 0x2E80
+          ? 2
+          : 4;
+    }
+    return n;
   }
 
   static String renderTime(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';

@@ -11,7 +11,7 @@ import '../audio/wav.dart';
 import '../auth/auth.dart';
 import '../context/audio_retention.dart';
 import '../context/context_manager.dart';
-import '../context/image_tiers.dart' show kAssistNotePrefix, kRawRecentTurns;
+import '../context/image_tiers.dart' show kAssistNotePrefix, kRawRecentTurns, kRecentTextChars;
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../util/image_mime.dart';
@@ -1288,7 +1288,7 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
 
   /// Text rendering of the current server conversation, used to restore
   /// context after a reconnect.
-  String? _restoreContext({int fromIndex = 0, int maxChars = 8000}) {
+  String? _restoreContext({int fromIndex = 0, int maxChars = kRecentTextChars}) {
     final protected = _retainedAudioItemIds();
     final replayingAudio = _retainedAudioSnapshot().isNotEmpty;
     final lines = <(String, bool)>[];

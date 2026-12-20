@@ -15,6 +15,7 @@ import '../net/early_connection.dart';
 import '../net/realtime_socket.dart';
 import '../notes/pinned_note.dart';
 import '../pipeline/vad.dart';
+import '../prompts.dart' show kRecentConversationNote;
 import '../responses/reasoning.dart';
 import '../../tools/pointer_tools.dart' show withImageWidth;
 import '../settings/settings.dart' show kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
@@ -211,6 +212,7 @@ class LiveWebRtcBackend extends VoiceBackend
     this.delegationFastModel = 'gpt-6-luna',
     this.delegationReasoningEffort = 'medium',
     this.delegationReasoningEffortProvider,
+    this.recentConversation,
     this.speechEagerness = 'high',
     this.vadStopMs = 550,
     this.swapQuiet = const Duration(milliseconds: 1500),
@@ -279,6 +281,10 @@ class LiveWebRtcBackend extends VoiceBackend
   /// Thinking for text delegations. Pointer control has its own none effort.
   final String? delegationReasoningEffort;
   final String? Function()? delegationReasoningEffortProvider;
+
+  /// What was said and done since the summary. Without it the text model
+  /// cannot answer "what did I just tell you" or do "that" again.
+  final String Function()? recentConversation;
   final int vadStopMs;
 
   /// Compaction swap ([applySummary]): how long the call must have been idle,
@@ -2147,8 +2153,10 @@ class LiveWebRtcBackend extends VoiceBackend
   void updateScreenMemory(String text) => _screenMemory = text.trim();
 
   String? _delegationNote() {
+    final recent = recentConversation?.call().trim() ?? '';
     final parts = [
       if (_summary != null && _summary!.trim().isNotEmpty) _summary!.trim(),
+      if (recent.isNotEmpty) '$kRecentConversationNote\n$recent',
       if (_screenMemory.isNotEmpty) 'Earlier screens (described):\n$_screenMemory',
       if (_appliedWrittenContext.isNotEmpty && _guardCurrent(_appliedWrittenCurrent)) _appliedWrittenContext,
     ];

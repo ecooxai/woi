@@ -177,6 +177,8 @@ qa_launch_app() {
   local data="$QA_OUT/data-$name"
   rm -rf "$data" && mkdir -p "$data/woi"
   [ -n "$settings" ] && printf '%s\n' "$settings" >"$data/woi/settings.json"
+  # QA_SEED: a made-up conversation to start in, never a real one (its id must be "seed")
+  [ -n "${QA_SEED:-}" ] && mkdir -p "$data/woi/conversations" && cp "$QA_SEED" "$data/woi/conversations/seed.json"
   APP_LOG="$QA_OUT/app-$name.log"
   ln -sf "$QA_BIN" "$QA_OUT/woi-qa"
   # stdbuf: stdout to a file is block-buffered and the tail was lost when the

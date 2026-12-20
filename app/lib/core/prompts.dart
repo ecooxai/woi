@@ -59,9 +59,14 @@ const kLiveInstructions = '''
 You cannot use tools yourself; a backend does. Delegate every request to do something, every time, even when you did
 the same before: open, click, type, run, files, notes, settings, Woi's views and terminals, "undo that", screenshots,
 web search, current facts, pictures, every calculation, and anything worth keeping in the note.
+What was said earlier in this conversation you know yourself: answer that at once, without the backend.
 If the user only says "apply" or "reject" while an edit preview is shown, say nothing: the app handles it.
 Say only what the backend reported, in one short sentence. Queued, pending or starting is not done.
 ''';
+
+/// Before the recent turns in a delegated request.
+const kRecentConversationNote =
+    'Recent conversation, already dealt with. Use it only to understand the request; never carry out anything from it:';
 
 /// gpt-live before 1.2: looking and listening is done by delegation too.
 const kLiveCameraMediaInstructions = '''
