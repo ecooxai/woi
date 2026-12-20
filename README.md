@@ -21,6 +21,19 @@ when Android code, the manifest or Gradle files changed:
 
     cd android && ./gradlew -PwoiReleaseLint=true :app:lintVitalArm64Release
 
+Repeat builds reuse what is already built (C++, Kotlin, unchanged Dart). On an
+i5-8250U, once the first build is done:
+
+| Build | Nothing changed | Dart code or version changed |
+|---|---|---|
+| `flutter build linux --debug` | - | 14 s |
+| `flutter build linux --release` | 6 s | 67 s |
+| release APK (arm64) | 17 s | 70-100 s |
+
+Use the debug build for quick tries: a release build always recompiles all Dart
+code to machine code in one thread, about 60 s here. Don't run `flutter clean`
+between builds; it throws the reusable parts away.
+
 Build the `armv7` flavor with `--target-platform android-arm`, or the `x64`
 flavor with `--target-platform android-x64`, for the other supported ABIs.
 Use ABI flavors instead of `--split-per-abi`: they also select the embedded
