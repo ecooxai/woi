@@ -28,7 +28,7 @@ i5-8250U, once the first build is done:
 |---|---|---|
 | `flutter build linux --debug` | - | 14 s |
 | `flutter build linux --release` | 6 s | 67 s |
-| release APK (arm64) | 17 s | 70-100 s |
+| release APK (arm64) | 11 s | 70-100 s |
 
 Use the debug build for quick tries: a release build always recompiles all Dart
 code to machine code in one thread, about 60 s here. Don't run `flutter clean`
