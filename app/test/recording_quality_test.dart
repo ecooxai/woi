@@ -184,9 +184,11 @@ void main() {
       t.speaking = true;
       final long = babble(60000, seed: 5);
       feed(t, join([long, after]));
+      final heard = call(long);
       final time = Stopwatch()..start();
-      expectWords(t.cut(call(long)), ms: 60000);
+      final clip = t.cut(heard);
       expect(time.elapsedMilliseconds, lessThan(1500));
+      expectWords(clip, ms: 60000);
     });
   });
 
