@@ -37,7 +37,9 @@ Built source revision of the APK and the Linux app: 2b648b3.
 - Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
 - Recent text beyond 20000 characters is still left out; compaction normally starts earlier.
 - Each request to the text model now carries up to about 5000 more tokens.
-- No real compaction with the 0.22.14 change has been observed yet.
+- Compaction seen live once with 0.22.15 (70000 characters of made-up conversation, ChatGPT login, speaking meanwhile):
+  one summary, one switch to a new call, no repeat. The fact from the first turn was in the summary and five of five
+  answers were right. Not seen live: a kept recording released during a compaction (unit tests only).
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
   `qa/live_command_latency.sh` or with `qa/private_pw.sh`.
 - No known failing tests: a failure in the full suite is new. No GitHub release.
