@@ -1,10 +1,11 @@
 # Woi — voice-first AI assistant (Linux first)
 
 Stack: Flutter (Dart), Linux and Android. Audio models use gpt-live or realtime;
-connect with Codex login or an OpenAI API key. In this app, gpt-live uses Codex login,
-except for GPT-Live 1.2 on a Linux X11 desktop with a saved API key: that session is
-billed to the key, sees the screen as live video (720p, 8 fps, up to 500 kbit/s), answers
-sooner and speaks with the Direct voice. Settings can turn this off.
+connect with Codex login or an OpenAI API key. Both open GPT-Live 1.2 and newer; older
+gpt-live versions need the Codex login. With the Codex login and a saved API key, GPT-Live
+1.2 on a Linux X11 desktop also uses the key. Sessions on the key are billed to it, answer
+sooner, speak with the Direct voice and, on X11, see the screen as live video (720p, 8 fps,
+up to 500 kbit/s). Settings can turn the video off.
 See docs/PLAN.md.
 
 ## Build

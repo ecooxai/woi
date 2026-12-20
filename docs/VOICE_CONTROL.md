@@ -107,7 +107,7 @@ All via `app_control set_setting key=... value=...`.
 | AI edit apply delay | `edit_apply_delay` | ✓ |
 | Echo cancellation | `echo_cancellation` | ✓ |
 | Usage guard percent | `usage_guard` | ✓ |
-| Backend (gpt-live / Direct / API key) | `backend` (reconnects after the reply) | **added** |
+| Backend (gpt-live / Direct / API key) | `backend` `gpt_live` / `gpt_live_api_key` / `direct` / `api_key` (reconnects after the reply) | **added** |
 | Fallback to Direct at the usage limit | `fallback_to_direct` | **added** |
 | Compression model | `compression_model` | **added** |
 | Delegate model | `delegate_model` | **added** |

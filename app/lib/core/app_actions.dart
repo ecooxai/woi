@@ -382,6 +382,9 @@ class AppActions {
         final live = {...c.models.live, ...kVoiceModels}.where((x) => x == norm).firstOrNull;
         final rt = {...c.models.realtime, ...kRealtimeModels}.where((x) => x == norm).firstOrNull;
         if (live != null) {
+          if (s.backendMode == BackendMode.apiKeyLive && !liveModelSeesVideo(live)) {
+            throw AppActionError('$live needs the Codex login; with an API key use gpt-live-1.2 or newer');
+          }
           next = s.copyWith(voiceModel: live);
         } else if (rt != null) {
           next = s.copyWith(realtimeModel: rt);
@@ -510,13 +513,17 @@ class AppActions {
         next = s.copyWith(fallbackToDirectOnLimit: on);
         done = 'Direct realtime fallback at the usage limit ${on ? 'on' : 'off'}';
       case 'backend' || 'backend_mode' || 'connection':
+        final key = lv.contains('api') || lv.contains('key');
         final b = lv.contains('live')
-            ? BackendMode.gptLive
+            ? (key ? BackendMode.apiKeyLive : BackendMode.gptLive)
             : lv.contains('direct') || lv.contains('realtime')
             ? BackendMode.direct
-            : lv.contains('api') || lv.contains('key')
+            : key
             ? BackendMode.apiKey
-            : throw AppActionError('backend must be gpt_live, direct or api_key');
+            : throw AppActionError('backend must be gpt_live, gpt_live_api_key, direct or api_key');
+        if (b == BackendMode.apiKeyLive && !liveModelSeesVideo(s.voiceModel)) {
+          throw AppActionError('${s.voiceModel} needs the Codex login; set voice_model to gpt-live-1.2 first');
+        }
         next = s.copyWith(backendMode: b);
         done = 'backend ${b.label}';
       case 'compression_model' || 'compaction_model' || 'delegate_model' || 'delegation_model':

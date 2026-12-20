@@ -41,6 +41,7 @@ String backendShortName(BackendMode m) => switch (m) {
   BackendMode.gptLive => 'gpt-live · WebRTC',
   BackendMode.direct => 'Realtime · WebSocket',
   BackendMode.apiKey => 'Realtime · API key',
+  BackendMode.apiKeyLive => 'gpt-live · API key',
 };
 
 /// A status dot plus the model (connected) or the state, a details
@@ -163,7 +164,10 @@ class _RetryButton extends StatelessWidget {
               children: [
                 Icon(Icons.refresh_rounded, size: 14, color: color),
                 const SizedBox(width: 3),
-                Text('Retry', style: body(12, weight: FontWeight.w600, color: color)),
+                Text(
+                  'Retry',
+                  style: body(12, weight: FontWeight.w600, color: color),
+                ),
               ],
             ),
           ),

@@ -17,7 +17,7 @@ void registerGptLive() {
         options: LiveRtcOptions(
           echoCancellation: ctx.settings.echoCancellation,
           androidAudioRoute: ctx.settings.androidAudioRoute.name,
-          screenVideo: byKey,
+          screenVideo: ctx.settings.liveSeesScreenVideo,
         ),
         captureDeviceProvider: ctx.settings.echoCancellation && ctx.audio is ExternalEchoCapture
             ? (ctx.audio! as ExternalEchoCapture).acquireEchoCapture

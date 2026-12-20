@@ -40,13 +40,24 @@ enum AndroidAudioRoute {
 enum BackendMode {
   gptLive('gpt-live (WebRTC)'),
   direct('Direct realtime (gpt-realtime-2.1)'),
-  apiKey('OpenAI API key');
+  apiKey('OpenAI API key'),
+  apiKeyLive('gpt-live (OpenAI API key)');
 
   const BackendMode(this.label);
   final String label;
 
   /// Credentials this mode authenticates with.
-  AuthMode get authMode => this == BackendMode.apiKey ? AuthMode.apiKey : AuthMode.codex;
+  AuthMode get authMode => this == apiKey || this == apiKeyLive ? AuthMode.apiKey : AuthMode.codex;
+
+  /// GPT-Live over WebRTC, with either login.
+  bool get isLive => this == gptLive || this == apiKeyLive;
+
+  static BackendMode of(AuthMode auth, AudioModelFamily family) => switch ((auth, family)) {
+    (AuthMode.codex, AudioModelFamily.live) => gptLive,
+    (AuthMode.codex, AudioModelFamily.realtime) => direct,
+    (AuthMode.apiKey, AudioModelFamily.live) => apiKeyLive,
+    (AuthMode.apiKey, AudioModelFamily.realtime) => apiKey,
+  };
 }
 
 /// Audio model family, separate from which credentials authenticate it.
@@ -234,7 +245,7 @@ class AppSettings {
   final bool useLunaPointer;
 
   /// The selected voice model sees the screen and gives click coordinates.
-  bool get liveModelClicks => backendMode == BackendMode.gptLive && liveModelSeesVideo(voiceModel);
+  bool get liveModelClicks => backendMode.isLive && liveModelSeesVideo(voiceModel);
 
   /// [useLunaPointer] as it applies now; the saved choice returns with
   /// another voice model.
@@ -246,11 +257,18 @@ class AppSettings {
   /// does not pass video on, so this opens the session with the saved API key.
   final bool liveScreenVideo;
 
-  /// GPT-Live sessions are opened with, and billed to, the saved API key.
-  bool get liveUsesApiKey =>
-      screenVideoSupported && liveModelClicks && liveScreenVideo && autoScreenshot && apiKey.trim().isNotEmpty;
+  /// An API key is there for live sessions: chosen as the login (the saved one
+  /// or OPENAI_API_KEY), or saved next to the ChatGPT login.
+  bool get hasLiveKey => authMode == AuthMode.apiKey || apiKey.trim().isNotEmpty;
 
-  bool get _usesLiveVoice => backendMode == BackendMode.gptLive && !liveUsesApiKey;
+  /// GPT-Live gets the screen as video.
+  bool get liveSeesScreenVideo =>
+      screenVideoSupported && liveModelClicks && liveScreenVideo && autoScreenshot && hasLiveKey;
+
+  /// GPT-Live sessions are opened with, and billed to, the API key.
+  bool get liveUsesApiKey => backendMode == BackendMode.apiKeyLive || liveSeesScreenVideo;
+
+  bool get _usesLiveVoice => backendMode.isLive && !liveUsesApiKey;
 
   /// Screenshots sent to the model: fraction of the screen's physical
   /// pixels (0.25-1, never upscaled) and JPEG quality (50-100).
@@ -363,23 +381,26 @@ class AppSettings {
   /// The selected audio model, retaining each family's saved choice.
   String get audioModel => audioModelFamily == AudioModelFamily.live ? voiceModel : realtimeModel;
 
-  AudioModelFamily get audioModelFamily =>
-      backendMode == BackendMode.gptLive ? AudioModelFamily.live : AudioModelFamily.realtime;
+  AudioModelFamily get audioModelFamily => backendMode.isLive ? AudioModelFamily.live : AudioModelFamily.realtime;
 
-  /// Changing login never overwrites saved models or voices. API auth uses
-  /// realtime; returning from API to Codex preserves that active family.
+  /// Changing login never overwrites saved models or voices, and keeps the
+  /// active family. Only a live model that a key cannot open gives way to
+  /// realtime.
   AppSettings withAuthMode(AuthMode mode) {
     if (mode == authMode) return this;
-    return copyWith(backendMode: mode == AuthMode.apiKey ? BackendMode.apiKey : BackendMode.direct);
+    final keep = mode == AuthMode.codex || liveModelSeesVideo(voiceModel);
+    return copyWith(backendMode: BackendMode.of(mode, keep ? audioModelFamily : AudioModelFamily.realtime));
   }
 
-  /// A reason to disable a model family in the UI, or null if selectable.
+  /// A reason to disable [model] of [family] in the UI, or null if selectable.
   /// Build availability is supplied by the caller instead of depending on a
   /// registered transport from this settings/persistence layer.
-  String? audioModelUnavailableReason(AudioModelFamily family, {bool liveAvailable = true}) {
+  String? audioModelUnavailableReason(AudioModelFamily family, String model, {bool liveAvailable = true}) {
     if (family != AudioModelFamily.live) return null;
-    if (authMode == AuthMode.apiKey) return 'API uses realtime audio models. gpt-live requires Codex login.';
     if (!liveAvailable) return 'gpt-live is not available in this build.';
+    if (authMode == AuthMode.apiKey && !liveModelSeesVideo(model)) {
+      return 'Needs the Codex login. With an API key, use gpt-live-1.2 or newer.';
+    }
     return null;
   }
 
@@ -388,7 +409,7 @@ class AppSettings {
   AppSettings withAudioModel(String model, {required AudioModelFamily family, bool liveAvailable = true}) {
     final selected = model.trim();
     if (selected.isEmpty) throw ArgumentError.value(model, 'model', 'Choose a nonempty audio model.');
-    final unavailable = audioModelUnavailableReason(family, liveAvailable: liveAvailable);
+    final unavailable = audioModelUnavailableReason(family, selected, liveAvailable: liveAvailable);
     if (unavailable != null) throw ArgumentError.value(model, 'model', unavailable);
     if (family == AudioModelFamily.live && kRealtimeModels.contains(selected)) {
       throw ArgumentError.value(model, 'model', 'This model belongs to the realtime audio family.');
@@ -396,12 +417,10 @@ class AppSettings {
     if (family == AudioModelFamily.realtime && kVoiceModels.contains(selected)) {
       throw ArgumentError.value(model, 'model', 'This model belongs to the gpt-live audio family.');
     }
+    final mode = BackendMode.of(authMode, family);
     return family == AudioModelFamily.live
-        ? copyWith(backendMode: BackendMode.gptLive, voiceModel: selected)
-        : copyWith(
-            backendMode: authMode == AuthMode.apiKey ? BackendMode.apiKey : BackendMode.direct,
-            realtimeModel: selected,
-          );
+        ? copyWith(backendMode: mode, voiceModel: selected)
+        : copyWith(backendMode: mode, realtimeModel: selected);
   }
 
   /// A voice choice changes only the current family's voice. It cannot switch
@@ -522,11 +541,12 @@ class AppSettings {
       o.realtimeModel != realtimeModel ||
       o.voice != voice ||
       o.liveVoice != liveVoice ||
-      (backendMode == BackendMode.gptLive
+      (backendMode.isLive
           ? liveModelSeesVideo(voiceModel) &&
                 (o.liveEagerness != liveEagerness ||
                     o.delegateModel != delegateModel ||
                     o.liveUsesApiKey != liveUsesApiKey ||
+                    o.liveSeesScreenVideo != liveSeesScreenVideo ||
                     (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
 

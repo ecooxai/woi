@@ -443,8 +443,7 @@ class AppController extends ChangeNotifier {
 
   /// Voice model of the running session.
   String get activeVoiceModel =>
-      _selection?.model ??
-      (_settings.backendMode == BackendMode.gptLive ? _settings.voiceModel : _settings.realtimeModel);
+      _selection?.model ?? (_settings.backendMode.isLive ? _settings.voiceModel : _settings.realtimeModel);
 
   /// Credentials for the selected mode; refreshes the Codex token when close
   /// to expiry and persists it back to auth.json.
@@ -794,7 +793,7 @@ class AppController extends ChangeNotifier {
     codexAuth = await CodexAuthInfo.load(path: authManager.path);
     _needsLogin = false;
     await _afterLogin(
-      _settings.backendMode == BackendMode.apiKey ? _settings.copyWith(backendMode: BackendMode.gptLive) : _settings,
+      _settings.authMode == AuthMode.apiKey ? _settings.copyWith(backendMode: BackendMode.gptLive) : _settings,
     );
   }
 
@@ -861,13 +860,13 @@ class AppController extends ChangeNotifier {
 
   /// Instructions used by the next live session, without loading credentials.
   String get contextInstructions => [
-    if (activeBackendMode == BackendMode.gptLive && liveModelSeesVideo(activeVoiceModel)) kLiveFastInstructions,
+    if (activeBackendMode.isLive && liveModelSeesVideo(activeVoiceModel)) kLiveFastInstructions,
     kAssistantInstructions,
     if (_settings.lunaPointerActive)
       'Use control_pointer for every requested click or pointer movement. Pass the action and a clear '
           'self-contained target request. Its dedicated gpt-6-luna agent gets a fresh screenshot. '
           'Never perform pointer control with shell commands or another general agent. Stop means cancel.',
-    if (activeBackendMode == BackendMode.gptLive) kLiveInstructions,
+    if (activeBackendMode.isLive) kLiveInstructions,
     if (_settings.webSearchEnabled)
       'For web searches, current facts, news or information that may have changed, call web_search. '
           'Use the returned sources and preserve their URLs in written answers. Never claim a web lookup '
@@ -878,7 +877,7 @@ class AppController extends ChangeNotifier {
         'with action edit and its source_message_id (or omit that ID to edit the latest artwork). '
         'Omit size to use Settings. Never claim a queued image has finished, and never repeat the call for one request.',
     kCameraMediaInstructions,
-    if (activeBackendMode == BackendMode.gptLive)
+    if (activeBackendMode.isLive)
       liveModelSeesVideo(activeVoiceModel) ? kLiveVideoInstructions : kLiveCameraMediaInstructions,
     environmentNote(),
   ].join('\n');
@@ -892,7 +891,7 @@ class AppController extends ChangeNotifier {
     }
     return SessionConfig(
       model: activeVoiceModel,
-      voice: activeBackendMode == BackendMode.gptLive ? _settings.liveVoice : _settings.voice,
+      voice: activeBackendMode.isLive ? _settings.liveVoice : _settings.voice,
       instructions: contextInstructions,
       tools: tools.specs,
       credentials: creds,
@@ -1318,7 +1317,7 @@ class AppController extends ChangeNotifier {
   /// Typed "what's in this image": the media goes out with the turn.
   Future<String?>? _beforeTypedTurn(String text) {
     // gpt-live: the delegation runs inspect_media itself before answering.
-    if (activeBackendMode == BackendMode.gptLive || !isMediaQuestion(text)) return null;
+    if (activeBackendMode.isLive || !isMediaQuestion(text)) return null;
     return () async {
       final s = await refreshOpenMedia();
       if (s == null) return null;

@@ -1013,8 +1013,20 @@ void main() {
       expect(find.byKey(const ValueKey('setting-api-key')), findsOneWidget);
       final live = find.byKey(const ValueKey('radio-audio-model-gpt-live-1.2'));
       await _showInSettings(t, live);
-      expect(t.widget<InkWell>(live).onTap, isNull);
-      expect(find.text('API uses realtime audio models. gpt-live requires Codex login.'), findsWidgets);
+      expect(t.widget<InkWell>(live).onTap, isNotNull);
+      await _tapInSettings(t, live);
+      expect(env.c.settings.backendMode, BackendMode.apiKeyLive);
+      expect((env.c.settings.voiceModel, env.c.settings.realtimeModel), ('gpt-live-1.2', 'custom-realtime-id'));
+      expect((env.c.settings.voice, env.c.settings.liveVoice), ('echo', 'maple'));
+      expect(find.byKey(const ValueKey('setting-api-key')), findsOneWidget);
+      final newer = find.byKey(const ValueKey('select-audio-model'));
+      await _showInSettings(t, newer);
+      for (final item in t.widget<DropdownButton<(AudioModelFamily, String)>>(newer).items!) {
+        final (family, id) = item.value!;
+        expect(item.enabled, family == AudioModelFamily.realtime || liveModelSeesVideo(id), reason: id);
+      }
+      await env.c.updateSettings(env.c.settings.copyWith(backendMode: BackendMode.apiKey));
+      await _settle(t);
 
       await _tapInSettings(t, find.byKey(const ValueKey('radio-backend-codex')));
       expect(env.c.settings.backendMode, BackendMode.direct);
