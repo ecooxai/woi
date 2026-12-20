@@ -12,6 +12,7 @@ class BackendContext {
     required this.credentials,
     this.audio,
     this.textReasoningEffort,
+    this.recentConversation,
     this.delegationObserver,
   });
 
@@ -22,6 +23,9 @@ class BackendContext {
 
   /// Read at each text task so editing thinking does not restart voice.
   final String Function()? textReasoningEffort;
+
+  /// The turns that are not in the summary yet, as text, read at each text task.
+  final String Function()? recentConversation;
 
   /// Fresh credentials for the mode's auth (Codex token refreshed when
   /// close to expiry, or the API key). Call on every (re)connect.

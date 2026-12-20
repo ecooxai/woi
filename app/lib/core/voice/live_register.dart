@@ -36,6 +36,7 @@ void registerGptLive() {
       delegationObserver: ctx.delegationObserver,
       delegationReasoningEffort: ctx.settings.textReasoningEffort,
       delegationReasoningEffortProvider: ctx.textReasoningEffort,
+      recentConversation: ctx.recentConversation,
     );
   });
 }

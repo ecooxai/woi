@@ -390,6 +390,7 @@ class AppController extends ChangeNotifier {
           delegationObserver: _plannerAgents,
           settings: _settings.copyWith(backendMode: BackendMode.direct),
           textReasoningEffort: () => _settings.textReasoningEffort,
+          recentConversation: () => contextManager.recentTurns(),
           credentials: credentials,
           audio: platform.audio,
         ),
@@ -408,6 +409,7 @@ class AppController extends ChangeNotifier {
           credentials: credentials,
           audio: platform.audio,
           textReasoningEffort: () => _settings.textReasoningEffort,
+          recentConversation: () => contextManager.recentTurns(),
         ),
       );
       _selection = sel;

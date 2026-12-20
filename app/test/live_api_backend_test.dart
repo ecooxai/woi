@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/auth/auth.dart';
+import 'package:woi/core/prompts.dart' show kRecentConversationNote;
 import 'package:woi/core/voice/context_sync.dart';
 import 'package:woi/core/voice/live_webrtc_backend.dart';
 import 'package:woi/core/voice/voice_backend.dart';
@@ -28,6 +29,7 @@ class _Rig {
     this.key,
     this.keyLogin = false,
     this.textModel = true,
+    String Function()? recent,
     bool captures = true,
     bool toChat = false,
     Duration look = const Duration(milliseconds: 20),
@@ -45,6 +47,7 @@ class _Rig {
           : () async => Credentials(mode: AuthMode.apiKey, bearerToken: key!),
       sessionModel: 'gpt-6-sol',
       textModel: textModel,
+      recentConversation: recent,
       sideband: server.connect,
       createCall: server.createCall,
       delegationModelFactory: (_) => planner,
@@ -152,6 +155,18 @@ class _Rig {
 }
 
 void main() {
+  test("1.2's own model gets the recent conversation", () async {
+    final rig = _Rig(recent: () => 'User: there are seventeen apples in the box');
+    await rig.connect();
+    final session = rig.server.calls.single.$3['session']! as Map;
+    final responses = (session['delegation'] as Map)['responses'] as Map;
+    expect(
+      responses['instructions'],
+      contains('$kRecentConversationNote\nUser: there are seventeen apples in the box'),
+    );
+    await rig.dispose();
+  });
+
   test('1.2 opens a live/sessions call whose own model gets the app tools', () async {
     final rig = _Rig();
     await rig.connect();

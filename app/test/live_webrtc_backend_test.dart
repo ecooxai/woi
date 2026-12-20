@@ -10,6 +10,7 @@ import 'package:woi/core/context/context_manager.dart';
 import 'package:woi/core/delegate/delegate_backend.dart';
 import 'package:woi/core/models/message.dart';
 import 'package:woi/core/pipeline/turn_pipeline.dart';
+import 'package:woi/core/prompts.dart' show kRecentConversationNote;
 import 'package:woi/core/settings/settings.dart';
 import 'package:woi/core/storage/history_store.dart';
 import 'package:woi/core/voice/context_sync.dart';
@@ -45,6 +46,7 @@ class _Rig {
     List<DelegationModelTurn> turns = const [],
     Duration latency = Duration.zero,
     FakeLiveTransport? firstTransport,
+    String Function()? recent,
   }) : model = FakeDelegationModel(List.of(turns), latency: latency),
        rtcs = [firstTransport ?? FakeLiveTransport()] {
     backend = LiveWebRtcBackend(
@@ -55,6 +57,7 @@ class _Rig {
       sideband: server.connect,
       createCall: server.createCall,
       delegationModelFactory: (_) => model,
+      recentConversation: recent,
       swapQuiet: const Duration(milliseconds: 60),
       swapPoll: const Duration(milliseconds: 10),
     );
@@ -1422,6 +1425,20 @@ void main() {
       final input = jsonEncode(r.model.requests.last.input);
       expect(input, contains('Conversation memory'));
       expect(input, contains('Facts: user is Alice.'));
+      await r.dispose();
+    });
+
+    test('the text model gets the recent conversation, as it is at the request', () async {
+      var recent = 'User: there are seventeen apples in the box';
+      final r = _Rig(turns: [const DelegationModelTurn(text: 'Seventeen.', calls: [])], recent: () => recent);
+      await r.connect();
+      recent += '\nAssistant: noted';
+      r.ws.inputWords('how many apples', 300);
+      r.ws.delegation('d1', 'how many apples are there');
+      await _tick(20);
+      final input = jsonEncode(r.model.requests.last.input);
+      expect(input, contains(kRecentConversationNote));
+      expect(input, contains(r'seventeen apples in the box\nAssistant: noted'));
       await r.dispose();
     });
 
