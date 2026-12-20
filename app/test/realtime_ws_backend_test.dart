@@ -685,6 +685,48 @@ void main() {
       await r.dispose();
     });
 
+    SessionConfig withContext({({String? summary, String? recent}) Function()? current}) => SessionConfig(
+      model: _cfg.model,
+      voice: _cfg.voice,
+      instructions: _cfg.instructions,
+      priorContext: 'Facts: old.',
+      recentContext: 'User: the box is blue\nAssistant: noted',
+      currentContext: current,
+    );
+
+    test('keeps the conversation from before the session, also the second time', () async {
+      final r = _Rig();
+      await r.connect(withContext());
+      r.userTurn('u1', 'my name is Alice');
+      await _pump();
+      for (var n = 2; n <= 3; n++) {
+        await r.ws.drop();
+        await waitUntil(() => r.server.sockets.length == n && r.backend.isReady);
+        await _pump();
+        final restored = jsonEncode(r.ws.ofType('conversation.item.create').single);
+        expect(restored, contains('Facts: old.'));
+        expect('the box is blue'.allMatches(restored), hasLength(1));
+        expect('my name is Alice'.allMatches(restored), hasLength(1));
+      }
+      await r.dispose();
+    });
+
+    test('takes the conversation as it is now when the app provides it', () async {
+      final r = _Rig();
+      await r.connect(withContext(current: () => (summary: 'Facts: new.', recent: 'User: the box is red')));
+      r.userTurn('u1', 'the box is red');
+      await _pump();
+      await r.ws.drop();
+      await waitUntil(() => r.server.sockets.length == 2 && r.backend.isReady);
+      await _pump();
+      final restored = jsonEncode(r.ws.ofType('conversation.item.create').single);
+      expect(restored, contains('Facts: new.'));
+      expect(restored, isNot(contains('Facts: old.')));
+      expect('the box is red'.allMatches(restored), hasLength(1));
+      expect(r.backend.appliedSummary, 'Facts: new.');
+      await r.dispose();
+    });
+
     test('idle (panel closed): a dropped socket is not reconnected; one fatal idle_closed error', () async {
       final r = _Rig();
       await r.connect();
@@ -891,6 +933,32 @@ void main() {
       expect(res.method, ContextApplyMethod.deletedItems);
       expect(r.ws.ofType('conversation.item.delete').map((e) => e['item_id']), ['u1', 'a1']);
       expect(r.backend.serverItemIds.skip(1), ['u2', 'a2', 'u3', 'a3', 'u4', 'a4']);
+      await r.dispose();
+    });
+
+    test('keeps what was said before the session and is not in the summary', () async {
+      final r = _Rig();
+      await r.connect(
+        SessionConfig(
+          model: _cfg.model,
+          voice: _cfg.voice,
+          instructions: _cfg.instructions,
+          recentContext: 'User: old question\nAssistant: old answer\nUser: the box is blue\nAssistant: noted',
+        ),
+      );
+      final first = r.backend.serverItemIds.single;
+      final res = await r.backend.applySummary('S', recentTurns: 'User: the box is blue\nAssistant: noted');
+      expect(res.method, ContextApplyMethod.deletedItems);
+      expect(r.ws.ofType('conversation.item.delete').single['item_id'], first);
+      final item = jsonEncode(r.ws.ofType('conversation.item.create').last);
+      expect(item, contains('the box is blue'));
+      expect(item, isNot(contains('old question')), reason: 'the summary has it');
+      // The next summary covers the rest.
+      await r.backend.applySummary('S2', recentTurns: '');
+      final next = jsonEncode(r.ws.ofType('conversation.item.create').last);
+      expect(next, contains('S2'));
+      expect(next, isNot(contains('the box is blue')));
+      expect(r.backend.serverItemIds, hasLength(1));
       await r.dispose();
     });
 

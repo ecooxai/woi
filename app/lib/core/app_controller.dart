@@ -841,6 +841,12 @@ class AppController extends ChangeNotifier {
     } on AuthException catch (e) {
       pipeline.notice(e.message);
     }
+    final mode = activeBackendMode;
+    String recent() => contextManager.recentTurns(
+      // The context manager learns the new mode only once it is connected.
+      maxChars: mode.isLive ? kLiveRecentTextChars : kRecentTextChars,
+      includeRetainedAudio: mode != BackendMode.direct,
+    );
     return SessionConfig(
       model: activeVoiceModel,
       voice: activeBackendMode.isLive ? _settings.liveVoice : _settings.voice,
@@ -848,11 +854,8 @@ class AppController extends ChangeNotifier {
       tools: contextTools,
       credentials: creds,
       priorContext: c.summary,
-      recentContext: contextManager.recentTurns(
-        // The context manager learns the new mode only once it is connected.
-        maxChars: activeBackendMode.isLive ? kLiveRecentTextChars : kRecentTextChars,
-        includeRetainedAudio: activeBackendMode != BackendMode.direct,
-      ),
+      recentContext: recent(),
+      currentContext: () => (summary: c.summary, recent: recent()),
       retainedUserAudio: () => retainedUserAudioSnapshot(c),
       environment: environmentNote(),
       phone: platform.isMobile,
