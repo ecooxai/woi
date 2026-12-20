@@ -16,6 +16,7 @@
 # THRESHOLD=  context size in tokens at which a compaction starts (10000)
 # KBPS=1000   the most the screen video may use
 # CARD=1      show a card with a changing number; prints what was shown/clicked
+# CARD_TEXT=20  height of the card's labels in pixels
 # QA_SEED=file.json  start in this made-up conversation (qa/seed_conversation.py)
 # CLICK_WAV="a.wav b.wav"  the spoken commands, ASK_WAV= the question
 # Variants can run side by side with their own QA_DISPLAY and QA_OUT.

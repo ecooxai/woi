@@ -113,7 +113,8 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
     final sender = _screenSender;
     if (sender == null) return;
     try {
-      final parameters = sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
+      // Only the change: the values read back from the sender are refused.
+      final parameters = RTCRtpParameters(degradationPreference: RTCDegradationPreference.MAINTAIN_RESOLUTION);
       if (!await sender.setParameters(parameters)) debugPrint('webrtc screen video: size preference refused');
     } catch (error) {
       debugPrint('webrtc screen video: $error');
