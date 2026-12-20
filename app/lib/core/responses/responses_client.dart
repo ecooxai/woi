@@ -205,7 +205,11 @@ class ResponsesClient {
   /// A standalone live web lookup. Only the requested query is sent; unrelated
   /// chat, screen and note context are not needed by the hosted search tool.
   /// Codex login uses the same native web_search tool as Codex's live mode.
-  Future<ResponsesResult> searchWeb({required String model, required String query}) => _create(
+  Future<ResponsesResult> searchWeb({
+    required String model,
+    required String query,
+    Map<String, Object?>? reasoning,
+  }) => _create(
     model: model,
     input: [
       userMessage([inputText(query)]),
@@ -220,20 +224,23 @@ class ResponsesClient {
     ],
     toolChoice: 'required',
     include: const ['web_search_call.action.sources'],
+    reasoning: reasoning,
   );
 
-  /// Dedicated pointer model: minimal reasoning and only the supplied pointer
-  /// function. Keep this separate from create so ordinary chat stays unchanged.
+  /// One pointer action: only the supplied pointer function, and it must be
+  /// called. Keep this separate from create so ordinary chat stays unchanged.
   Future<ResponsesResult> pointerAction({
+    required String model,
+    Map<String, Object?>? reasoning,
     required List<Map<String, Object?>> input,
     required String instructions,
     required List<Map<String, Object?>> tools,
   }) => _create(
-    model: 'gpt-6-luna',
+    model: model,
     input: input,
     instructions: instructions,
     tools: tools,
-    reasoning: const {'effort': 'none'},
+    reasoning: reasoning,
     toolChoice: 'required',
   );
 
@@ -378,7 +385,7 @@ class ResponsesClient {
             onTextDelta?.call(d);
           case 'response.output_item.done':
             final item = (ev['item'] as Map?)?.cast<String, Object?>();
-            if (item != null) _collectHostedSources([item], citations, searches);
+            if (item != null) collectHostedSources([item], citations, searches);
             if (item?['type'] == 'function_call') {
               final id = item!['call_id'] as String? ?? '';
               firstToken ??= sw.elapsed;
@@ -396,7 +403,7 @@ class ResponsesClient {
             final r = (ev['response'] as Map?)?.cast<String, Object?>();
             status = r?['status'] as String? ?? type.split('.').last;
             usage = (r?['usage'] as Map?)?.cast<String, Object?>();
-            _collectHostedSources(r?['output'], citations, searches);
+            collectHostedSources(r?['output'], citations, searches);
             if (type == 'response.failed') {
               final err = (r?['error'] as Map?)?.cast<String, Object?>();
               throw ResponsesException(
@@ -437,7 +444,8 @@ class ResponsesClient {
     );
   }
 
-  static void _collectHostedSources(
+  /// Adds the web searches in [output] and the pages it cites, by address.
+  static void collectHostedSources(
     Object? output,
     Map<String, Map<String, String>> citations,
     Map<String, Map<String, Object?>> searches,

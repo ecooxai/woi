@@ -295,6 +295,7 @@ class BackgroundChatTasks {
             'query': query,
             'sources': result['sources'],
             'model': result['model'],
+            'reasoning': ?result['reasoning'],
             'duration_ms': result['duration_ms'],
           },
         ),

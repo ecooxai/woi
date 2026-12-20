@@ -22,6 +22,7 @@ class AgentPlannerRuns implements DelegationObserver {
       task: 'Voice tool planner: ${report.request}',
       toolName: 'voice_tool_planner',
       model: report.model,
+      reasoning: report.effort,
       callId: report.id,
       conversationId: conversationId?.call() ?? '',
     );

@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../../platform/input_control.dart';
 import '../../platform/screen_capture.dart';
 import '../pipeline/barge_in.dart' show isStopPhrase;
+import '../responses/reasoning.dart';
 import '../responses/responses_client.dart';
 
 class PointerDelegationException implements Exception {
@@ -15,17 +16,19 @@ class PointerDelegationException implements Exception {
 
 /// One fresh image, one explicit pointer action, and no conversation history.
 /// Native input is executed directly after validation, never through the public
-/// tool registry, so Luna's calls cannot recursively delegate to another Luna.
+/// tool registry, so the text model's calls cannot recursively delegate.
 class LunaPointerDelegate {
   LunaPointerDelegate({
     required this.client,
+    required this.model,
+    this.effort,
+    this.userText,
     required this.capture,
     required this.input,
     required this.enabled,
     this.onScreenshot,
   });
 
-  static const model = 'gpt-6-luna';
   static const instructions =
       'You are the dedicated visual pointer controller. Perform ONLY the requested immediate pointer action. '
       'Return exactly ONE pointer function call and NO explanation, acknowledgement, or other text. '
@@ -35,9 +38,19 @@ class LunaPointerDelegate {
       'Do not expand the request, type, press keys, run commands, or perform another action. '
       'Default to a single left click unless the user requests another click type. '
       'Respect the requested mouse button and double-click option when provided. '
+      '"user_said" is the transcript of what the user said; "request" is another model\'s summary of it. '
+      'When they differ about the target, go by user_said, but do only the one action asked for here. '
       'If the target is not visible or cannot be resolved, call the requested function with target_found=false and x=0,y=0; no input will be sent.';
 
   final ResponsesClient client;
+
+  /// The text model chosen in Settings, and its thinking level.
+  final String Function() model;
+  final String? Function()? effort;
+
+  /// The user's own last words. The voice model sometimes hands over a guess
+  /// of a label; the words settle which target was meant.
+  final String? Function()? userText;
   final Future<Screenshot> Function() capture;
   final InputControl input;
   final bool Function() enabled;
@@ -156,7 +169,7 @@ class LunaPointerDelegate {
   // A scoped avoidance clause is not a cancellation when an explicit positive
   // action is present. Require a clause boundary; do not infer a second action
   // from an ambiguous unpunctuated negative such as "don't click and move".
-  // The entire request, including every constraint, still goes to Luna.
+  // The entire request, including every constraint, still goes to the text model.
   static final _positivePointerClause = RegExp(
     r'(?:^|[;,.!?\n]|\bbut\b)\s*'
     r'(?:(?:ok(?:ay)?|hey|woi|please|now)[\s,]+)*'
@@ -206,17 +219,23 @@ class LunaPointerDelegate {
     _check(generation);
     final name = action == 'click' ? 'click_screen' : 'move_pointer';
     final spec = _tool(name, shot);
+    // Read late: the transcript often arrives after the voice model's call.
+    final said = userText?.call()?.trim() ?? '';
     final prompt =
-        'Perform this one action: ${jsonEncode({'action': action, 'request': request, 'details': detail})}.\n'
+        'Perform this one action: ${jsonEncode({'action': action, 'request': request, if (said.isNotEmpty) 'user_said': said, 'details': detail})}.\n'
         'Fresh screenshot: ${shot.width} x ${shot.height} image pixels. '
         'Physical captured area: ${shot.originalWidth} x ${shot.originalHeight} pixels; '
         'screen origin: (${shot.originX}, ${shot.originY}). '
         'Return $name(x,y,...) in IMAGE pixels, not physical coordinates. '
         'A coordinate hint is only a hint; resolve the requested target from this fresh image.';
+    final worker = model();
+    final level = supportedEffort(worker, effort?.call());
     final ResponsesResult response;
     _requestActive = true;
     try {
       response = await client.pointerAction(
+        model: worker,
+        reasoning: textReasoning(worker, level),
         input: [
           userMessage([inputImage(shot.png), inputText(prompt)]),
         ],
@@ -229,13 +248,13 @@ class LunaPointerDelegate {
     _check(generation);
     if (response.status != 'completed' || response.functionCalls.length != 1) {
       throw const PointerDelegationException(
-        'Luna did not return one completed pointer action; no input was sent.',
+        'The text model did not return one completed pointer action; no input was sent.',
       );
     }
     final call = response.functionCalls.single;
     if (call.name != name) {
       throw const PointerDelegationException(
-        'Luna returned a different action; no input was sent.',
+        'The text model returned a different action; no input was sent.',
       );
     }
     final Object? decoded;
@@ -243,7 +262,7 @@ class LunaPointerDelegate {
       decoded = jsonDecode(call.arguments);
     } on FormatException {
       throw const PointerDelegationException(
-        'Luna returned invalid pointer arguments; no input was sent.',
+        'The text model returned invalid pointer arguments; no input was sent.',
       );
     }
     if (decoded is! Map ||
@@ -257,12 +276,12 @@ class LunaPointerDelegate {
           }.contains(k),
         )) {
       throw const PointerDelegationException(
-        'Luna returned unsupported pointer arguments; no input was sent.',
+        'The text model returned unsupported pointer arguments; no input was sent.',
       );
     }
     if (decoded['target_found'] != true) {
       throw const PointerDelegationException(
-        'Luna could not resolve the requested target; no input was sent.',
+        'The text model could not resolve the requested target; no input was sent.',
       );
     }
     final x = _coordinate(decoded['x'], shot.width),
@@ -273,14 +292,14 @@ class LunaPointerDelegate {
         (!{'left', 'right', 'middle'}.contains(buttonName) ||
             doubleClick is! bool)) {
       throw const PointerDelegationException(
-        'Luna returned an invalid click type; no input was sent.',
+        'The text model returned an invalid click type; no input was sent.',
       );
     }
     if (action == 'click' &&
         ((hints['button'] != null && hints['button'] != buttonName) ||
             (hints['double'] != null && hints['double'] != doubleClick))) {
       throw const PointerDelegationException(
-        'Luna changed the requested click type; no input was sent.',
+        'The text model changed the requested click type; no input was sent.',
       );
     }
     final point = shot.toScreen(x, y);
@@ -297,8 +316,8 @@ class LunaPointerDelegate {
     }
     return {
       'ok': true,
-      'model': model,
-      'reasoning': 'none',
+      'model': worker,
+      'reasoning': ?level,
       'action': action,
       'clicked': action == 'click',
       'image_xy': [x, y],
@@ -316,7 +335,7 @@ class LunaPointerDelegate {
         value < 0 ||
         value >= limit) {
       throw const PointerDelegationException(
-        'Luna returned coordinates outside the screenshot; no input was sent.',
+        'The text model returned coordinates outside the screenshot; no input was sent.',
       );
     }
     return value.toInt();

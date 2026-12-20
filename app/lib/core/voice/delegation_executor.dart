@@ -215,6 +215,9 @@ class DelegationReport {
   /// Wall clock when the delegation started (≈ `delegation.created` receipt).
   final DateTime createdAt;
   String model = '';
+
+  /// Thinking level [model] was asked for; null: its default.
+  String? effort;
   int steps = 0;
   bool usedScreenshot = false;
   bool freshCapture = false;
@@ -332,8 +335,7 @@ class DelegationExecutor {
   /// sends Woi to the back.
   final bool speculativeCapture;
 
-  /// Pointer/keyboard requests run with [controlInstructions] and the least
-  /// reasoning, and end silently ([DelegationReport.silentControl]).
+  /// Pointer/keyboard requests run with [controlInstructions] and end silently ([DelegationReport.silentControl]).
   final bool directControl;
 
   /// With [directControl], how long the screen gets to react to pointer and
@@ -390,8 +392,14 @@ class DelegationExecutor {
       'a step failed or the user also asked for an answer; then say just that in one short sentence.';
 
   /// The fixed prompt of the text model behind a live session.
-  static String basePrompt({required bool directControl}) =>
-      directControl ? '$instructions\n$controlInstructions' : instructions;
+  static String basePrompt({required bool directControl, bool pointerAgent = false}) =>
+      directControl ? '$instructions\n${_controlFor(pointerAgent)}' : instructions;
+
+  /// With the separate pointer request on, there is no click_screen.
+  static String _controlFor(bool pointerAgent) =>
+      pointerAgent ? controlInstructions.replaceFirst('click_screen', 'control_pointer') : controlInstructions;
+
+  static bool _hasPointerAgent(List<ToolSpec> tools) => tools.any((t) => t.name == 'control_pointer');
 
   static final _controlRequest = RegExp(
     '^$_actionLeadIn'
@@ -403,17 +411,15 @@ class DelegationExecutor {
   /// [request] asks for pointer or keyboard work that runs without a word.
   bool isControlRequest(String request) => directControl && _controlRequest.hasMatch(request);
 
-  String? _effortFor(String request) {
-    if (isControlRequest(request)) return 'low';
-    return reasoningEffortProvider == null ? reasoningEffort : reasoningEffortProvider!();
-  }
+  /// The level the user chose for the text model.
+  String? get effort => reasoningEffortProvider == null ? reasoningEffort : reasoningEffortProvider!();
 
   String _instructionsFor(bool writtenImageAnswer) {
     final base = writtenImageAnswer
         ? '${instructions.replaceFirst(_complexWorkInstructions, _writtenImageInstructions)}\n'
               'For an image description or analysis, the requested complete final answer takes precedence over '
               'the ordinary one-sentence voice brevity rule.'
-        : basePrompt(directControl: directControl);
+        : basePrompt(directControl: directControl, pointerAgent: _hasPointerAgent(tools));
     final env = environment?.call()?.trim();
     return env == null || env.isEmpty ? base : '$base\n$env';
   }
@@ -803,6 +809,7 @@ class DelegationExecutor {
     final sw = Stopwatch()..start();
     final report = DelegationReport(id: id ?? 'reference_${++_seq}', request: request)
       ..model = fastModel
+      ..effort = supportedEffort(fastModel, effort)
       ..steps = 1
       .._cancellationEpoch = _cancellationEpoch;
     final cancelled = _cancelled.future;
@@ -861,6 +868,7 @@ class DelegationExecutor {
     final sw = Stopwatch()..start();
     final report = DelegationReport(id: id ?? 'dlg_${++_seq}', request: request)
       ..model = fastModel
+      ..effort = supportedEffort(fastModel, effort)
       .._cancellationEpoch = _cancellationEpoch;
     _activeExecutions.add(report);
     try {
@@ -908,10 +916,9 @@ class DelegationExecutor {
     List<DelegationImage> attachedImages = const [],
     bool writtenImageAnswer = false,
   }) async {
-    // A single explicit pointer request goes straight to the dedicated Luna
-    // agent; no preliminary general-model call or unrelated context is needed.
+    // A single explicit pointer request goes straight to the pointer tool; no preliminary general-model call or unrelated context is needed.
     final pointer = pointerAction(request);
-    if (pointer != null && tools.any((t) => t.name == 'control_pointer')) {
+    if (pointer != null && _hasPointerAgent(tools)) {
       await _exec(
         report,
         sw,
@@ -920,8 +927,10 @@ class DelegationExecutor {
         'pointer_${report.id}',
       );
       final run = report.tools.last;
+      final used = _modelOf(run.resultJson);
       report
-        ..model = 'gpt-6-luna'
+        ..model = used?.model ?? fastModel
+        ..effort = used == null ? report.effort : used.effort
         ..steps = 1
         ..usedScreenshot = run.ok
         ..firstToolCall = run.startedAt
@@ -1131,7 +1140,7 @@ class DelegationExecutor {
             instructions: _instructionsFor(writtenImageAnswer),
             input: input,
             tools: specs,
-            reasoningEffort: _effortFor(request),
+            reasoningEffort: effort,
             onToolCall: enqueue,
           ),
           report._cancelSignal.future.then<DelegationModelTurn>((_) => throw StateError('Delegation cancelled.')),
@@ -1274,8 +1283,13 @@ class DelegationExecutor {
   static const _sessionTurnTimeout = Duration(minutes: 2);
 
   /// Instructions for the model that works inside a live session.
-  static String sessionInstructions({String? environment, String? pinnedNote, String? memory}) => [
-    controlInstructions,
+  static String sessionInstructions({
+    String? environment,
+    String? pinnedNote,
+    String? memory,
+    bool pointerAgent = false,
+  }) => [
+    _controlFor(pointerAgent),
     instructions,
     'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. Pass the '
         'center of the element in it as x and y, never a guess: without a screen picture, or when the screen changed by '
@@ -1471,6 +1485,15 @@ class DelegationExecutor {
         {'type': 'input_text', 'text': shot?.note == null ? text : '$text\n(${shot!.note})'},
       ],
     };
+  }
+
+  /// The model a tool reports to have used.
+  static WorkModel? _modelOf(String? result) {
+    try {
+      final r = jsonDecode(result ?? '');
+      if (r is Map && r['model'] is String) return (model: r['model'] as String, effort: r['reasoning'] as String?);
+    } catch (_) {}
+    return null;
   }
 
   /// The model that chose the running call [callId]; null when the app did.

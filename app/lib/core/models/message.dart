@@ -120,6 +120,7 @@ class ToolCallInfo {
     required this.name,
     required this.argsJson,
     this.caller,
+    this.effort,
     this.status = ToolStatus.pending,
     this.resultJson,
     DateTime? startedAt,
@@ -128,11 +129,14 @@ class ToolCallInfo {
 
   final String callId;
   final String name;
-  final String argsJson;
+  String argsJson;
 
   /// The model that chose this call, or the app's name when it did so itself.
   /// Null in conversations saved before this was recorded.
   final String? caller;
+
+  /// Thinking level of that model; null when it has none or uses its default.
+  final String? effort;
   ToolStatus status;
   String? resultJson;
   final DateTime startedAt;
@@ -143,6 +147,7 @@ class ToolCallInfo {
     'name': name,
     'args': argsJson,
     'caller': ?caller,
+    'reasoning': ?effort,
     'status': status.name,
     if (resultJson != null) 'result': resultJson,
     'startedAt': startedAt.toIso8601String(),
@@ -154,6 +159,7 @@ class ToolCallInfo {
     name: j['name'] as String,
     argsJson: j['args'] as String? ?? '{}',
     caller: j['caller'] as String?,
+    effort: j['reasoning'] as String?,
     status: ToolStatus.values.asNameMap()[j['status']] ?? ToolStatus.error,
     resultJson: j['result'] as String?,
     startedAt: DateTime.tryParse(j['startedAt'] as String? ?? ''),

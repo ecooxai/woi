@@ -138,8 +138,8 @@ the native image-generation tool through its Responses endpoint. Access depends 
 the selected account and model.
 
 **Web search** is enabled by default under Preferences. The assistant can call
-`web_search` for current information. It runs a dedicated live search with the
-selected text model and keeps the returned source URLs. Turning it off removes
+`web_search` for current information. The selected text model does the search, and
+the chat keeps the returned source URLs. Turning it off removes
 the tool from the active session and prevents further dispatches. A provider
 response without a completed search is reported as a failure.
 
@@ -147,13 +147,20 @@ The camera control is a green circle beside the microphone and becomes darker
 while enabled. Linux microphone and send circles are slightly smaller while
 retaining full click targets.
 
-**Luna pointer agent** is enabled by default. Click and pointer
-movement requests go to a dedicated `gpt-6-luna` agent with a fresh screenshot,
-its dimensions and a clear action request. The agent returns a pointer tool call
-without prose. It uses no reasoning effort or unrelated chat history. The app
-validates the target and coordinates, maps them through that same screenshot,
-and cancels pending actions on interruption or chat changes. Disabling the
-setting restores the original pointer path.
+**Text model for pointer actions** (Preferences) sends click and pointer movement
+requests to the text model selected in Settings, with a fresh screenshot, its
+dimensions, the request and the user's own words. It is on by default with the
+realtime models, which often pick wrong points themselves, and off by default with
+GPT-Live, where the delegated text model already clicks directly, which is faster.
+Each of the two modes remembers its own choice. The text model returns a pointer
+tool call without prose; the app validates the target and coordinates, maps them
+through that same screenshot, and cancels pending actions on interruption or chat
+changes.
+
+**The text model** does delegated tasks, web searches and these pointer actions with
+the model and thinking level selected in Settings. In a GPT-Live session it searches
+the web on OpenAI's side during the same request. The chat shows the model and its
+thinking level on each tool call from the moment it starts.
 
 ## Chat and quick keyboard input
 

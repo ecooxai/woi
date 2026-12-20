@@ -7,6 +7,7 @@ import '../platform/media_viewer.dart';
 import '../tools/note_tools.dart';
 import 'app_controller.dart';
 import 'edits/edit_review.dart';
+import 'models/model_catalog.dart';
 import 'notes/note_copy.dart';
 import 'notes/note_ops.dart';
 import 'notes/note_text_ops.dart';
@@ -498,11 +499,11 @@ class AppActions {
         final secs = _standbySeconds(lv);
         next = s.copyWith(idleStandbySeconds: secs);
         done = secs == 0 ? 'idle standby off' : 'idle standby after $secs s';
-      case 'use_luna_pointer' || 'luna_pointer':
-        final on = _onOff(lv, 'use_luna_pointer');
-        next = s.copyWith(useLunaPointer: on);
-        done = on ? 'gpt-6-luna pointer control enabled' : 'gpt-6-luna pointer control disabled';
-        if (on && s.liveModelClicks) done = '$done; not used while ${s.voiceModel} clicks by itself';
+      case 'text_model_pointer' || 'use_luna_pointer' || 'luna_pointer':
+        final on = _onOff(lv, 'text_model_pointer');
+        next = s.withPointerAgent(on);
+        done = 'text model for pointer actions ${on ? 'on' : 'off'}';
+        if (on && !s.textModelEnabled) done = '$done; not used while the text model is off';
       case 'web_search' || 'web_search_enabled':
         final on = _onOff(lv, 'web_search');
         next = s.copyWith(webSearchEnabled: on);
@@ -560,8 +561,14 @@ class AppActions {
           done = 'text model ${s.delegateModel}';
           break;
         }
-        final m = lv.contains('luna') ? 'gpt-6-luna' : (lv.contains('sol') ? 'gpt-6.1-sol' : null);
-        if (m == null) throw AppActionError('model must be gpt-6-luna or gpt-6.1-sol${del ? ', or off' : ''}');
+        final known = {...kTextModels, ...const ModelCatalog().text, ...s.knownModels, s.delegateModel}
+            .where((id) => !id.contains('live') && !id.contains('realtime'))
+            .toList();
+        final said = lv.replaceAll(RegExp(r'\s+'), '-');
+        final m = known.where((id) => id == said).firstOrNull ?? known.where((id) => id.contains(said)).firstOrNull;
+        if (m == null || said.length < 3) {
+          throw AppActionError('model must be ${known.join(', ')}${del ? ', or off' : ''}');
+        }
         next = del ? s.copyWith(delegateModel: m, textModelEnabled: true) : s.copyWith(compressionModel: m);
         done = '${del ? 'delegate' : 'compression'} model $m';
       case 'chat_pane' || 'chat_pane_fraction' || 'chat_width' || 'pane_split':
@@ -586,7 +593,7 @@ class AppActions {
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
           'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, screen_video_bitrate, screenshot_delay, reply_delay, idle_standby, '
-          'use_luna_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
+          'text_model_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );
     }

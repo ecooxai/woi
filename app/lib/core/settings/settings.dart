@@ -195,6 +195,7 @@ class AppSettings {
     this.imageFormat = 'jpeg',
     this.webSearchEnabled = true,
     this.useLunaPointer = true,
+    this.livePointerAgent = false,
     this.screenshotDelayMs = 1200,
     this.autoScreenshot = true,
     this.liveScreenVideo = true,
@@ -246,7 +247,7 @@ class AppSettings {
   /// stays remembered.
   final bool textModelEnabled;
 
-  /// Thinking level for text tasks; pointer control keeps its own none effort.
+  /// Thinking level of [delegateModel], for everything it does.
   final String textReasoningEffort;
   static const textReasoningEffortChoices = kTextReasoningEffortChoices;
   static List<String> textReasoningEffortChoicesFor(String model) => reasoningEffortChoices(model);
@@ -268,15 +269,27 @@ class AppSettings {
   /// Make current web information available to the assistant.
   final bool webSearchEnabled;
 
-  /// Route pointer clicks and movement through a dedicated gpt-6-luna agent.
+  /// Realtime: [delegateModel] finds the target of a click or move on a fresh
+  /// screenshot, instead of the audio model giving coordinates.
   final bool useLunaPointer;
 
-  /// The selected voice model sees the screen and gives click coordinates.
-  bool get liveModelClicks => backendMode.isLive && liveModelSeesVideo(voiceModel);
+  /// The same for GPT-Live. Off by default: its tools are already used by
+  /// [delegateModel], which clicks directly and faster.
+  final bool livePointerAgent;
 
-  /// [useLunaPointer] as it applies now; the saved choice returns with
-  /// another voice model.
-  bool get lunaPointerActive => useLunaPointer && !liveModelClicks && textModelEnabled;
+  /// The pointer switch that belongs to the current backend.
+  bool get pointerAgentOn => backendMode.isLive ? livePointerAgent : useLunaPointer;
+  AppSettings withPointerAgent(bool on) =>
+      backendMode.isLive ? copyWith(livePointerAgent: on) : copyWith(useLunaPointer: on);
+
+  /// The selected voice model is a GPT-Live that sees the screen.
+  bool get liveVideoModel => backendMode.isLive && liveModelSeesVideo(voiceModel);
+
+  /// That session clicks with coordinates, without a separate pointer request.
+  bool get liveModelClicks => liveVideoModel && !lunaPointerActive;
+
+  /// [pointerAgentOn] as it applies now.
+  bool get lunaPointerActive => pointerAgentOn && textModelEnabled;
 
   /// Searching the web is done by a text model.
   bool get webSearchActive => webSearchEnabled && textModelEnabled;
@@ -296,7 +309,7 @@ class AppSettings {
 
   /// GPT-Live gets the screen as video.
   bool get liveSeesScreenVideo =>
-      screenVideoSupported && liveModelClicks && liveScreenVideo && autoScreenshot && hasLiveKey;
+      screenVideoSupported && liveVideoModel && liveScreenVideo && autoScreenshot && hasLiveKey;
 
   /// GPT-Live sessions are opened with, and billed to, the API key.
   bool get liveUsesApiKey => backendMode == BackendMode.apiKeyLive || liveSeesScreenVideo;
@@ -489,6 +502,7 @@ class AppSettings {
     String? imageFormat,
     bool? webSearchEnabled,
     bool? useLunaPointer,
+    bool? livePointerAgent,
     int? screenshotDelayMs,
     bool? autoScreenshot,
     bool? liveScreenVideo,
@@ -540,6 +554,7 @@ class AppSettings {
     imageFormat: imageFormat ?? this.imageFormat,
     webSearchEnabled: webSearchEnabled ?? this.webSearchEnabled,
     useLunaPointer: useLunaPointer ?? this.useLunaPointer,
+    livePointerAgent: livePointerAgent ?? this.livePointerAgent,
     screenshotDelayMs: screenshotDelayMs ?? this.screenshotDelayMs,
     autoScreenshot: autoScreenshot ?? this.autoScreenshot,
     liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
@@ -583,7 +598,7 @@ class AppSettings {
       o.backendMode != backendMode ||
       o.webSearchEnabled != webSearchEnabled ||
       o.textModelEnabled != textModelEnabled ||
-      o.useLunaPointer != useLunaPointer ||
+      o.pointerAgentOn != pointerAgentOn ||
       // Editing a saved API key must not reconnect an active Codex session.
       (authMode == AuthMode.apiKey && o.apiKey != apiKey) ||
       o.voiceModel != voiceModel ||
@@ -595,6 +610,7 @@ class AppSettings {
           ? liveModelSeesVideo(voiceModel) &&
                 (o.liveEagerness != liveEagerness ||
                     o.delegateModel != delegateModel ||
+                    o.textReasoningEffort != textReasoningEffort ||
                     o.liveUsesApiKey != liveUsesApiKey ||
                     o.liveSeesScreenVideo != liveSeesScreenVideo ||
                     (liveSeesScreenVideo && o.screenVideoKbps != screenVideoKbps) ||
@@ -618,6 +634,7 @@ class AppSettings {
     'imageFormat': imageFormat,
     'webSearchEnabled': webSearchEnabled,
     'useLunaPointer': useLunaPointer,
+    'livePointerAgent': livePointerAgent,
     'screenshotDelayMs': screenshotDelayMs,
     'autoScreenshot': autoScreenshot,
     'liveScreenVideo': liveScreenVideo,
@@ -693,6 +710,7 @@ class AppSettings {
           : d.imageFormat,
       webSearchEnabled: b('webSearchEnabled', d.webSearchEnabled),
       useLunaPointer: b('useLunaPointer', d.useLunaPointer),
+      livePointerAgent: b('livePointerAgent', d.livePointerAgent),
       screenshotDelayMs: i('screenshotDelayMs', d.screenshotDelayMs).clamp(0, 10000),
       autoScreenshot: b('autoScreenshot', d.autoScreenshot),
       liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),

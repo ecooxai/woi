@@ -410,19 +410,19 @@ class _SettingsViewState extends State<SettingsView> {
         keywords: 'search internet web browse online sources tools',
       ),
       _Item(
-        'Luna pointer agent',
-        _s.liveModelClicks
-            ? 'Off with ${_s.voiceModel}: it clicks by itself.'
-            : _s.textModelEnabled
-            ? ''
-            : 'Off while the text model is disabled.',
+        'Text model for pointer actions',
+        !_s.textModelEnabled
+            ? 'Off while the text model is disabled.'
+            : _s.liveVideoModel
+            ? 'With ${_s.voiceModel} clicks are faster when this is off.'
+            : 'It finds click targets better than the realtime model.',
         (w) => _switch(
           w,
           _s.lunaPointerActive,
-          _s.liveModelClicks || !_s.textModelEnabled ? null : (v) => _apply(_s.copyWith(useLunaPointer: v)),
+          _s.textModelEnabled ? (v) => _apply(_s.withPointerAgent(v)) : null,
           key: const ValueKey('use-luna-pointer-switch'),
         ),
-        keywords: 'pointer mouse click move luna agent control',
+        keywords: 'pointer mouse click move luna agent control delegate',
       ),
       _Item(
         'Theme',

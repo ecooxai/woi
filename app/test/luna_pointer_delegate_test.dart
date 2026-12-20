@@ -54,6 +54,8 @@ class PointerClient extends ResponsesClient {
 
   @override
   Future<ResponsesResult> pointerAction({
+    required String model,
+    Map<String, Object?>? reasoning,
     required List<Map<String, Object?>> input,
     required String instructions,
     required List<Map<String, Object?>> tools,
@@ -125,6 +127,7 @@ void main() {
     captures = 0;
     delegate = LunaPointerDelegate(
       client: client,
+      model: () => 'gpt-6-luna',
       input: input,
       enabled: () => enabled,
       capture: () async {
@@ -352,6 +355,7 @@ void main() {
       final interrupted = _InterruptedInput();
       final guarded = LunaPointerDelegate(
         client: client,
+        model: () => 'gpt-6-luna',
         capture: () async => current,
         input: interrupted,
         enabled: () => true,

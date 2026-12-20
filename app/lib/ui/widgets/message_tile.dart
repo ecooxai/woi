@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../core/context/image_tiers.dart';
 import '../../core/models/message.dart';
 import '../../core/models/message_file_attachment.dart';
+import '../../core/responses/reasoning.dart' show modelAndLevel;
 import '../../core/auth/pkce_login.dart';
 import '../../core/images/media_metadata.dart';
 import '../../core/audio/clip_loudness.dart';
@@ -378,7 +379,12 @@ class _Bubble extends StatelessWidget {
         if (!isUser) ...[
           const SizedBox(height: 6),
           Text(
-            m.meta['model'] as String? ?? 'Model not recorded',
+            m.meta['model'] is String
+                ? modelAndLevel(
+                    m.meta['model']! as String,
+                    m.meta['reasoning'] as String?,
+                  )
+                : 'Model not recorded',
             key: ValueKey('reply-model-${m.id}'),
             style: body(11, color: _bubblePalette.textDim),
           ),
@@ -1433,7 +1439,13 @@ class _ToolCallCardState extends State<ToolCallCard> {
     final click = _executedClickPoint(t, args, result);
     // The pointer agent picks the point itself and names its own model.
     final pointer = t.name == 'control_pointer' ? result['model'] : null;
-    final caller = pointer is String ? pointer : t.caller;
+    final model = pointer is String ? pointer : t.caller;
+    final caller = model == null
+        ? null
+        : modelAndLevel(
+            model,
+            pointer is String ? result['reasoning'] as String? : t.effort,
+          );
 
     final statusBadge = AnimatedSwitcher(
       duration: WoiMotion.medium,

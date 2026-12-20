@@ -282,7 +282,7 @@ class _AgentRunCard extends StatelessWidget {
               const SizedBox(height: 9),
               Text(run.task, maxLines: 3, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w600, height: 1.4)),
               const SizedBox(height: 8),
-              Text('${run.toolName} · ${run.model}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(11, color: WoiColors.textDim)),
+              Text('${run.toolName} · ${run.model}${run.reasoning == null ? '' : ' · ${run.reasoning}'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(11, color: WoiColors.textDim)),
               const SizedBox(height: 5),
               Text(_timestamp(run.createdAt), style: body(11.5, color: WoiColors.textFaint)),
             ],
@@ -339,6 +339,7 @@ class _AgentRunDetail extends StatelessWidget {
           runSpacing: 8,
           children: [
             _RunMetadata(label: 'Model', value: run.model),
+            if (run.reasoning case final String level) _RunMetadata(label: 'Reasoning', value: level),
             _RunMetadata(label: 'Tool', value: run.toolName),
             _RunMetadata(label: 'Created', value: _timestamp(run.createdAt)),
             if (run.startedAt case final DateTime started) _RunMetadata(label: 'Started', value: _timestamp(started)),

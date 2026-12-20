@@ -43,6 +43,7 @@ class AgentRun {
     required this.task,
     required this.toolName,
     this.model = kCheapModel,
+    this.reasoning,
     this.callId = '',
     this.conversationId = '',
     this.status = AgentRunStatus.queued,
@@ -61,6 +62,9 @@ class AgentRun {
   final String task;
   final String toolName;
   final String model;
+
+  /// Thinking level, if one was requested.
+  final String? reasoning;
   final String callId;
   final String conversationId;
   final DateTime createdAt;
@@ -83,6 +87,7 @@ class AgentRun {
     'task': redactSecrets(task),
     'tool': toolName,
     'model': model,
+    'reasoning': ?reasoning,
     'call_id': callId,
     'conversation_id': conversationId,
     'status': status.name,
@@ -100,6 +105,7 @@ class AgentRun {
     task: value['task'] as String? ?? '',
     toolName: value['tool'] as String? ?? '',
     model: value['model'] as String? ?? kCheapModel,
+    reasoning: value['reasoning'] as String?,
     callId: value['call_id'] as String? ?? '',
     conversationId: value['conversation_id'] as String? ?? '',
     status: AgentRunStatus.values.asNameMap()[value['status']] ?? AgentRunStatus.failed,
@@ -195,10 +201,18 @@ class AgentRunStore extends ChangeNotifier {
     required String task,
     required String toolName,
     String model = kCheapModel,
+    String? reasoning,
     String callId = '',
     String conversationId = '',
   }) {
-    final run = AgentRun(task: task, toolName: toolName, model: model, callId: callId, conversationId: conversationId);
+    final run = AgentRun(
+      task: task,
+      toolName: toolName,
+      model: model,
+      reasoning: reasoning,
+      callId: callId,
+      conversationId: conversationId,
+    );
     _runs.insert(0, run);
     _changed(run);
     return run;

@@ -139,6 +139,26 @@ class ToolCall extends BackendEvent {
   final String? caller;
 }
 
+/// A web search the text model runs on the server by itself: sent when it
+/// starts and again, with the same [id], when it ends.
+class HostedSearch extends BackendEvent {
+  const HostedSearch(this.id, {this.query = '', this.model, this.done = false, this.ok = true});
+  final String id;
+  final String query;
+  final String? model;
+  final bool done, ok;
+}
+
+/// The written answer of such searches with the pages it cites.
+class HostedSearchAnswer extends BackendEvent {
+  const HostedSearchAnswer(this.text, {required this.sources, this.query = '', this.model, this.duration});
+  final String text;
+  final List<Map<String, String>> sources;
+  final String query;
+  final String? model;
+  final Duration? duration;
+}
+
 class Usage extends BackendEvent {
   const Usage(this.inputTokens, this.outputTokens, this.totalContextTokens);
   final int inputTokens;

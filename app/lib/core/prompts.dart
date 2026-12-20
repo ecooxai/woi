@@ -36,8 +36,10 @@ const kDelegateTaskInstructions =
     'For complex work in several steps (coding, analysis, long writing) call delegate_task, then say the gist of its '
     'result.';
 
-/// While clicks go to the pointer agent.
-const kControlPointerInstructions = 'Click and move the pointer only with control_pointer, never with shell commands.';
+/// While the text model does the clicks.
+const kControlPointerInstructions =
+    'Click and move the pointer only with control_pointer, never with shell commands: a text model that sees the '
+    'screen better than you finds the target. Pass on the user\'s own words; never add a label or place you guess.';
 
 const kWebSearchInstructions =
     'Look up current facts and news with web_search; keep the source URLs in written answers.';

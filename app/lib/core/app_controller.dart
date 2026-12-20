@@ -120,8 +120,9 @@ class AppController extends ChangeNotifier {
         () => ResponsesClient(credentials: credentials, reuseConnections: true, timeout: const Duration(seconds: 60)),
     conversationId: () => _ready ? pipeline.conversation.id : '',
     sessionIdentity: () => _ready ? '${identityHashCode(pipeline.backend)}' : '',
-    pointerEnabled: () => _settings.lunaPointerActive,
+    pointerEnabled: () => _pointerAgent,
     enabled: () => _settings.textModelEnabled,
+    workModel: () => _textWorker,
   );
 
   /// Codex login (~/.codex/auth.json) with refresh-near-expiry.
@@ -144,7 +145,8 @@ class AppController extends ChangeNotifier {
   late final ResponsesClient responses = ResponsesClient(credentials: credentials);
   late final WebSearchService webSearch = WebSearchService(
     client: responses,
-    model: () => AutomaticToolScope.current != null ? kCheapModel : delegationChoice.model,
+    model: () => delegationChoice.model,
+    effort: () => _settings.textReasoningEffort,
   );
   late final ImageGenerationClient imageGeneration = ImageGenerationClient(credentials: credentials);
   late final BackgroundChatTasks backgroundTasks = BackgroundChatTasks(
@@ -190,6 +192,8 @@ class AppController extends ChangeNotifier {
           // A live model that clicks itself is the only one that picks points.
           alsoExcluded: () => _settings.liveModelClicks
               ? const {'control_pointer', 'click_screen', 'move_pointer', 'drag_pointer'}
+              : _pointerAgent
+              ? const {'click_screen', 'move_pointer'}
               : const {},
           reasoningEffortProvider: () => _settings.textReasoningEffort,
         ),
@@ -213,14 +217,37 @@ class AppController extends ChangeNotifier {
   /// The model `delegate_task` actually uses (see [compactionChoice]).
   ModelChoice get delegationChoice => _guard(_settings.delegateModel);
 
+  /// The selected text model with the user's thinking level: it does the
+  /// delegated tasks, web searches and (when on) the pointer actions.
+  WorkModel get _textWorker {
+    final model = delegationChoice.model;
+    return (model: model, effort: supportedEffort(model, _settings.textReasoningEffort));
+  }
+
+  /// Whether the text model does the pointer actions in the session that is
+  /// running, which after a fallback is not the one in Settings.
+  bool get _pointerAgent => _settings.copyWith(backendMode: activeBackendMode).lunaPointerActive;
+
+  /// The model that does [tool] when [caller] calls it, and its thinking
+  /// level (null for the voice models, which have none).
+  WorkModel _toolModel(String tool, String? caller) {
+    final pointer = tool == 'control_pointer' || (_pointerAgent && const {'click_screen', 'move_pointer'}.contains(tool));
+    if (pointer || const {'web_search', 'delegate_task'}.contains(tool)) return _textWorker;
+    if (caller == null || caller == kToolCallerApp) return (model: caller ?? activeVoiceModel, effort: null);
+    return (model: caller, effort: supportedEffort(caller, _settings.textReasoningEffort));
+  }
+
   late final LunaPointerDelegate pointerDelegate = LunaPointerDelegate(
+    model: () => _textWorker.model,
+    effort: () => _settings.textReasoningEffort,
+    userText: () => _ready ? pipeline.latestUserText : null,
     client:
         _pointerClientOverride ??
         ResponsesClient(credentials: credentials, reuseConnections: true, timeout: const Duration(seconds: 45)),
     capture: () =>
         platform.screen.capture(scale: _settings.screenshotScale, jpegQuality: _settings.screenshotJpegQuality),
     input: platform.input,
-    enabled: () => _settings.lunaPointerActive,
+    enabled: () => _pointerAgent,
     onScreenshot: (shot, callId) async {
       toolEnv.lastScreenshot = shot;
       if (_ready) {
@@ -252,7 +279,7 @@ class AppController extends ChangeNotifier {
   }
 
   /// click_screen `target` resolution: the accessibility tree first (exact,
-  /// ~0.2 s), then $kCheapModel on a full-resolution capture (~2 s; the
+  /// ~0.2 s), then the text model on a full-resolution capture (~2 s; the
   /// realtime models see screenshots at ~512 px and miss by ~60 px). QA:
   /// WOI_CLICK_LOCATOR=off | element | vision.
   ClickLocator? _clickLocator() {
@@ -265,7 +292,8 @@ class AppController extends ChangeNotifier {
         VisionLocator(
           client: responses,
           screen: platform.screen,
-          model: () => kCheapModel,
+          model: () => _textWorker.model,
+          effort: () => _settings.textReasoningEffort,
           enabled: () => _settings.textModelEnabled,
         ),
     ]);
@@ -575,7 +603,7 @@ class AppController extends ChangeNotifier {
         ..registerAll([if (platform.showKeyboard != null) showKeyboardTool(platform.showKeyboard!)])
         ..register(
           pointerControlTool(
-            enabled: () => _settings.lunaPointerActive,
+            enabled: () => _pointerAgent,
             control: (action, request, callId) =>
                 pointerDelegate.control(action: action, request: request, callId: callId),
           ),
@@ -623,6 +651,7 @@ class AppController extends ChangeNotifier {
         },
         onToolInterrupt: _interruptTools,
         localCommand: _localCommand,
+        toolModel: _toolModel,
         // Offline stop-word spotting (not under flutter test: native model).
         stopWordSpotter: Platform.environment.containsKey('FLUTTER_TEST')
             ? null
@@ -742,7 +771,7 @@ class AppController extends ChangeNotifier {
     autoScreenshot: _settings.autoScreenshot && platform.autoScreenshot(),
     // gpt-live 1.2 clicks from this picture, often within a second: it must
     // be there before the request ends.
-    screenshotDelay: _settings.liveModelClicks ? Duration.zero : Duration(milliseconds: _settings.screenshotDelayMs),
+    screenshotDelay: _settings.liveVideoModel ? Duration.zero : Duration(milliseconds: _settings.screenshotDelayMs),
     screenshotScale: _settings.screenshotScale,
     screenshotJpegQuality: _settings.screenshotJpegQuality,
     micMode: _settings.micMode,
@@ -794,7 +823,7 @@ class AppController extends ChangeNotifier {
       ] else ...[
         kAssistantInstructions,
         if (textModel) kDelegateTaskInstructions,
-        if (_settings.lunaPointerActive) kControlPointerInstructions,
+        if (_pointerAgent) kControlPointerInstructions,
         if (_settings.webSearchActive) kWebSearchInstructions,
         kImageInstructions,
         kCameraMediaInstructions,
@@ -829,11 +858,18 @@ class AppController extends ChangeNotifier {
   bool get _liveAlone => activeBackendMode.isLive && !_settings.textModelEnabled;
 
   /// The tool definitions that are part of the model's context.
-  List<ToolSpec> get contextTools => _liveAlone ? const [] : tools.specs;
+  /// While the text model has the pointer, control_pointer is the only way to
+  /// click: the voice model picks wrong points itself.
+  List<ToolSpec> get contextTools => _liveAlone
+      ? const []
+      : [
+          for (final t in tools.specs)
+            if (!_pointerAgent || !const {'click_screen', 'move_pointer'}.contains(t.name)) t,
+        ];
 
   /// The fixed prompt of the text model behind a live session, if any.
   String? get contextTextModelInstructions => activeBackendMode.isLive && !_liveAlone
-      ? DelegationExecutor.basePrompt(directControl: liveModelSeesVideo(activeVoiceModel))
+      ? DelegationExecutor.basePrompt(directControl: liveModelSeesVideo(activeVoiceModel), pointerAgent: _pointerAgent)
       : null;
 
   /// Keeps the pinned note current in the context meter and the live session.

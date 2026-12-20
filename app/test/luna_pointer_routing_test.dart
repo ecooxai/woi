@@ -39,6 +39,8 @@ class _PointerClient extends ResponsesClient {
   );
   @override
   Future<ResponsesResult> pointerAction({
+    required String model,
+    Map<String, Object?>? reasoning,
     required List<Map<String, Object?>> input,
     required String instructions,
     required List<Map<String, Object?>> tools,

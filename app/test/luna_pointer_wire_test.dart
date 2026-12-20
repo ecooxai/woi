@@ -52,6 +52,9 @@ void main() {
       final screen = FakeScreen(width: 200, height: 100, originalWidth: 400, originalHeight: 200);
       final pointer = LunaPointerDelegate(
         client: client,
+        model: () => 'gpt-6.1-terra',
+        effort: () => 'low',
+        userText: () => 'please press test',
         capture: () => screen.capture(),
         input: input,
         enabled: () => true,
@@ -59,7 +62,9 @@ void main() {
       addTearDown(pointer.close);
       await pointer.control(action: 'click', request: 'Click the test button');
       expect(input.log, ['click 160 100 left']);
-      expect(body?['model'], 'gpt-6-luna');
+      expect(body?['model'], 'gpt-6.1-terra');
+      expect((body?['reasoning'] as Map?)?['effort'], 'low');
+      expect(jsonEncode(body?['input']), contains('please press test'));
       expect(body?['reasoning'], {'effort': 'none'});
       expect(body?['tool_choice'], 'required');
       expect(body?['parallel_tool_calls'], isFalse);
