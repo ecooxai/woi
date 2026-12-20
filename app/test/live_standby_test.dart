@@ -236,6 +236,20 @@ void main() {
     });
   }
 
+  test('a new call without standby before it also gets missed text summarized', () async {
+    final h = await _Harness.create(idle: Duration.zero);
+    addTearDown(h.close);
+    for (var i = 0; i < 100; i++) {
+      h.pipeline.conversation.add(Message(kind: MessageKind.user, text: 'question $i ${'word ' * 60}'));
+      h.pipeline.conversation.add(Message(kind: MessageKind.assistant, text: 'answer $i ${'word ' * 100}'));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(h.pipeline.conversation.summary ?? '', isEmpty, reason: 'the open call heard it all');
+    await h.pipeline.reconnect();
+    await waitFor(() => (h.pipeline.conversation.summary ?? '').isNotEmpty);
+    expect(h.pipeline.status, SessionStatus.connected);
+  });
+
   test('an accepted context request prevents standby until its real answer arrives', () async {
     final h = await _Harness.create(micMode: MicMode.pushToTalk, acknowledgeContext: false);
     addTearDown(h.close);

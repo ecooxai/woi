@@ -570,10 +570,11 @@ class ContextManager extends ChangeNotifier {
 
   Future<void>? _running;
 
-  /// Before a pause after which a new session starts: compacts if that session
-  /// would miss text that is not in the summary yet ([recentTurns] is limited,
-  /// the threshold can be higher). Never blocks; null when nothing is missed.
-  Future<void>? compressBeforeNewSession() {
+  /// Compacts if a new session misses text that is not in the summary yet
+  /// ([recentTurns] is limited, the threshold can be higher). Called on standby,
+  /// before the next session, and once a session is connected (app start, lost
+  /// connection). Never blocks; null when nothing is missed.
+  Future<void>? compressMissedText() {
     final leftOut = <Message>{};
     _recentTurns(leftOut: leftOut);
     if (leftOut.isEmpty || _compressing || !_compactable().any(leftOut.contains)) return null;
