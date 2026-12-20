@@ -1,43 +1,32 @@
-# WOI continuation: 0.22.13, text model for pointer actions, faster builds (2026-12-20)
+# WOI continuation: 0.22.14, compaction while talking (2026-12-20)
 
-Previous state: `agent/archive/continue-recording-quality-20261220.md`. Built source revision: 1a506d8 (APK) and
-8d54c19 (Linux); the app code is the same in both.
+Previous state: `agent/archive/continue-pointer-text-model-20261220.md` (0.22.13: text model for pointer actions,
+request times, screenshot quality, faster builds). Built source revision of the APK and the Linux app: 0f37a68.
 
 ## Done
-- "Text model for pointer actions", one switch per mode: on for gpt-realtime, off for GPT-Live, which delegates to the
-  selected text model itself. Both use the selected model and the user's thinking level; nothing is fixed to
-  gpt-6-luna at low effort any more except the old relay (`automaticToolAction`).
-- Cause of the wrong gpt-realtime clicks: the model misheard or added guessed labels, and only its own `request` text
-  was passed on. The pointer agent now also gets the user's own words (`user_said`).
-- Delegated work searches the web itself when web search is on in Settings.
-- Messages show model and thinking level from the start of a call, and in the details the time to send the request
-  with its image, to the first reply and in total.
-- Setting "Screenshot JPEG quality", 5 to 100 %, default 50 %.
-- Repeat builds: no C++ recompile after a version bump, plugins built for one ABI, APK packed next to the Dart compile,
-  no resource shrinking (APK 131 KB larger). Times are in README.md.
+- Context compaction threw away a finished summary whenever the user had spoken meanwhile, because the window of five
+  kept recordings had moved. After three summaries it reported "conversation kept changing" and waited 10 s. Seen twice
+  in 6 h of real use; a later compaction went through each time.
+- Now only changes to the summarized messages count. A recording released meanwhile stays in context until the next
+  compaction. The log says how many messages changed if a summary has to be repeated.
 
 ## Observed
-- Full Dart suite, 4 shards, 289 s, CPU average 91 %, least free RAM 14 GB: 1704 passed, 16 skipped, none failed. The
-  eight long-failing tests and "Load older" were outdated or badly timed tests, no app bugs; fixed after the 0.22.13
-  build, tests only.
-- Kotlin 50 of 50 pass, 7 s. Release lint passes, 34 s. Analyze clean.
-- Build times, quiet machine, before and after: Linux with a new version 136 s, 67 s; Linux unchanged 12 s, 6 s; APK
-  with a new version and changed code 233 s (first build of that commit), 101 s; APK unchanged 11 s. Linux debug after
-  a Dart edit 14 s. A release build with changed Dart code cannot reach 30 s here: the Dart compile alone takes about
-  60 s in one thread.
-- Live, nested display, generated speech, gpt-6.1-terra with no thinking, one run each. Direct gpt-realtime: click on
-  the target, text model answered in 2.2 s. GPT-Live 1.2, API key: click on the target 3.6 s after speech, web answer
-  voiced 11.9 s after speech. Requests with model, level and times were in the saved messages. App CPU average 34 to
-  41 %, RAM peak 378 MB.
-- Live with the ChatGPT login, one run: click on the target, hosted web search result 3.8 s after the request.
-- Secret scan of APK and Linux bundle: no own secret; only the known public hits.
+- Full Dart suite, 4 shards, 302 s, CPU average 90 %, least free RAM 21 GB: 1705 passed, 16 skipped, none failed.
+  Analyze clean. No Kotlin changes; Kotlin tests not repeated.
+- Builds: Linux 61 s, APK 209 s (103.0 MB). Secret scan: only the known public hits.
+- Linux app installed and restarted on the desktop: starts and connects. The fix itself is covered by unit tests; no
+  real compaction with the new build has been observed yet.
+- Memory of 0.22.13 after 6 h of use: own memory including swap 373 MB, 365 MB a quarter of an hour later. No sign of
+  a leak in that span; the 30 minute value was about 240 MB.
+- Delegated clicks in real use: action done after 2 to 3 s, result after 5 to 8 s, because the text model looks at a
+  screenshot afterwards. Not changed.
 
 ## Outstanding
-- Not tested: a real phone; upload time of image generation and through a
-  proxy (not measured by the app).
+- Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
+- A new call gets at most 4000 characters of recent text (`recentTurns`). A released, not yet summarized recording can
+  fall outside that limit if the newer turns are long.
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
   `qa/live_command_latency.sh` or with `qa/private_pw.sh`.
-- New installs think at "medium", so their delegated clicks are slower than the former fixed "low".
 - No known failing tests: a failure in the full suite is new. No GitHub release.
 - Do not run a build and the full tests together.
 - Live trials use the user's quota or key: keep them few.
