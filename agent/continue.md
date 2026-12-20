@@ -1,25 +1,31 @@
-# WOI continuation: 0.22.19, gpt-realtime keeps earlier talk (2026-12-20)
+# WOI continuation: 0.22.20, GPT-Live clicks and types by itself (2026-12-20)
 
-Previous state: `agent/archive/continue-summary-on-connect-20261220.md` (0.22.18: missed text is summarized after connecting).
-Built source revision of the APK and the Linux app: ed3116f.
+Previous state: `agent/archive/continue-realtime-earlier-talk-20261220.md` (0.22.19: gpt-realtime keeps earlier talk).
+Built source revision of the APK and the Linux app: 4cb0525.
 
-## Done (gpt-realtime only; GPT-Live opens a new call with both texts and was not affected)
-- Reconnect (dropped socket, 60-minute limit): the recent conversation from before the session was dropped, only the summary
-  survived. The backend now asks the app for the current summary and recent text (`SessionConfig.currentContext`) and
-  restores from those; without the callback it keeps the earlier lines itself (`_earlier`).
-- In-place compaction: the first item (summary and earlier conversation) was replaced by the new summary alone. Earlier
-  lines the summary does not cover now stay. 0.22.18 had made this loss more likely, as it can compact right after connecting.
+## Done
+- GPT-Live 1.2 has no own tools in the API. With live screen video (API key, Linux) it writes `<click>(x,y)`, also
+  double-click, right-click, move, scroll, drag, type and keys, positions 0 to 1000. `SpokenActionParser` reads it from
+  the transcript, the app runs it, hides it from the chat and mutes it.
+- Preferences, "Clicks and typing with GPT-Live": Text model / GPT-Live first (default) / GPT-Live only. The last one
+  takes the pointer and keyboard tools away from the text model.
+- Pauses in the middle of a number no longer cut an action off.
+- The screen video starts in full size (1152x720 from 2 s on in the test; before, 576x360 at first).
+- Shorter action rules: the old ones mixed up labels more often.
 
 ## Observed
-- Three new tests in `test/realtime_ws_backend_test.dart`; all three fail on the old backend code.
-- Full Dart suite, 4 shards, 357 s, CPU average 93 %, least free RAM 21 GB: 1720 passed, 16 skipped, none failed. Analyze
-  clean. No Kotlin changes; Kotlin tests not repeated.
-- Builds: Linux 67 s, APK 130 s (103.0 MB). Secret scan: only the known public hits.
-- Linux app installed and restarted on the desktop. APK (versionCode 2042) not tried on a phone.
-- No run of this change against the real gpt-realtime server: checked with simulated sessions only.
-- Quality score: 8/10. Covered by tests; not seen against the real server, no phone.
+- In the app, made-up 1280x800 card with 12 px labels, commands by speech synthesis, final action rules:
+  1000 kbit/s: GPT-Live 24 of 24 right (the 18 timed ones: median 1.8 s after the end of speech), text model
+  (gpt-6.1-terra, no thinking) 24 of 24 (18 timed: 3.4 s). 250 kbit/s: GPT-Live 9 of 12, text model 4 of 6.
+- Full Dart suite in 4 shards: 1748 passed, 16 skipped, none failed. One shard crashed at start (parallel runs share
+  `build/native_assets`) and was run again alone; start shards some seconds apart and check each exit code.
+  243 s and 98 s, CPU average 91 %, least free RAM 19 GB. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
+- Builds: Linux 69 s, APK 133 s (103.0 MB, versionCode 2043). Secret scan: only the known public hits.
+- Linux app installed and restarted on the desktop. APK not tried on a phone.
+- Quality score: 8/10. Right and fast on one made-up screen; no real desktop tried, small icons can go wrong.
 
 ## Outstanding
+- Below 1 Mbit/s of screen video both ways mix up targets; the bitrate setting says so.
 - Until the summary is written (some seconds), a session opened after an app start or lost connection, or woken early,
   works with the limited recent text.
 - Reconnects the voice backends do by themselves do not start a compaction; gpt-realtime now restores the current
@@ -28,6 +34,9 @@ Built source revision of the APK and the Linux app: ed3116f.
 - After a compaction the model inside a GPT-Live session keeps the memory the call was opened with until the call is
   switched, and the switch waits for 1.5 s of quiet. In a busy talk that can take long; nothing said in the call is lost.
 - Each new call, and each request to the text model, can carry up to about 15000 tokens of recent text.
+- Clicks: if the screen changes between the frame GPT-Live looked at and the click, nothing checks that. After a key
+  refusal in "GPT-Live only", or when screen capture fails, the text model has no pointer tools until a reconnect.
+- The context meter is about 100 tokens off with the action rules.
 - Waiting for the user: wake phrase in standby, phone test, GitHub release.
 - Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
