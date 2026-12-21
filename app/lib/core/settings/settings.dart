@@ -4,6 +4,9 @@ import 'dart:io';
 import '../../platform/screen_capture.dart' show kDefaultScreenshotJpegQuality, kMinScreenshotJpegQuality;
 import '../auth/auth.dart';
 import '../responses/reasoning.dart';
+import '../voice/live_rtc_transport.dart' show kScreenVideoHalf;
+
+export '../voice/live_rtc_transport.dart' show kScreenVideoHalf;
 
 enum MicMode {
   handsFree('Hands-free'),
@@ -177,16 +180,26 @@ const kMinScreenVideoKbps = 250;
 const kMaxScreenVideoKbps = 4000;
 const kScreenVideoKbpsStep = 250;
 
+/// [AppSettings.screenVideoFps] default and range.
+const kDefaultScreenVideoFps = 10;
+const kMinScreenVideoFps = 1;
+const kMaxScreenVideoFps = 30;
+
 /// "500 kbit/s", "1 Mbit/s", "1.25 Mbit/s".
 String bitrateLabel(int kbps) =>
     kbps < 1000 ? '$kbps kbit/s' : '${(kbps / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} Mbit/s';
 
-/// [AppSettings.screenVideoHeight] choices in lines; 0 = the screen's own size.
-const kScreenVideoHeights = [0, 1440, 1080, 720, 540];
+/// [AppSettings.screenVideoHeight] choices in lines; 0 = the screen's own size,
+/// [kScreenVideoHalf] = half of it (540 lines on a 1080-line screen).
+const kScreenVideoHeights = [0, kScreenVideoHalf, 1440, 1080, 720, 540];
 const kDefaultScreenVideoHeight = 0;
 
-/// "Native (screen size)", "1080p".
-String screenVideoHeightLabel(int lines) => lines <= 0 ? 'Native (screen size)' : '${lines}p';
+/// "Native (screen size)", "Half (half the screen size)", "1080p".
+String screenVideoHeightLabel(int lines) => switch (lines) {
+  kScreenVideoHalf => 'Half (half the screen size)',
+  <= 0 => 'Native (screen size)',
+  _ => '${lines}p',
+};
 
 /// [AppSettings.replyDelayMs] default and range.
 const kDefaultReplyDelayMs = 0;
@@ -226,6 +239,7 @@ class AppSettings {
     this.livePointerControl = LivePointerControl.both,
     this.screenVideoKbps = kDefaultScreenVideoKbps,
     this.screenVideoHeight = kDefaultScreenVideoHeight,
+    this.screenVideoFps = kDefaultScreenVideoFps,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = kDefaultScreenshotJpegQuality,
     this.assistantKeepAliveSeconds = 120,
@@ -335,8 +349,11 @@ class AppSettings {
   final int screenVideoKbps;
 
   /// The most lines the live screen video may have; 0 sends the screen at its
-  /// own size. One of [kScreenVideoHeights].
+  /// own size, [kScreenVideoHalf] at half of it. One of [kScreenVideoHeights].
   final int screenVideoHeight;
+
+  /// The most frames a second the live screen video may have.
+  final int screenVideoFps;
 
   /// An API key is there for live sessions: chosen as the login (the saved one
   /// or OPENAI_API_KEY), or saved next to the ChatGPT login.
@@ -548,6 +565,7 @@ class AppSettings {
     LivePointerControl? livePointerControl,
     int? screenVideoKbps,
     int? screenVideoHeight,
+    int? screenVideoFps,
     double? screenshotScale,
     int? screenshotJpegQuality,
     int? assistantKeepAliveSeconds,
@@ -602,6 +620,7 @@ class AppSettings {
     livePointerControl: livePointerControl ?? this.livePointerControl,
     screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
     screenVideoHeight: screenVideoHeight ?? this.screenVideoHeight,
+    screenVideoFps: screenVideoFps ?? this.screenVideoFps,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
     assistantKeepAliveSeconds: assistantKeepAliveSeconds ?? this.assistantKeepAliveSeconds,
@@ -659,6 +678,7 @@ class AppSettings {
                     (liveSeesScreenVideo &&
                         (o.screenVideoKbps != screenVideoKbps ||
                             o.screenVideoHeight != screenVideoHeight ||
+                            o.screenVideoFps != screenVideoFps ||
                             o.livePointerControl != livePointerControl)) ||
                     (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
@@ -687,6 +707,7 @@ class AppSettings {
     'livePointerControl': livePointerControl.name,
     'screenVideoKbps': screenVideoKbps,
     'screenVideoHeight': screenVideoHeight,
+    'screenVideoFps': screenVideoFps,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
     'assistantKeepAliveSeconds': assistantKeepAliveSeconds,
@@ -767,6 +788,7 @@ class AppSettings {
       screenVideoHeight: kScreenVideoHeights.contains(j['screenVideoHeight'])
           ? j['screenVideoHeight'] as int
           : d.screenVideoHeight,
+      screenVideoFps: i('screenVideoFps', d.screenVideoFps).clamp(kMinScreenVideoFps, kMaxScreenVideoFps),
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),

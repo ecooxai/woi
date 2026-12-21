@@ -1132,6 +1132,39 @@ void main() {
       await env.stop(t);
     });
 
+    testWidgets('the screen video fps is typed, 10 by default, off without the video', (t) async {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = true;
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(
+          backendMode: BackendMode.apiKeyLive,
+          voiceModel: 'gpt-live-1.2',
+          apiKey: 'qa-only-key',
+          micMode: MicMode.muted,
+        ),
+      );
+      await pumpSettings(t, env, const Size(400, 800));
+      await search(t, 'video fps');
+      final fps = find.byKey(const ValueKey('setting-screen-video-fps'));
+      expect(t.widget<TextField>(fps).controller!.text, '10');
+      await t.enterText(fps, '5');
+      await t.pump(const Duration(milliseconds: 800));
+      await _settle(t);
+      expect(env.c.settings.screenVideoFps, 5);
+      await t.enterText(fps, '');
+      await t.pump(const Duration(milliseconds: 800));
+      await _settle(t);
+      expect(env.c.settings.screenVideoFps, 5, reason: 'an empty field keeps the last number');
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
+      await _settle(t);
+      expect(t.widget<TextField>(fps).enabled, isFalse);
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
     testWidgets('who clicks and types with GPT-Live is a choice, off without the video', (t) async {
       final supported = screenVideoSupported;
       addTearDown(() => screenVideoSupported = supported);

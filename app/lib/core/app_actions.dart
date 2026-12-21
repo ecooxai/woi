@@ -475,6 +475,14 @@ class AppActions {
         final lines = _screenVideoHeight(lv);
         next = s.copyWith(screenVideoHeight: lines);
         done = 'screen video size ${screenVideoHeightLabel(lines)}';
+      case 'screen_video_fps' || 'video_fps' || 'live_screen_video_fps' || 'screen_video_frame_rate':
+        final m = RegExp(r'\d+').firstMatch(lv);
+        if (m == null) {
+          throw AppActionError('screen video fps needs a number from $kMinScreenVideoFps to $kMaxScreenVideoFps');
+        }
+        final fps = int.parse(m[0]!).clamp(kMinScreenVideoFps, kMaxScreenVideoFps);
+        next = s.copyWith(screenVideoFps: fps);
+        done = 'screen video $fps fps';
       case 'recording_quality' || 'audio_quality' || 'recording_rate':
         final rates = c.recordingRates;
         final number = double.tryParse(RegExp(r'\d+(\.\d+)?').firstMatch(lv)?[0] ?? '');
@@ -618,7 +626,7 @@ class AppActions {
       default:
         throw AppActionError(
           'unknown setting "$key" (theme, mic_mode, voice, voice_model, compaction_threshold, run_in_terminal, '
-          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, live_pointer_control, screen_video_bitrate, screen_video_size, screenshot_delay, screenshot_quality, reply_delay, idle_standby, '
+          'edit_apply_delay, echo_cancellation, recording_quality, audio_route, stop_word_detection, stop_words, usage_guard, auto_screenshot, live_screen_video, live_pointer_control, screen_video_bitrate, screen_video_size, screen_video_fps, screenshot_delay, screenshot_quality, reply_delay, idle_standby, '
           'text_model_pointer, web_search, image_model, image_quality, camera_replaces_screenshot, thinking_chime, confirm_commands, fallback_to_direct, backend, '
           'compression_model, delegate_model, chat_pane, workspace)',
         );
@@ -650,8 +658,9 @@ class AppActions {
     return kbps.round().clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps);
   }
 
-  /// "native" / "1080p" / "1920x1080" / "720" -> lines (0 = the screen's own size).
+  /// "native" / "half" / "1080p" / "1920x1080" / "720" -> lines (0 = the screen's own size).
   static int _screenVideoHeight(String lv) {
+    if (RegExp(r'\bhalf\b').hasMatch(lv)) return kScreenVideoHalf;
     for (final m in RegExp(r'\d+').allMatches(lv)) {
       final n = int.parse(m[0]!);
       if (n > 0 && kScreenVideoHeights.contains(n)) return n;

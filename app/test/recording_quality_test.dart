@@ -225,7 +225,11 @@ void main() {
     expect(screenVideoScale(1440, 540), closeTo(2.667, 0.001));
     expect(screenVideoScale(1080, 1440), 1.0, reason: 'a small screen is not scaled up');
     expect(screenVideoScale(0, 720), 1.0, reason: 'no display known');
+    expect(screenVideoScale(1080, kScreenVideoHalf), 2.0, reason: 'half: 540 lines of a 1080-line screen');
+    expect(screenVideoScale(900, kScreenVideoHalf), 2.0);
+    expect(screenVideoScale(0, kScreenVideoHalf), 1.0);
     expect(const LiveRtcOptions().screenVideoHeight, 0);
+    expect(const LiveRtcOptions().screenVideoFps, 10);
   });
 
   test('the screen video starts at full speed', () {

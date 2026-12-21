@@ -183,9 +183,17 @@ void main() {
     for (final bad in [999, -1, '1080', null, 1080.5]) {
       expect(AppSettings.fromJson({'screenVideoHeight': bad}).screenVideoHeight, 0, reason: '$bad');
     }
+    expect(const AppSettings().screenVideoFps, 10);
+    expect(AppSettings.fromJson(const {}).screenVideoFps, 10, reason: 'old settings files send 10 fps');
+    final smoother = keyed.copyWith(screenVideoFps: 20);
+    expect(smoother.sessionDiffers(keyed), isTrue, reason: 'the frame rate is fixed when the call opens');
+    expect(noVideo.copyWith(screenVideoFps: 20).sessionDiffers(noVideo), isFalse);
+    expect(AppSettings.fromJson(smoother.toJson()).screenVideoFps, 20);
+    expect(AppSettings.fromJson(const {'screenVideoFps': 0}).screenVideoFps, 1);
+    expect(AppSettings.fromJson(const {'screenVideoFps': 120}).screenVideoFps, 30);
     expect(
       [for (final l in kScreenVideoHeights) screenVideoHeightLabel(l)],
-      ['Native (screen size)', '1440p', '1080p', '720p', '540p'],
+      ['Native (screen size)', 'Half (half the screen size)', '1440p', '1080p', '720p', '540p'],
     );
     expect(
       [

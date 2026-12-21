@@ -65,17 +65,24 @@ abstract interface class LiveRtcScreenVideo {
 }
 
 /// How the screen is streamed: at [LiveRtcOptions.screenVideoHeight] lines at
-/// most (by default its own size, so small text stays sharp), using at most
-/// [LiveRtcOptions.screenVideoKbps].
+/// most (by default its own size, so small text stays sharp), at most
+/// [LiveRtcOptions.screenVideoFps] frames a second, using at most
+/// [LiveRtcOptions.screenVideoKbps]. Saved screen clips use [kScreenVideoFps].
 const kScreenVideoFps = 8;
+
+/// [AppSettings.screenVideoHeight] value for half the screen's size.
+const kScreenVideoHalf = -2;
 
 /// The most lines a saved screen clip has.
 const kScreenVideoHeight = 1080;
 
 /// WebRTC's scaleResolutionDownBy for a screen [screenHeight] lines high sent
-/// at [wantHeight] lines at most (0 = its own size). Never scales up.
-double screenVideoScale(double screenHeight, int wantHeight) =>
-    wantHeight > 0 && screenHeight > wantHeight ? screenHeight / wantHeight : 1.0;
+/// at [wantHeight] lines at most (0 = its own size, [kScreenVideoHalf] = half
+/// of it). Never scales up.
+double screenVideoScale(double screenHeight, int wantHeight) {
+  if (wantHeight == kScreenVideoHalf) return screenHeight > 0 ? 2.0 : 1.0;
+  return wantHeight > 0 && screenHeight > wantHeight ? screenHeight / wantHeight : 1.0;
+}
 
 /// Device and processing options for a WebRTC transport.
 class LiveRtcOptions {
@@ -89,6 +96,7 @@ class LiveRtcOptions {
     this.screenVideo = false,
     this.screenVideoKbps = 1000,
     this.screenVideoHeight = 0,
+    this.screenVideoFps = 10,
     this.micKbps,
   });
 
@@ -113,6 +121,9 @@ class LiveRtcOptions {
 
   /// The most lines that video may have; 0 sends the screen at its own size.
   final int screenVideoHeight;
+
+  /// The most frames a second that video may have.
+  final int screenVideoFps;
 
   /// The most the microphone's Opus audio may use (kbit/s); null leaves it to
   /// WebRTC (about 32 for speech).

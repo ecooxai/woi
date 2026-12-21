@@ -20,6 +20,7 @@ void registerGptLive() {
           screenVideo: ctx.settings.liveSeesScreenVideo,
           screenVideoKbps: ctx.settings.screenVideoKbps,
           screenVideoHeight: ctx.settings.screenVideoHeight,
+          screenVideoFps: ctx.settings.screenVideoFps,
           micKbps: ctx.settings.liveMicKbps,
         ),
         captureDeviceProvider: ctx.settings.echoCancellation && ctx.audio is ExternalEchoCapture

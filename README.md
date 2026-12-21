@@ -4,8 +4,8 @@ Stack: Flutter (Dart), Linux and Android. Audio models use gpt-live or realtime;
 connect with Codex login or an OpenAI API key. Both open GPT-Live 1.2 and newer; older
 gpt-live versions need the Codex login. With the Codex login and a saved API key, GPT-Live
 1.2 on a Linux X11 desktop also uses the key. Sessions on the key are billed to it, answer
-sooner, speak with the Direct voice and, on X11, see the screen as live video (at its own size by default, or 1440p, 1080p, 720p or 540p
-as set in Settings > Screen video size; 8 fps, up to 1 Mbit/s unless Settings say otherwise). Settings can also turn the video off.
+sooner, speak with the Direct voice and, on X11, see the screen as live video (at its own size by default, at half of it, or 1440p, 1080p, 720p or 540p
+as set in Settings > Screen video size; 10 fps by default, set in Settings > Screen video fps; up to 1 Mbit/s unless Settings say otherwise). Settings can also turn the video off.
 See docs/PLAN.md.
 
 ## Build

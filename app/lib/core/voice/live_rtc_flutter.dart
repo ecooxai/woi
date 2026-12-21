@@ -95,7 +95,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
           sendEncodings: [
             RTCRtpEncoding(
               maxBitrate: options.screenVideoKbps * 1000,
-              maxFramerate: kScreenVideoFps,
+              maxFramerate: options.screenVideoFps,
               scaleResolutionDownBy: screenVideoScale(height, options.screenVideoHeight),
             ),
           ],
@@ -136,7 +136,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
           'video': {
             // Screen "0" is the first one; without it the plugin may pick a window.
             'deviceId': {'exact': '0'},
-            'mandatory': {'frameRate': kScreenVideoFps.toDouble()},
+            'mandatory': {'frameRate': options.screenVideoFps.toDouble()},
             'cursor': 'always',
           },
           'audio': false,

@@ -43,6 +43,7 @@ class _SettingsViewState extends State<SettingsView> {
   late final _imageModel = TextEditingController(text: _s.imageModel);
   late final _workspace = TextEditingController(text: _s.workspaceDir);
   late final _stopWords = TextEditingController(text: _s.stopWords.join(', '));
+  late final _screenVideoFps = TextEditingController(text: '${_s.screenVideoFps}');
 
   /// Model choices showing the custom-id field.
   final _customModel = <String>{};
@@ -91,12 +92,14 @@ class _SettingsViewState extends State<SettingsView> {
     'imageModel': _imageModel,
     'workspaceDir': _workspace,
     'stopWords': _stopWords,
+    'screenVideoFps': _screenVideoFps,
   };
 
   static bool _same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
   String _editorValue(String field, AppSettings settings) => switch (field) {
     'stopWords' => settings.stopWords.join(', '),
+    'screenVideoFps' => '${settings.screenVideoFps}',
     _ => settings.toJson()[field] as String? ?? '',
   };
 
@@ -212,6 +215,7 @@ class _SettingsViewState extends State<SettingsView> {
     _imageModel.dispose();
     _workspace.dispose();
     _stopWords.dispose();
+    _screenVideoFps.dispose();
     widget.find?.detach(this);
     _scroll.dispose();
     super.dispose();
@@ -512,6 +516,30 @@ class _SettingsViewState extends State<SettingsView> {
             onChanged: (v) => _apply(_s.copyWith(screenVideoHeight: v)),
           ),
           keywords: 'desktop stream video resolution size height lines 1080p 720p native sharp gpt-live',
+        ),
+      if (screenVideoSupported)
+        _Item(
+          'Screen video fps',
+          '',
+          detail:
+              'Frames a second of the live screen video, $kMinScreenVideoFps to $kMaxScreenVideoFps '
+              '(default $kDefaultScreenVideoFps). More frames need more bitrate.',
+          (w) => TextField(
+            key: const ValueKey('setting-screen-video-fps'),
+            controller: _screenVideoFps,
+            enabled: _s.liveScreenVideo && _s.hasLiveKey,
+            style: body(14),
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
+            decoration: const InputDecoration(hintText: '$kDefaultScreenVideoFps', suffixText: 'fps', isDense: true),
+            onChanged: (v) {
+              final fps = int.tryParse(v);
+              if (fps == null) return;
+              final next = _s.copyWith(screenVideoFps: fps.clamp(kMinScreenVideoFps, kMaxScreenVideoFps));
+              _apply(next, debounce: true, field: 'screenVideoFps');
+            },
+          ),
+          keywords: 'desktop stream video frame rate framerate fps frames per second gpt-live',
         ),
       _Item(
         'Confirm shell commands',
