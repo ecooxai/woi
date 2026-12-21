@@ -45,10 +45,18 @@ class ModelClickLab {
     required this.backend,
     PlatformUrlOpener? opener,
     ModelClickLabAssetLoader? loadAsset,
+    this.port = defaultPort,
   }) : _opener = opener ?? defaultUrlOpener(),
        _loadAsset = loadAsset ?? _bundledAsset;
 
+  /// Fixed local port, so the lab address stays the same between runs.
+  static const defaultPort = 11220;
+
   final ModelClickLabBackend backend;
+
+  /// Preferred port; 0 picks any free one. A busy port falls back to a free
+  /// port, so the lab still opens.
+  final int port;
   final PlatformUrlOpener _opener;
   final ModelClickLabAssetLoader _loadAsset;
 
@@ -153,11 +161,8 @@ class ModelClickLab {
     if (_closed) throw _closedError();
     final HttpServer server;
     try {
-      server = await HttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        0,
-        shared: false,
-      );
+      server = await _bind(port)
+          .catchError((Object _) => _bind(0), test: (_) => port != 0);
     } catch (_) {
       throw const ModelClickLabException(
         'host_unavailable',
@@ -187,6 +192,9 @@ class ModelClickLab {
     );
     return _launchUrl(server);
   }
+
+  static Future<HttpServer> _bind(int port) =>
+      HttpServer.bind(InternetAddress.loopbackIPv4, port, shared: false);
 
   Uri _launchUrl(HttpServer server) => Uri(
     scheme: 'http',

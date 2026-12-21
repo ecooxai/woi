@@ -89,10 +89,11 @@ class _Reply {
 }
 
 class _Harness {
-  _Harness({ModelClickLabAssetLoader? loadAsset}) {
+  _Harness({ModelClickLabAssetLoader? loadAsset, int port = 0}) {
     host = ModelClickLab(
       backend: backend,
       opener: opener,
+      port: port,
       loadAsset:
           loadAsset ??
           (name) async => Uint8List.fromList(utf8.encode('bundled $name')),
@@ -205,6 +206,24 @@ void main() {
       harness.request('/'),
       throwsA(anyOf(isA<SocketException>(), isA<HttpException>())),
     );
+  });
+
+  test('uses its fixed port and falls back to a free one when busy', () async {
+    expect(ModelClickLab.defaultPort, 11220);
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final wanted = probe.port;
+    await probe.close();
+    final fixed = _Harness(port: wanted);
+    addTearDown(fixed.close);
+    fixed.launch = await fixed.host.open();
+    expect(fixed.launch.port, wanted);
+
+    final busy = _Harness(port: wanted);
+    addTearDown(busy.close);
+    busy.launch = await busy.host.open();
+    expect(busy.launch.port, isNot(wanted));
+    final page = await busy.request('/', authorized: false);
+    expect(page.status, HttpStatus.ok);
   });
 
   test(
