@@ -36,10 +36,10 @@ import 'settings_screen.dart';
 
 export '../../core/app_actions.dart' show HomeView;
 
-/// From this width the chat (history and input) is always docked on the
+/// Wider than this the chat (history and input) is always docked on the
 /// right and the left pane shows the selected tab (Note, Terminal,
 /// Settings).
-const kWideBreakpoint = 1000.0;
+const kWideBreakpoint = 700.0;
 
 /// The docked chat pane never gets narrower than this.
 const kChatPaneMinWidth = 360.0;
@@ -121,8 +121,8 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 /// The main UI: the tab strip (Note, Chat, Terminal, Settings), the
-/// selected tab and the composer; from [kWideBreakpoint] the chat is docked
-/// on the right. Hosted by [HomeScreen] and, [embedded], by the Android
+/// selected tab and the composer; wider than [kWideBreakpoint] the chat is
+/// docked on the right. Hosted by [HomeScreen] and, [embedded], by the Android
 /// assist panel (always the narrow layout there). The history button opens
 /// the end drawer of the enclosing [Scaffold].
 class WoiTabs extends StatefulWidget {
@@ -228,7 +228,7 @@ class WoiTabsState extends State<WoiTabs> {
   HomeView get view => _view;
 
   /// Wide window: chat docked on the right, always visible.
-  bool get _wide => !widget.embedded && _width >= kWideBreakpoint;
+  bool get _wide => !widget.embedded && _width > kWideBreakpoint;
   bool get _chatVisible => _wide || _view == HomeView.chat;
   bool get _noteVisible => (_wide ? _leftView : _view) == HomeView.note;
 

@@ -179,6 +179,20 @@ void main() {
     }
   });
 
+  testWidgets('a window wider than 700 always shows the chat on the right', (t) async {
+    final env = _Env();
+    await env.start(t, savedSettings: const AppSettings(micMode: MicMode.muted));
+    addTearDown(() => env.stop(t));
+    await _pumpHome(t, env.c, const Size(701, 800));
+    await _settle(t);
+    final pane = find.byKey(const ValueKey('chat-pane'));
+    expect(pane, findsOneWidget);
+    expect(t.getRect(pane).right, closeTo(701, 1));
+    await _pumpHome(t, env.c, const Size(700, 800));
+    await _settle(t);
+    expect(pane, findsNothing, reason: '700 and narrower: one view at a time');
+  });
+
   testWidgets('selected tab stays visible through viewport and text-scale changes without following manual scroll', (
     t,
   ) async {
@@ -790,7 +804,7 @@ void main() {
     testWidgets('Settings is a tab: Ctrl+4, Ctrl+, and voice select it, Esc goes back', (t) async {
       final env = _Env();
       await env.start(t);
-      await _pumpHome(t, env.c, const Size(900, 900));
+      await _pumpHome(t, env.c, const Size(700, 900));
       final a = env.c.actions;
       Future<void> ctrl(LogicalKeyboardKey k) async {
         await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -931,7 +945,7 @@ void main() {
     testWidgets('Run sends the cursor line as a user turn shown in the chat', (t) async {
       final env = _Env();
       await env.start(t);
-      await _pumpHome(t, env.c, const Size(900, 900));
+      await _pumpHome(t, env.c, const Size(700, 900));
       expect(env.c.pipeline.status, SessionStatus.connected);
 
       final editor = t.state<NoteEditorState>(find.byType(NoteEditor));
