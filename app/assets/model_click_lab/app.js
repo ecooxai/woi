@@ -328,7 +328,7 @@
   function setStatus(message,kind=''){$('run-status').textContent=message;$('run-status').className=`run-status ${kind}`;}
   function lockControls(){
     const locked=state.inFlight||state.batching||state.switching||state.loadingModels;
-    for(const id of ['resolution','button-count','randomize','instruction','suggest-click','suggest-move','another-target','expected-target','expected-action','seed','apply-seed','refresh-models','api-key','save-api-key','clear-api-key'])$(id).disabled=locked;
+    for(const id of ['resolution','video-scale','button-count','randomize','instruction','suggest-click','suggest-move','another-target','expected-target','expected-action','seed','apply-seed','refresh-models','api-key','save-api-key','clear-api-key'])$(id).disabled=locked;
     for(const el of document.querySelectorAll('input[name=model]'))el.disabled=locked||el.dataset.available==='false';
     for(const el of document.querySelectorAll('input[name=auth-mode],input[name=speed-tier]'))el.disabled=locked;
     for(const el of document.querySelectorAll('.view-capture'))el.disabled=locked;
@@ -383,7 +383,7 @@
         const pen=still.getContext('2d',{alpha:false}),draw=()=>pen.drawImage(picture,0,0);draw();
         track=still.captureStream(10).getVideoTracks()[0];track.contentHint='detail';
         const parameters=video.sender.getParameters();parameters.degradationPreference='maintain-resolution';
-        for(const encoding of parameters.encodings||[]){encoding.scaleResolutionDownBy=1;encoding.maxBitrate=8000000;}
+        for(const encoding of parameters.encodings||[]){encoding.scaleResolutionDownBy=Number($('video-scale').value)||1;encoding.maxBitrate=8000000;}
         await video.sender.setParameters(parameters).catch(()=>{});
         await video.sender.replaceTrack(track);timer=setInterval(draw,100);
         const stats=async()=>{let found=null;(await video.sender.getStats()).forEach(v=>{if(v.type==='outbound-rtp')found=v;});return found;};
