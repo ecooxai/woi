@@ -270,6 +270,7 @@ class AppSettings {
     this.idleStandbySeconds = kDefaultIdleStandbySeconds,
     this.useLatestModels = true,
     this.knownModels = const [],
+    this.screenSize = '',
   });
 
   final BackendMode backendMode;
@@ -482,6 +483,10 @@ class AppSettings {
   /// version the user chose on purpose.
   final List<String> knownModels;
 
+  /// The screen size Woi last saw, as "1920x1080" ('' = not seen yet): a
+  /// different size at start or later is told to the model.
+  final String screenSize;
+
   /// The voice used by the current backend mode.
   String get activeVoice => _usesLiveVoice ? liveVoice : voice;
 
@@ -600,6 +605,7 @@ class AppSettings {
     int? idleStandbySeconds,
     bool? useLatestModels,
     List<String>? knownModels,
+    String? screenSize,
   }) => AppSettings(
     backendMode: backendMode ?? this.backendMode,
     apiKey: apiKey ?? this.apiKey,
@@ -656,6 +662,7 @@ class AppSettings {
     idleStandbySeconds: idleStandbySeconds ?? this.idleStandbySeconds,
     useLatestModels: useLatestModels ?? this.useLatestModels,
     knownModels: knownModels ?? this.knownModels,
+    screenSize: screenSize ?? this.screenSize,
   );
 
   /// The most GPT-Live's microphone audio may use (Opus); null: WebRTC's own
@@ -745,6 +752,7 @@ class AppSettings {
     'idleStandbySeconds': idleStandbySeconds,
     'useLatestModels': useLatestModels,
     'knownModels': knownModels,
+    'screenSize': screenSize,
   };
 
   factory AppSettings.fromJson(Map<String, Object?> j) {
@@ -842,6 +850,7 @@ class AppSettings {
       idleStandbySeconds: i('idleStandbySeconds', d.idleStandbySeconds).clamp(0, kMaxIdleStandbySeconds),
       useLatestModels: b('useLatestModels', d.useLatestModels),
       knownModels: j['knownModels'] is List ? (j['knownModels'] as List).whereType<String>().toList() : d.knownModels,
+      screenSize: j['screenSize'] is String ? j['screenSize'] as String : d.screenSize,
     );
   }
 }

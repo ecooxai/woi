@@ -2556,12 +2556,36 @@ class LiveWebRtcBackend extends VoiceBackend
   @override
   void updateScreenMemory(String text) => _screenMemory = text.trim();
 
+  /// Last screen size change, for every later delegation.
+  String _screenResizedNote = '';
+
+  @override
+  void screenResized(int width, int height, String note) {
+    final s = _session;
+    _screenResizedNote = note;
+    if (_closed || s == null || s.closed) return;
+    unawaited(() async {
+      await s.screen?.screenResized(width, height);
+      if (_closed || s.closed || !identical(_session, s)) return;
+      final frame = _seesVideo(s) ? s.screen?.screenFrameSize : null;
+      if (frame != null) {
+        _screenResizedNote =
+            '$note Screen video frames are now ${frame.width} x ${frame.height} pixels; '
+            'give screen positions in those pixels.';
+      }
+      final config = _config;
+      if (config != null && textModel) _sendSessionTools(config, s);
+      _appendContext(_screenResizedNote, channel: 'developer');
+    }());
+  }
+
   String? _delegationNote() {
     final recent = recentConversation?.call().trim() ?? '';
     final parts = [
       if (_summary != null && _summary!.trim().isNotEmpty) _summary!.trim(),
       if (recent.isNotEmpty) '$kRecentConversationNote\n$recent',
       if (_screenMemory.isNotEmpty) 'Earlier screens (described):\n$_screenMemory',
+      if (_screenResizedNote.isNotEmpty) _screenResizedNote,
       if (_appliedWrittenContext.isNotEmpty && _guardCurrent(_appliedWrittenCurrent)) _appliedWrittenContext,
     ];
     return parts.isEmpty ? null : parts.join('\n\n');

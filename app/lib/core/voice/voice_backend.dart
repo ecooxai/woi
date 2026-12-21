@@ -333,6 +333,10 @@ abstract class VoiceBackend {
   /// backends whose model context is text only and that delegate actions).
   void updateScreenMemory(String text) {}
 
+  /// The screen is now [width] x [height] pixels: [note] tells the model so
+  /// (positions it saw before no longer hold).
+  void screenResized(int width, int height, String note) {}
+
   void sendToolResult(String callId, String jsonOutput);
 
   void cancelResponse();

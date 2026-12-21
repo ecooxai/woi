@@ -251,6 +251,25 @@ void main() {
     expect(rig.screens.single.closed, isTrue);
   });
 
+  test('a new screen size restarts the video and is told to both models in frame pixels', () async {
+    final rig = _Rig(key: 'synthetic-key-a');
+    await rig.connect();
+    rig.backend.screenResized(800, 600, 'The screen resolution changed from 1000x750 to 800x600 pixels.');
+    await _wait(() => jsonEncode(rig.socket.sent).contains('800x600'));
+    expect(rig.screens.single.resizes, [(800, 600)]);
+    final update = rig.socket.ofType('session.update').last;
+    expect(update['event_id'], 'woi_tools');
+    final tools = ((update['session'] as Map)['delegation'] as Map)['responses'] as Map;
+    final props = ((tools['tools'] as List).first as Map)['parameters'] as Map;
+    expect(((props['properties'] as Map)['image_width'] as Map)['enum'], [800]);
+    expect(((props['properties'] as Map)['image_height'] as Map)['enum'], [600]);
+    // A silent note to GPT-Live; delegations get it with their context.
+    final note = rig.socket.sent.lastWhere((e) => jsonEncode(e).contains('800x600'));
+    expect(note['type'], 'session.thinking.append');
+    expect(jsonEncode(note), allOf(contains('from 1000x750 to 800x600'), contains('now 800 x 600 pixels')));
+    await rig.dispose();
+  });
+
   test('with the text model off GPT-Live works alone and is told so when it asks for work', () async {
     final rig = _Rig(key: 'synthetic-key-a', textModel: false);
     await rig.connect();

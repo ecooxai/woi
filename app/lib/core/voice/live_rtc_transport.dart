@@ -65,14 +65,19 @@ abstract interface class LiveRtcScreenVideo {
 
   /// Size in pixels of the frames the video line sends, when known.
   ({int width, int height})? get screenFrameSize;
+
+  /// The screen is now [width] x [height]: frames are measured from it, and a
+  /// running capture restarts at the new size.
+  Future<void> screenResized(int width, int height);
 }
 
 /// Frame size for a screen of [width] x [height] streamed at [wantHeight]
 /// ([screenVideoScale]); even, as encoders send them.
-({int width, int height})? screenFrameSizeFor(double width, double height, int wantHeight) {
+/// [scale] is the factor the video line already uses, when it was set.
+({int width, int height})? screenFrameSizeFor(double width, double height, int wantHeight, {double? scale}) {
   if (width <= 0 || height <= 0) return null;
-  final scale = screenVideoScale(height, wantHeight);
-  int even(double v) => (v / scale).round() ~/ 2 * 2;
+  final by = scale ?? screenVideoScale(height, wantHeight);
+  int even(double v) => (v / by).round() ~/ 2 * 2;
   return (width: even(width), height: even(height));
 }
 

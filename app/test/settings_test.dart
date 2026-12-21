@@ -242,6 +242,15 @@ void main() {
     expect(on.sessionDiffers(d), isFalse, reason: 'toggling it never reconnects');
   });
 
+  test('the last seen screen size round-trips and never reconnects', () {
+    const d = AppSettings();
+    expect(d.screenSize, '');
+    final seen = d.copyWith(screenSize: '800x600');
+    expect(AppSettings.fromJson(seen.toJson()).screenSize, '800x600');
+    expect(AppSettings.fromJson(const {'screenSize': 3}).screenSize, '');
+    expect(seen.sessionDiffers(d), isFalse);
+  });
+
   test('the Android audio route defaults to phone and round-trips through JSON', () {
     const d = AppSettings();
     expect(d.androidAudioRoute, AndroidAudioRoute.phone);

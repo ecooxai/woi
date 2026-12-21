@@ -39,6 +39,7 @@ class PlatformServices {
     this.authPath,
     this.autoScreenshot = _always,
     this.deviceNote = '',
+    this.screenSize,
     this.isMobile = false,
     CameraService? camera,
     this.mediaGrab = const NoMediaGrabber(),
@@ -76,6 +77,10 @@ class PlatformServices {
 
   /// Extra facts for the model about the device (empty on the desktop).
   final String deviceNote;
+
+  /// Current size of the whole screen in pixels, or null when unknown (the
+  /// app then falls back to Flutter's display size).
+  final Future<(int, int)?> Function()? screenSize;
 
   /// Phone/tablet: no sub-windows, touch targets, single-pane layout.
   final bool isMobile;

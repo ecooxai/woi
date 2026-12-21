@@ -377,6 +377,10 @@ class ScriptedBackend extends VoiceBackend {
   final toolResults = <(String, String)>[];
   int cancels = 0;
   bool closed = false;
+  final resizes = <(int, int, String)>[];
+
+  @override
+  void screenResized(int width, int height, String note) => resizes.add((width, height, note));
 
   void emit(BackendEvent e) => _events.add(e);
 
