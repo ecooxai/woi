@@ -222,13 +222,26 @@ final _terminalClass = RegExp(
 
 bool isTerminalWindowClass(String? windowClass) => windowClass != null && _terminalClass.hasMatch(windowClass);
 
+/// Keys a paste sends. A web terminal (xterm.js in a browser, its window class
+/// is the browser's) gets a raw ^V from Ctrl+V and pastes only on
+/// Ctrl+Shift+V, which browsers and most editors take as a plain-text paste.
+enum PasteKeys {
+  ctrlShiftV('Ctrl+Shift+V everywhere'),
+
+  /// Ctrl+Shift+V in known terminal windows, Ctrl+V elsewhere.
+  byWindow('Only in terminals');
+
+  const PasteKeys(this.label);
+  final String label;
+}
+
 /// Keys for an edit intent in a window of [windowClass].
-List<KeyChord> chordsForAction(KeyAction a, {String? windowClass}) {
+List<KeyChord> chordsForAction(KeyAction a, {String? windowClass, PasteKeys paste = PasteKeys.byWindow}) {
   final term = isTerminalWindowClass(windowClass);
   KeyChord c(String k, [bool shift = false]) => KeyChord(k, {KeyModifier.ctrl, if (shift || term) KeyModifier.shift});
   return switch (a) {
     KeyAction.copy => [c('c')],
-    KeyAction.paste => [c('v')],
+    KeyAction.paste => [c('v', paste == PasteKeys.ctrlShiftV)],
     KeyAction.cut => [c('x')],
     KeyAction.selectAll => [c('a')],
     KeyAction.undo => [

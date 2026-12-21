@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_controller.dart';
 import '../../platform/audio_io.dart';
+import '../../platform/key_chords.dart' show PasteKeys;
 import '../../platform/screen_capture.dart' show kMinScreenshotJpegQuality, kScreenshotScales;
 import '../../platform/android/android_accessibility.dart';
 import '../../core/auth/auth.dart';
@@ -482,6 +483,20 @@ class _SettingsViewState extends State<SettingsView> {
             onChanged: (v) => _apply(_s.copyWith(livePointerControl: v)),
           ),
           keywords: 'pointer mouse keyboard click type scroll drag delegate text model gpt-live control',
+        ),
+      if (screenVideoSupported)
+        _Item(
+          'Paste with Ctrl+Shift+V',
+          '',
+          detail: 'How Woi pastes long text. Web terminals in a browser paste only on Ctrl+Shift+V.',
+          (w) => _quickChoices<PasteKeys>(
+            id: 'paste-keys',
+            options: PasteKeys.values,
+            value: _s.pasteKeys,
+            label: (v) => v.label,
+            onChanged: (v) => _apply(_s.copyWith(pasteKeys: v)),
+          ),
+          keywords: 'paste clipboard ctrl+v ctrl+shift+v terminal webterm long text type keyboard',
         ),
       if (screenVideoSupported)
         _Item(

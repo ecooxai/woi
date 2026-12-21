@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../platform/key_chords.dart' show PasteKeys;
 import '../../platform/screen_capture.dart' show kDefaultScreenshotJpegQuality, kMinScreenshotJpegQuality;
 import '../auth/auth.dart';
 import '../responses/reasoning.dart';
@@ -237,6 +238,7 @@ class AppSettings {
     this.autoScreenshot = true,
     this.liveScreenVideo = true,
     this.livePointerControl = LivePointerControl.both,
+    this.pasteKeys = PasteKeys.ctrlShiftV,
     this.screenVideoKbps = kDefaultScreenVideoKbps,
     this.screenVideoHeight = kDefaultScreenVideoHeight,
     this.screenVideoFps = kDefaultScreenVideoFps,
@@ -344,6 +346,9 @@ class AppSettings {
   /// [livePointerActive]. In live tests at 1000 kbit/s GPT-Live hit the target as
   /// surely as the text model, in half the time.
   final LivePointerControl livePointerControl;
+
+  /// Keys Woi presses to paste text it enters (long text, paste actions).
+  final PasteKeys pasteKeys;
 
   /// The most the live screen video may use, in kbit/s.
   final int screenVideoKbps;
@@ -563,6 +568,7 @@ class AppSettings {
     bool? autoScreenshot,
     bool? liveScreenVideo,
     LivePointerControl? livePointerControl,
+    PasteKeys? pasteKeys,
     int? screenVideoKbps,
     int? screenVideoHeight,
     int? screenVideoFps,
@@ -618,6 +624,7 @@ class AppSettings {
     autoScreenshot: autoScreenshot ?? this.autoScreenshot,
     liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
     livePointerControl: livePointerControl ?? this.livePointerControl,
+    pasteKeys: pasteKeys ?? this.pasteKeys,
     screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
     screenVideoHeight: screenVideoHeight ?? this.screenVideoHeight,
     screenVideoFps: screenVideoFps ?? this.screenVideoFps,
@@ -705,6 +712,7 @@ class AppSettings {
     'autoScreenshot': autoScreenshot,
     'liveScreenVideo': liveScreenVideo,
     'livePointerControl': livePointerControl.name,
+    'pasteKeys': pasteKeys.name,
     'screenVideoKbps': screenVideoKbps,
     'screenVideoHeight': screenVideoHeight,
     'screenVideoFps': screenVideoFps,
@@ -784,6 +792,7 @@ class AppSettings {
       autoScreenshot: b('autoScreenshot', d.autoScreenshot),
       liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),
       livePointerControl: LivePointerControl.values.asNameMap()[j['livePointerControl']] ?? d.livePointerControl,
+      pasteKeys: PasteKeys.values.asNameMap()[j['pasteKeys']] ?? d.pasteKeys,
       screenVideoKbps: i('screenVideoKbps', d.screenVideoKbps).clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps),
       screenVideoHeight: kScreenVideoHeights.contains(j['screenVideoHeight'])
           ? j['screenVideoHeight'] as int

@@ -17,6 +17,7 @@ import '../platform/audio_io.dart';
 import '../platform/camera.dart';
 import '../platform/clipboard_access.dart';
 import '../platform/media_capture.dart';
+import '../platform/input_control.dart' show PasteKeysInput;
 import '../platform/media_viewer.dart';
 import '../tools/confirmation.dart';
 import '../tools/app_tools.dart';
@@ -555,6 +556,7 @@ class AppController extends ChangeNotifier {
       await agents.restore();
       if (platform.audio case final EchoCancellable ec) ec.echoCancellation = _settings.echoCancellation;
       if (platform.audio case final AudioRouted r) r.audioRoute = _settings.androidAudioRoute.name;
+      if (platform.input case final PasteKeysInput p) p.pasteKeys = _settings.pasteKeys;
       // Woi listens from launch: a mic muted in the last session comes back
       // on (push-to-talk stays push-to-talk). QA: WOI_MIC_MODE=muted (or
       // handsFree / pushToTalk) sets the launch mode for this run only.
@@ -931,6 +933,7 @@ class AppController extends ChangeNotifier {
     final prev = _settings;
     if (prev.lunaPointerActive && !next.lunaPointerActive) _interruptPointerControl();
     _settings = next;
+    if (platform.input case final PasteKeysInput p) p.pasteKeys = next.pasteKeys;
     contextManager
       ..threshold = next.compressionThreshold
       ..compressionModel = compactionChoice.model

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/settings/settings.dart';
+import 'package:woi/platform/key_chords.dart' show PasteKeys;
 import 'package:woi/core/auth/auth.dart';
 
 import 'package:woi/core/voice/backend_factory.dart';
@@ -215,6 +216,13 @@ void main() {
     final b = sel.backend as RealtimeWsBackend;
     expect(b.vadSilenceMs, 3000);
     await b.close();
+  });
+
+  test('paste keys default to Ctrl+Shift+V and persist', () {
+    expect(AppSettings.fromJson(const {}).pasteKeys, PasteKeys.ctrlShiftV);
+    final byWindow = const AppSettings().copyWith(pasteKeys: PasteKeys.byWindow);
+    expect(AppSettings.fromJson(byWindow.toJson()).pasteKeys, PasteKeys.byWindow);
+    expect(AppSettings.fromJson(const {'pasteKeys': 'nonsense'}).pasteKeys, PasteKeys.ctrlShiftV);
   });
 
   test('idle standby defaults to 60 s, 0 is off, and is clamped', () {

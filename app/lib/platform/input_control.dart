@@ -29,6 +29,11 @@ enum ScrollDirection { up, down, left, right }
 /// Optional press-and-move: the button goes down at the first of [points],
 /// moves through all of them in order and is released at the last one.
 /// [hold] waits for a long press before moving (picking up an item on a phone).
+/// Optional: which keys [KeyAction.paste] sends, from the user's setting.
+abstract interface class PasteKeysInput {
+  set pasteKeys(PasteKeys keys);
+}
+
 abstract interface class DragInput {
   Future<void> drag(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false});
 }

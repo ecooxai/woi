@@ -10,7 +10,7 @@ import 'exec_util.dart';
 import 'x11_key_target.dart';
 
 /// X11 input injection through xdotool.
-class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput {
+class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput, PasteKeysInput {
   LinuxInputControl({X11Windows? windows, this.control}) : targets = KeyTargetResolver(windows ?? XpropWindows());
 
   final ControlGuard? control;
@@ -18,6 +18,9 @@ class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput {
 
   /// Default `send_keys` target selection (active / remembered non-Woi window).
   final KeyTargetResolver targets;
+
+  @override
+  PasteKeys pasteKeys = PasteKeys.ctrlShiftV;
 
   String get _xdo => which('xdotool') ?? (throw MissingTool(['xdotool']));
 
@@ -272,7 +275,7 @@ class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput {
     }
     final List<KeyChord>? parsed = keys == null ? null : parseKeySequence(keys);
     final (win, active) = await targets.resolve(target);
-    final chords = parsed ?? chordsForAction(action!, windowClass: win.wmClass);
+    final chords = parsed ?? chordsForAction(action!, windowClass: win.wmClass, paste: pasteKeys);
     final needsFocus = active?.id != win.id;
     final restore = needsFocus && active != null && targets.isWoi(active) && shouldRestoreFocus(chords);
     await _visible('keyboard', () async {

@@ -106,6 +106,19 @@ void main() {
       expect(chordsForAction(KeyAction.escape).join(), 'escape');
       expect(chordsForAction(KeyAction.redo).join(), 'ctrl+shift+z');
     });
+    test('paste uses Ctrl+Shift+V everywhere when asked (web terminals in a browser)', () {
+      const everywhere = PasteKeys.ctrlShiftV;
+      expect(
+        chordsForAction(KeyAction.paste, windowClass: 'google-chrome Google-chrome', paste: everywhere).join(),
+        'ctrl+shift+v',
+      );
+      expect(chordsForAction(KeyAction.paste, windowClass: 'xterm XTerm', paste: everywhere).join(), 'ctrl+shift+v');
+      expect(
+        chordsForAction(KeyAction.copy, windowClass: 'google-chrome Google-chrome', paste: everywhere).join(),
+        'ctrl+c',
+      );
+      expect(chordsForAction(KeyAction.paste, windowClass: 'google-chrome Google-chrome').join(), 'ctrl+v');
+    });
     test('KeyAction.parse', () {
       expect(KeyAction.parse('select_all'), KeyAction.selectAll);
       expect(KeyAction.parse('select all'), KeyAction.selectAll);
