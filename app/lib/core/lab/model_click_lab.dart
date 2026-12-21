@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -38,7 +37,8 @@ class ModelClickLabException implements Exception {
 typedef ModelClickLabAssetLoader = Future<Uint8List> Function(String name);
 
 /// App-owned loopback host for the same UI as the standalone model click lab.
-/// A per-runtime token travels only in the launch fragment and API headers.
+/// Any page on the lab's own local address may use it, without a token:
+/// the host and origin guards keep other sites out.
 /// Opening a browser tab does not install a service or change authentication.
 class ModelClickLab {
   ModelClickLab({
@@ -75,7 +75,6 @@ class ModelClickLab {
   Future<Uri>? _opening;
   Future<void>? _closing;
   bool _closed = false;
-  String? _token;
   Map<String, Uint8List> _assets = const {};
   final _requestIds = <String>{};
   final _requestOrder = Queue<String>();
@@ -175,10 +174,6 @@ class ModelClickLab {
       throw _closedError();
     }
     _assets = assets;
-    final random = Random.secure();
-    _token = base64Url
-        .encode(List<int>.generate(32, (_) => random.nextInt(256)))
-        .replaceAll('=', '');
     _server = server;
     server.listen(
       (request) => unawaited(_serve(request, server)),
@@ -186,7 +181,6 @@ class ModelClickLab {
       onDone: () {
         if (identical(_server, server)) {
           _server = null;
-          _token = null;
         }
       },
     );
@@ -201,7 +195,6 @@ class ModelClickLab {
     host: InternetAddress.loopbackIPv4.address,
     port: server.port,
     path: '/',
-    fragment: 'woi_lab_token=$_token',
   );
 
   static ModelClickLabException _closedError() => const ModelClickLabException(
@@ -212,8 +205,12 @@ class ModelClickLab {
 
   void _checkRequest(HttpRequest request, HttpServer server) {
     if (_closed || !identical(_server, server)) throw _closedError();
-    final host = '${InternetAddress.loopbackIPv4.address}:${server.port}';
-    if (request.headers.value(HttpHeaders.hostHeader) != host) {
+    final hosts = {
+      '${InternetAddress.loopbackIPv4.address}:${server.port}',
+      'localhost:${server.port}',
+    };
+    final host = request.headers.value(HttpHeaders.hostHeader);
+    if (!hosts.contains(host)) {
       throw const ModelClickLabException(
         'invalid_host',
         'Only the local lab address is accepted.',
@@ -222,7 +219,7 @@ class ModelClickLab {
     }
     // Android browsers can label an app-launched page as cross-site. Allow
     // only the public entry document's top-level navigation; it contains no
-    // credentials or runtime token. Assets and APIs keep their origin guards.
+    // credentials. Assets and APIs keep their origin guards.
     final entryNavigation =
         request.method == 'GET' &&
         const {'/', '/index.html'}.contains(request.uri.path) &&
@@ -230,7 +227,7 @@ class ModelClickLab {
         request.headers.value('sec-fetch-dest') == 'document';
     if (!entryNavigation) {
       final origin = request.headers.value('origin');
-      if (origin != null && origin != 'http://$host') {
+      if (origin != null && !hosts.any((h) => origin == 'http://$h')) {
         throw const ModelClickLabException(
           'cross_origin',
           'Cross-origin lab requests are not accepted.',
@@ -246,30 +243,6 @@ class ModelClickLab {
         );
       }
     }
-    if (request.uri.path.startsWith('/api/')) {
-      final expected = _token;
-      final received = request.headers.value('x-woi-lab-token');
-      if (!_sameToken(received, expected)) {
-        throw const ModelClickLabException(
-          'lab_authorization',
-          'Open Model Click Lab from Woi Settings > Advanced to connect this page.',
-          status: 403,
-        );
-      }
-    }
-  }
-
-  static bool _sameToken(String? received, String? expected) {
-    if (expected == null ||
-        received == null ||
-        expected.length != received.length) {
-      return false;
-    }
-    var mismatch = 0;
-    for (var i = 0; i < expected.length; i++) {
-      mismatch |= expected.codeUnitAt(i) ^ received.codeUnitAt(i);
-    }
-    return mismatch == 0;
   }
 
   Future<Map<String, Object?>> _body(HttpRequest request) async {
@@ -450,7 +423,7 @@ class ModelClickLab {
       }
     } on ModelClickLabException catch (error) {
       _send(request.response, error.status, {
-        'error': redactSecrets(error.message, [?_token]),
+        'error': error.message,
         'error_code': error.code,
         'request_id': ?requestId,
       });
@@ -503,7 +476,6 @@ class ModelClickLab {
     final pending = _closing;
     if (pending != null) return pending;
     _closed = true;
-    _token = null;
     return _closing = _close();
   }
 

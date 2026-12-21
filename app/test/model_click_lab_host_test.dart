@@ -105,7 +105,6 @@ class _Harness {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   late final ModelClickLab host;
   late Uri launch;
-  String get token => Uri.splitQueryString(launch.fragment)['woi_lab_token']!;
   String get origin => 'http://${launch.authority}';
 
   Future<void> start() async {
@@ -115,14 +114,12 @@ class _Harness {
   Future<_Reply> request(
     String path, {
     String method = 'GET',
-    bool authorized = true,
     Map<String, String> headers = const {},
     Object? json,
     List<int>? bytes,
     bool chunked = false,
   }) async {
     final request = await client.openUrl(method, launch.resolve(path));
-    if (authorized) request.headers.set('X-Woi-Lab-Token', token);
     headers.forEach(request.headers.set);
     final body = bytes ?? (json == null ? null : utf8.encode(jsonEncode(json)));
     if (body != null) {
@@ -170,7 +167,11 @@ void main() {
     expect(harness.launch.host, InternetAddress.loopbackIPv4.address);
     expect(harness.launch.port, isPositive);
     expect(harness.launch.query, isEmpty);
-    expect(harness.token.length, greaterThanOrEqualTo(43));
+    expect(
+      harness.launch.fragment,
+      isEmpty,
+      reason: 'no token: the local address is enough',
+    );
     expect(harness.opener.calls.single.keepAlive, isFalse);
     expect(
       harness.backend.calls,
@@ -178,19 +179,18 @@ void main() {
       reason: 'Starting the host does not spend a provider request.',
     );
 
-    final html = await harness.request('/', authorized: false);
+    final html = await harness.request('/');
     expect(html.status, 200);
     expect(html.text, 'bundled index.html');
-    expect(html.text, isNot(contains(harness.token)));
     expect(html.headers.value('cache-control'), 'no-store');
     expect(html.headers.value('referrer-policy'), 'no-referrer');
     expect(
       html.headers.value('content-security-policy'),
       contains("frame-ancestors 'none'"),
     );
-    expect((await harness.request('/app.js', authorized: false)).status, 200);
-    expect((await harness.request('/app.css', authorized: false)).status, 200);
-    expect((await harness.request('/missing', authorized: false)).status, 404);
+    expect((await harness.request('/app.js')).status, 200);
+    expect((await harness.request('/app.css')).status, 200);
+    expect((await harness.request('/missing')).status, 404);
     expect(await harness.host.open(), harness.launch);
     expect(harness.opener.calls, hasLength(2));
     expect(assets, hasLength(3));
@@ -222,7 +222,7 @@ void main() {
     addTearDown(busy.close);
     busy.launch = await busy.host.open();
     expect(busy.launch.port, isNot(wanted));
-    final page = await busy.request('/', authorized: false);
+    final page = await busy.request('/');
     expect(page.status, HttpStatus.ok);
   });
 
@@ -309,11 +309,7 @@ void main() {
       'Sec-Fetch-Dest': 'document',
     };
     for (final path in ['/', '/index.html']) {
-      final response = await harness.request(
-        path,
-        authorized: false,
-        headers: androidNavigation,
-      );
+      final response = await harness.request(path, headers: androidNavigation);
       expect(response.status, 200);
       expect(response.text, 'bundled index.html');
       expect(response.headers.contentType?.mimeType, 'text/html');
@@ -321,27 +317,21 @@ void main() {
         response.headers.value('content-security-policy'),
         contains("frame-ancestors 'none'"),
       );
-      expect(response.text, isNot(contains(harness.token)));
     }
     final navigationWithoutOrigin = {...androidNavigation}..remove('Origin');
     expect(
-      (await harness.request(
-        '/',
-        authorized: false,
-        headers: navigationWithoutOrigin,
-      )).status,
+      (await harness.request('/', headers: navigationWithoutOrigin)).status,
       200,
     );
     final wrongHost = await harness.request(
       '/',
-      authorized: false,
       headers: {...androidNavigation, 'Host': 'outside.example'},
     );
     expect(wrongHost.status, 403);
     expect(wrongHost.json['error_code'], 'invalid_host');
 
     // The external document exception cannot authorize assets, frames, fetches,
-    // writes, or API requests, even when a valid runtime token is supplied.
+    // writes, or API requests.
     final missingMode = {...androidNavigation}..remove('Sec-Fetch-Mode');
     final missingDestination = {...androidNavigation}..remove('Sec-Fetch-Dest');
     for (final request in [
@@ -374,11 +364,13 @@ void main() {
     }
     final noToken = await harness.request(
       '/api/health',
-      authorized: false,
       headers: {'Origin': harness.origin, 'Sec-Fetch-Site': 'same-origin'},
     );
-    expect(noToken.status, 403);
-    expect(noToken.json['error_code'], 'lab_authorization');
+    expect(
+      noToken.status,
+      200,
+      reason: 'the page on the local address needs no token',
+    );
     expect(
       (await harness.request(
         '/api/health',
@@ -389,22 +381,20 @@ void main() {
     expect(harness.backend.calls, isEmpty);
   });
 
-  test('requires launch authorization and local request provenance before any backend call', () async {
+  test('needs no token on the local address but keeps other sites out before any backend call', () async {
     final harness = _Harness();
     addTearDown(harness.close);
     await harness.start();
     for (final headers in [
-      <String, String>{},
-      {'X-Woi-Lab-Token': 'wrong-token'},
-      {'X-Woi-Lab-Token': harness.token, 'Origin': 'https://outside.example'},
-      {'X-Woi-Lab-Token': harness.token, 'Origin': 'null'},
-      {'X-Woi-Lab-Token': harness.token, 'Sec-Fetch-Site': 'cross-site'},
-      {'X-Woi-Lab-Token': harness.token, 'Sec-Fetch-Site': 'same-site'},
-      {'X-Woi-Lab-Token': harness.token, 'Host': 'outside.example'},
+      {'Origin': 'https://outside.example'},
+      {'Origin': 'null'},
+      {'Sec-Fetch-Site': 'cross-site'},
+      {'Sec-Fetch-Site': 'same-site'},
+      {'Host': 'outside.example'},
+      {'Host': 'localhost.outside.example:${harness.launch.port}'},
     ]) {
       final response = await harness.request(
         '/api/connection',
-        authorized: false,
         headers: headers,
       );
       expect(response.status, 403);
@@ -417,6 +407,16 @@ void main() {
     );
     expect(connection.status, 200);
     expect(connection.json['backend'], 'fake');
+    final local = 'localhost:${harness.launch.port}';
+    final viaLocalhost = await harness.request(
+      '/api/connection',
+      headers: {
+        'Host': local,
+        'Origin': 'http://$local',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    );
+    expect(viaLocalhost.status, 200, reason: 'http://localhost:port works too');
     expect((await harness.request('/api/models')).json['refreshed'], isFalse);
     expect(
       (await harness.request('/api/models?refresh=1')).json['refreshed'],
@@ -444,6 +444,7 @@ void main() {
     );
     expect((await harness.request('/api/models', method: 'PUT')).status, 405);
     expect(harness.backend.calls, [
+      'connection',
       'connection',
       'models:false',
       'models:true',

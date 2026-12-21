@@ -1,15 +1,7 @@
 (() => {
   'use strict';
-  // The installed app supplies only a random loopback access token, never account credentials.
-  // Retain it in the fragment so reload works; fragments are not sent in HTTP requests.
-  const labToken = new URLSearchParams(location.hash.slice(1)).get('woi_lab_token');
-  function labFetch(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    if (labToken && typeof path === 'string' && path.startsWith('/api/')) {
-      headers.set('X-Woi-Lab-Token', labToken);
-    }
-    return fetch(path, {...options, headers});
-  }
+  // The app serves this page on its local address; its API needs no token.
+  const labFetch = (path, options = {}) => fetch(path, options);
   const $ = id => document.getElementById(id);
   const canvas = $('board'), ctx = canvas.getContext('2d');
   const marker = $('markers'), mark = marker.getContext('2d');
