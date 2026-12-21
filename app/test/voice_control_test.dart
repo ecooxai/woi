@@ -160,6 +160,14 @@ void main() {
     expect(await set('screen_video_bitrate', '500k'), 'screen video bitrate 500 kbit/s');
     expect(await set('screen_video_bitrate', '1'), 'screen video bitrate 1 Mbit/s');
     expect(c.settings.screenVideoKbps, 1000);
+    expect(await set('screen_video_size', '720p'), 'screen video size 720p');
+    expect(c.settings.screenVideoHeight, 720);
+    expect(await set('screen_video_size', '1920x1080'), 'screen video size 1080p');
+    expect(await set('screen_video_size', 'native'), 'screen video size Native (screen size)');
+    expect(c.settings.screenVideoHeight, 0);
+    final bad = await tool('app_control', {'action': 'set_setting', 'key': 'screen_video_size', 'value': '999'});
+    expect('$bad', contains('screen video size must be'));
+    expect(c.settings.screenVideoHeight, 0);
     expect(await set('recording_quality', 'standard'), 'recording quality Standard (24 kHz) (reconnecting)');
     for (var i = 0; i < 100 && c.settings.recordingRate != 24000; i++) {
       await settle();

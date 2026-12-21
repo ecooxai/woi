@@ -217,6 +217,17 @@ void main() {
     expect(withOpusBitrate('v=0\r\n', 64), 'v=0\r\n');
   });
 
+  test('the screen video is sent at the chosen size, never larger', () {
+    expect(screenVideoScale(1080, 0), 1.0, reason: 'native keeps the screen size');
+    expect(screenVideoScale(2160, 0), 1.0);
+    expect(screenVideoScale(2160, 1080), 2.0);
+    expect(screenVideoScale(1080, 720), 1.5);
+    expect(screenVideoScale(1440, 540), closeTo(2.667, 0.001));
+    expect(screenVideoScale(1080, 1440), 1.0, reason: 'a small screen is not scaled up');
+    expect(screenVideoScale(0, 720), 1.0, reason: 'no display known');
+    expect(const LiveRtcOptions().screenVideoHeight, 0);
+  });
+
   test('the screen video starts at full speed', () {
     const answer =
         'a=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\na=rtpmap:103 H264/90000\r\n'

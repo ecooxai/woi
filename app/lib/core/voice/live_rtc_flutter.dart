@@ -96,7 +96,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
             RTCRtpEncoding(
               maxBitrate: options.screenVideoKbps * 1000,
               maxFramerate: kScreenVideoFps,
-              scaleResolutionDownBy: height > kScreenVideoHeight ? height / kScreenVideoHeight : 1.0,
+              scaleResolutionDownBy: screenVideoScale(height, options.screenVideoHeight),
             ),
           ],
         ),

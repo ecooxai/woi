@@ -64,11 +64,18 @@ abstract interface class LiveRtcScreenVideo {
   Future<Map<String, Object?>> screenVideoStats();
 }
 
-/// How the screen is streamed: at its own size up to 1080 lines, so small text
-/// on a 1920x1080 desktop stays sharp (larger screens are scaled to 1080 lines).
-/// The most it may use is [LiveRtcOptions.screenVideoKbps].
+/// How the screen is streamed: at [LiveRtcOptions.screenVideoHeight] lines at
+/// most (by default its own size, so small text stays sharp), using at most
+/// [LiveRtcOptions.screenVideoKbps].
 const kScreenVideoFps = 8;
+
+/// The most lines a saved screen clip has.
 const kScreenVideoHeight = 1080;
+
+/// WebRTC's scaleResolutionDownBy for a screen [screenHeight] lines high sent
+/// at [wantHeight] lines at most (0 = its own size). Never scales up.
+double screenVideoScale(double screenHeight, int wantHeight) =>
+    wantHeight > 0 && screenHeight > wantHeight ? screenHeight / wantHeight : 1.0;
 
 /// Device and processing options for a WebRTC transport.
 class LiveRtcOptions {
@@ -81,6 +88,7 @@ class LiveRtcOptions {
     this.autoGainControl = true,
     this.screenVideo = false,
     this.screenVideoKbps = 1000,
+    this.screenVideoHeight = 0,
     this.micKbps,
   });
 
@@ -102,6 +110,9 @@ class LiveRtcOptions {
 
   /// The most that video may use (kbit/s); a still screen needs far less.
   final int screenVideoKbps;
+
+  /// The most lines that video may have; 0 sends the screen at its own size.
+  final int screenVideoHeight;
 
   /// The most the microphone's Opus audio may use (kbit/s); null leaves it to
   /// WebRTC (about 32 for speech).

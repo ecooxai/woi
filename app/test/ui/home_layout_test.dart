@@ -1102,6 +1102,36 @@ void main() {
       await env.stop(t);
     });
 
+    testWidgets('the screen video size is a choice, native by default, off without a key', (t) async {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = true;
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(
+          backendMode: BackendMode.apiKeyLive,
+          voiceModel: 'gpt-live-1.2',
+          apiKey: 'qa-only-key',
+          micMode: MicMode.muted,
+        ),
+      );
+      await pumpSettings(t, env, const Size(400, 800));
+      await search(t, 'video size');
+      final size = find.byKey(const ValueKey('select-screen-video-size'));
+      expect(t.widget<DropdownButton<int>>(size).value, 0);
+      expect(find.text('Native (screen size)'), findsOneWidget);
+      t.widget<DropdownButton<int>>(size).onChanged!(720);
+      await _settle(t);
+      expect(env.c.settings.screenVideoHeight, 720);
+      expect(t.widget<DropdownButton<int>>(size).value, 720);
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
+      await _settle(t);
+      expect(t.widget<DropdownButton<int>>(size).onChanged, isNull);
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
     testWidgets('who clicks and types with GPT-Live is a choice, off without the video', (t) async {
       final supported = screenVideoSupported;
       addTearDown(() => screenVideoSupported = supported);

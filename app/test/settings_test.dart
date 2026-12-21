@@ -172,6 +172,21 @@ void main() {
     expect(noVideo.copyWith(screenVideoKbps: 2000).sessionDiffers(noVideo), isFalse);
     expect(AppSettings.fromJson(sharper.toJson()).screenVideoKbps, 2000);
     expect(AppSettings.fromJson(const {'screenVideoKbps': 9}).screenVideoKbps, 250);
+    expect(AppSettings.fromJson(const {}).screenVideoHeight, 0, reason: 'old settings files send the native size');
+    expect(const AppSettings().screenVideoHeight, kDefaultScreenVideoHeight);
+    final fewerLines = keyed.copyWith(screenVideoHeight: 720);
+    expect(fewerLines.sessionDiffers(keyed), isTrue, reason: 'the size is fixed when the call opens');
+    expect(noVideo.copyWith(screenVideoHeight: 720).sessionDiffers(noVideo), isFalse);
+    for (final lines in kScreenVideoHeights) {
+      expect(AppSettings.fromJson(keyed.copyWith(screenVideoHeight: lines).toJson()).screenVideoHeight, lines);
+    }
+    for (final bad in [999, -1, '1080', null, 1080.5]) {
+      expect(AppSettings.fromJson({'screenVideoHeight': bad}).screenVideoHeight, 0, reason: '$bad');
+    }
+    expect(
+      [for (final l in kScreenVideoHeights) screenVideoHeightLabel(l)],
+      ['Native (screen size)', '1440p', '1080p', '720p', '540p'],
+    );
     expect(
       [
         for (final k in [250, 1000, 1250, 1500]) bitrateLabel(k),

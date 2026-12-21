@@ -181,6 +181,13 @@ const kScreenVideoKbpsStep = 250;
 String bitrateLabel(int kbps) =>
     kbps < 1000 ? '$kbps kbit/s' : '${(kbps / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} Mbit/s';
 
+/// [AppSettings.screenVideoHeight] choices in lines; 0 = the screen's own size.
+const kScreenVideoHeights = [0, 1440, 1080, 720, 540];
+const kDefaultScreenVideoHeight = 0;
+
+/// "Native (screen size)", "1080p".
+String screenVideoHeightLabel(int lines) => lines <= 0 ? 'Native (screen size)' : '${lines}p';
+
 /// [AppSettings.replyDelayMs] default and range.
 const kDefaultReplyDelayMs = 0;
 const kMinReplyDelayMs = 0;
@@ -218,6 +225,7 @@ class AppSettings {
     this.liveScreenVideo = true,
     this.livePointerControl = LivePointerControl.both,
     this.screenVideoKbps = kDefaultScreenVideoKbps,
+    this.screenVideoHeight = kDefaultScreenVideoHeight,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = kDefaultScreenshotJpegQuality,
     this.assistantKeepAliveSeconds = 120,
@@ -325,6 +333,10 @@ class AppSettings {
 
   /// The most the live screen video may use, in kbit/s.
   final int screenVideoKbps;
+
+  /// The most lines the live screen video may have; 0 sends the screen at its
+  /// own size. One of [kScreenVideoHeights].
+  final int screenVideoHeight;
 
   /// An API key is there for live sessions: chosen as the login (the saved one
   /// or OPENAI_API_KEY), or saved next to the ChatGPT login.
@@ -535,6 +547,7 @@ class AppSettings {
     bool? liveScreenVideo,
     LivePointerControl? livePointerControl,
     int? screenVideoKbps,
+    int? screenVideoHeight,
     double? screenshotScale,
     int? screenshotJpegQuality,
     int? assistantKeepAliveSeconds,
@@ -588,6 +601,7 @@ class AppSettings {
     liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
     livePointerControl: livePointerControl ?? this.livePointerControl,
     screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
+    screenVideoHeight: screenVideoHeight ?? this.screenVideoHeight,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
     assistantKeepAliveSeconds: assistantKeepAliveSeconds ?? this.assistantKeepAliveSeconds,
@@ -643,7 +657,9 @@ class AppSettings {
                     o.liveUsesApiKey != liveUsesApiKey ||
                     o.liveSeesScreenVideo != liveSeesScreenVideo ||
                     (liveSeesScreenVideo &&
-                        (o.screenVideoKbps != screenVideoKbps || o.livePointerControl != livePointerControl)) ||
+                        (o.screenVideoKbps != screenVideoKbps ||
+                            o.screenVideoHeight != screenVideoHeight ||
+                            o.livePointerControl != livePointerControl)) ||
                     (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
 
@@ -670,6 +686,7 @@ class AppSettings {
     'liveScreenVideo': liveScreenVideo,
     'livePointerControl': livePointerControl.name,
     'screenVideoKbps': screenVideoKbps,
+    'screenVideoHeight': screenVideoHeight,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
     'assistantKeepAliveSeconds': assistantKeepAliveSeconds,
@@ -747,6 +764,9 @@ class AppSettings {
       liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),
       livePointerControl: LivePointerControl.values.asNameMap()[j['livePointerControl']] ?? d.livePointerControl,
       screenVideoKbps: i('screenVideoKbps', d.screenVideoKbps).clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps),
+      screenVideoHeight: kScreenVideoHeights.contains(j['screenVideoHeight'])
+          ? j['screenVideoHeight'] as int
+          : d.screenVideoHeight,
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),

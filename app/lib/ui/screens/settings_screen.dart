@@ -498,6 +498,21 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           keywords: 'desktop stream video quality mbps kbps bandwidth gpt-live',
         ),
+      if (screenVideoSupported)
+        _Item(
+          'Screen video size',
+          '',
+          detail: 'Size of the live screen video. Native keeps small text sharp; smaller sizes need less bitrate.',
+          (w) => _select<int>(
+            id: 'screen-video-size',
+            options: kScreenVideoHeights,
+            value: _s.screenVideoHeight,
+            label: screenVideoHeightLabel,
+            enabled: _s.liveScreenVideo && _s.hasLiveKey,
+            onChanged: (v) => _apply(_s.copyWith(screenVideoHeight: v)),
+          ),
+          keywords: 'desktop stream video resolution size height lines 1080p 720p native sharp gpt-live',
+        ),
       _Item(
         'Confirm shell commands',
         '',
