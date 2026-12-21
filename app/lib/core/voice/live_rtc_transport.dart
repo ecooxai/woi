@@ -64,11 +64,11 @@ abstract interface class LiveRtcScreenVideo {
   Future<Map<String, Object?>> screenVideoStats();
 }
 
-/// How the screen is streamed: GPT-Live samples and shrinks the frames itself,
-/// and 720 lines stay as readable as 1080 (measured). The most it may use is
-/// [LiveRtcOptions.screenVideoKbps].
+/// How the screen is streamed: at its own size up to 1080 lines, so small text
+/// on a 1920x1080 desktop stays sharp (larger screens are scaled to 1080 lines).
+/// The most it may use is [LiveRtcOptions.screenVideoKbps].
 const kScreenVideoFps = 8;
-const kScreenVideoHeight = 720;
+const kScreenVideoHeight = 1080;
 
 /// Device and processing options for a WebRTC transport.
 class LiveRtcOptions {
