@@ -297,6 +297,10 @@ class _LinuxMic implements MicStream {
   }
 }
 
+/// The Linux player around [command] (tests: spawn counting).
+@visibleForTesting
+PcmPlayer linuxPcmPlayerForTest((String, List<String>) Function() command) => _LinuxPcmPlayer(command, 40);
+
 class _LinuxPcmPlayer implements PcmPlayer {
   _LinuxPcmPlayer(this._command, int latencyMs)
     : _clock = PlaybackClock(outputLatency: Duration(milliseconds: latencyMs + 20));
@@ -304,7 +308,7 @@ class _LinuxPcmPlayer implements PcmPlayer {
   final (String, List<String>) Function() _command;
   final PlaybackClock _clock;
   Process? _proc;
-  Future<Process>? _spawning;
+  Future<Process?>? _spawning;
   final List<Uint8List> _pending = [];
   int _generation = 0;
   bool _closed = false;
@@ -313,33 +317,46 @@ class _LinuxPcmPlayer implements PcmPlayer {
     await _ensureProcess();
   }
 
-  Future<Process> _ensureProcess() {
+  // Never spawns after close(), and an outdated spawn (stop() or close()
+  // raced it) only kills its own process: respawning from there looped
+  // forever, forking the whole app ~35 times a second.
+  Future<Process?> _ensureProcess() {
+    if (_closed) return Future.value();
     final existing = _proc;
     if (existing != null) return Future.value(existing);
-    return _spawning ??= () async {
-      final gen = _generation;
-      final (exe, args) = _command();
-      final p = await Process.start(exe, args);
-      p.stdout.drain<void>();
-      p.stderr.drain<void>();
-      p.stdin.done.catchError((_) {});
-      unawaited(
-        p.exitCode.then((_) {
-          if (identical(_proc, p)) _proc = null;
-        }),
-      );
-      _spawning = null;
-      if (gen != _generation || _closed) {
-        p.kill(ProcessSignal.sigkill);
-        return _ensureProcess();
-      }
-      _proc = p;
-      for (final c in _pending) {
-        _safeAdd(p, c);
-      }
-      _pending.clear();
-      return p;
-    }();
+    return _spawning ??= _spawn();
+  }
+
+  Future<Process?> _spawn() async {
+    final gen = _generation;
+    final (exe, args) = _command();
+    final Process p;
+    try {
+      p = await Process.start(exe, args);
+    } catch (_) {
+      if (gen == _generation) _spawning = null;
+      rethrow;
+    }
+    p.stdout.drain<void>();
+    p.stderr.drain<void>();
+    p.stdin.done.catchError((_) {});
+    unawaited(
+      p.exitCode.then((_) {
+        if (identical(_proc, p)) _proc = null;
+      }),
+    );
+    if (gen != _generation || _closed) {
+      // stop() already started a fresh spawn; close() wants none.
+      p.kill(ProcessSignal.sigkill);
+      return null;
+    }
+    _spawning = null;
+    _proc = p;
+    for (final c in _pending) {
+      _safeAdd(p, c);
+    }
+    _pending.clear();
+    return p;
   }
 
   void _safeAdd(Process p, Uint8List data) {
@@ -385,6 +402,8 @@ class _LinuxPcmPlayer implements PcmPlayer {
   Future<void> close() async {
     _closed = true;
     _generation++;
+    _pending.clear();
+    _spawning = null;
     _proc?.kill(ProcessSignal.sigkill);
     _proc = null;
     _clock.dispose();

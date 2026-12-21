@@ -158,7 +158,7 @@ void main() {
     r.userStops();
     await waitFor(() => _written(r) > 0);
     r.backend.cancelResponse();
-    expect(r.players.single.stops, greaterThan(0));
+    expect(r.players.single.closed, isTrue, reason: 'close() silences it without a spare player');
     expect(r.rtc.speakerEnabled, isFalse, reason: 'muted until the next turn');
   });
 

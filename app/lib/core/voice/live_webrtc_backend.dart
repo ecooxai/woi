@@ -2762,7 +2762,8 @@ class LiveWebRtcBackend extends VoiceBackend
     _quietTimer?.cancel();
     _quietTimer = null;
     final p = q.player;
-    if (p != null) unawaited(p.stop().then((_) => p.close()).catchError((Object _) {}));
+    // close() alone: stop() would spawn a warm player just to kill it.
+    if (p != null) unawaited(p.close().catchError((Object _) {}));
     if (why != 'done') _player.clock.reset();
     if (!_speakerMuted) _rtc?.setSpeakerEnabled(true);
     debugPrint('gpt-live held reply ended ($why) t=${DateTime.now().millisecondsSinceEpoch}');
