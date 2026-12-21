@@ -251,6 +251,8 @@ class LiveWebRtcBackend extends VoiceBackend
     this.recentConversation,
     this.speechEagerness = 'high',
     this.vadStopMs = 550,
+    this.speakAfterQuietMs,
+    this.quietReplyPlayer,
     this.swapQuiet = const Duration(milliseconds: 1500),
     this.swapPoll = const Duration(milliseconds: 250),
     this.swapAttempts = 3,
@@ -334,6 +336,15 @@ class LiveWebRtcBackend extends VoiceBackend
   final String Function()? recentConversation;
   final int vadStopMs;
 
+  /// The model may answer while the user still talks (full duplex): its
+  /// text shows at once, but its voice waits until the user has been quiet
+  /// this long (ms; 0 or null: speak at once). Needs [quietReplyPlayer].
+  final int Function()? speakAfterQuietMs;
+
+  /// Plays a held reply later through the system output: the WebRTC track
+  /// only plays in real time. Null: replies always play at once.
+  final Future<PcmPlayer> Function()? quietReplyPlayer;
+
   /// Compaction swap ([applySummary]): how long the call must have been idle,
   /// how often to check, and how many prepared sessions may be discarded
   /// because the conversation moved on before giving up.
@@ -381,6 +392,13 @@ class LiveWebRtcBackend extends VoiceBackend
 
   // ---- user speech state
   late final EnergyVad _vad = EnergyVad(stopMs: vadStopMs);
+  // What the local VAD hears now (the server-side user turn can close while
+  // the user still talks), and when the voice last ended.
+  bool _voiceActive = false;
+  DateTime? _voiceEndedAt;
+  // Reply audio held while the user talks; played once they are quiet.
+  _QuietReply? _heldReply;
+  Timer? _quietTimer;
   bool _userSpeaking = false;
   // Client key of the user turn the pipeline is filling. It stays open across
   // VAD pauses until the server finishes the turn or the assistant takes the
@@ -1895,6 +1913,7 @@ class LiveWebRtcBackend extends VoiceBackend
     debugPrint(
       'gpt-live turn open (muted=$_speakerMuted held=$_replyHeld drop=$_dropTurn) t=${DateTime.now().millisecondsSinceEpoch}',
     );
+    if (!_dropTurn && _heldReply == null && _userStillTalking) _holdReply();
     if (_dropTurn) {
       _interrupted = true;
       _mute();
@@ -1926,7 +1945,16 @@ class LiveWebRtcBackend extends VoiceBackend
     if (until > _emittedUntilMs) {
       final pcm = _out.slice(_emittedUntilMs, until);
       _emittedUntilMs = until;
-      if (pcm.isNotEmpty && !_speakerMuted && !_dropTurn) _emit(AssistantAudioDelta(pcm));
+      if (pcm.isNotEmpty && !_speakerMuted && !_dropTurn) {
+        final q = _heldReply;
+        if (q == null) {
+          _emit(AssistantAudioDelta(pcm));
+        } else {
+          // Kept for the message now; heard once the user is quiet.
+          _emit(AssistantAudioDelta(pcm, held: true));
+          q.add(pcm);
+        }
+      }
     }
     final closeAt = _assistantCloseAtMs;
     if (closeAt != null && _outEndMs >= closeAt) _finishAssistant();
@@ -1971,8 +1999,11 @@ class LiveWebRtcBackend extends VoiceBackend
       final c = Uint8List.sublistView(pcm, o, (o + chunk).clamp(0, pcm.length));
       switch (_vad.process(c)) {
         case VadEvent.speechStarted:
+          _voiceActive = true;
           _userStarted();
         case VadEvent.speechStopped:
+          _voiceActive = false;
+          _voiceEndedAt = DateTime.now().subtract(Duration(milliseconds: vadStopMs));
           if (_userSpeaking) _userStopped();
         case null:
       }
@@ -2653,8 +2684,95 @@ class LiveWebRtcBackend extends VoiceBackend
     _mute();
   }
 
+  // ---- reply voice held until the user is quiet
+
+  @override
+  bool get keepsReplyTextOnBargeIn => true;
+
+  @override
+  bool get replyVoiceWaiting {
+    final q = _heldReply;
+    return q != null && q.player == null && !q.starting;
+  }
+
+  int get _quietMs => quietReplyPlayer == null ? 0 : (speakAfterQuietMs?.call() ?? 0);
+
+  /// Whether a reply must not be heard yet: the user talks, or stopped less
+  /// than [speakAfterQuietMs] ago.
+  bool get _userStillTalking {
+    final ms = _quietMs;
+    if (ms <= 0) return false;
+    if (_voiceActive || _userSpeaking) return true;
+    final end = _voiceEndedAt;
+    return end != null && DateTime.now().difference(end).inMilliseconds < ms;
+  }
+
+  void _holdReply() {
+    _heldReply = _QuietReply();
+    _rtc?.setSpeakerEnabled(false);
+    debugPrint('gpt-live reply voice held until the user is quiet t=${DateTime.now().millisecondsSinceEpoch}');
+    _quietTimer?.cancel();
+    _quietTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _checkQuiet());
+  }
+
+  void _checkQuiet() {
+    final q = _heldReply;
+    if (q == null) return;
+    if (q.player == null && !q.starting) {
+      if (_userStillTalking) {
+        // A reply the user talked over for this long is stale.
+        if (DateTime.now().difference(q.since) > const Duration(seconds: 30)) _dropQuiet('stale');
+        return;
+      }
+      q.starting = true;
+      debugPrint('gpt-live held reply plays (${q.pendingMs} ms) t=${DateTime.now().millisecondsSinceEpoch}');
+      unawaited(_startQuiet(q));
+      return;
+    }
+    final p = q.player;
+    if (p != null && !_assistantOpen && !p.isPlaying && !_player.clock.isPlaying) _dropQuiet('done');
+  }
+
+  Future<void> _startQuiet(_QuietReply q) async {
+    PcmPlayer? p;
+    try {
+      p = await quietReplyPlayer!();
+    } catch (e) {
+      debugPrint('gpt-live held reply player failed: $e');
+    }
+    if (!identical(_heldReply, q) || p == null) {
+      if (p != null) unawaited(p.close());
+      if (identical(_heldReply, q)) _dropQuiet('no player');
+      return;
+    }
+    q.player = p;
+    q.onPlay = (pcm) {
+      p!.write(pcm);
+      _player.clock.onWrite(pcm);
+    };
+    q.flush();
+  }
+
+  /// Stops a held reply (barge-in, stop, close) and gives the WebRTC track
+  /// back.
+  void _dropQuiet(String why) {
+    final q = _heldReply;
+    if (q == null) return;
+    _heldReply = null;
+    _quietTimer?.cancel();
+    _quietTimer = null;
+    final p = q.player;
+    if (p != null) unawaited(p.stop().then((_) => p.close()).catchError((Object _) {}));
+    if (why != 'done') _player.clock.reset();
+    if (!_speakerMuted) _rtc?.setSpeakerEnabled(true);
+    debugPrint('gpt-live held reply ended ($why) t=${DateTime.now().millisecondsSinceEpoch}');
+  }
+
   void _mute() {
     _speakerMuted = true;
+    // A reply cut off or dropped is not heard later either; a merely muted
+    // one (ack, action tag being read) keeps its held voice.
+    if (_interrupted || _dropTurn) _dropQuiet('cut');
     _speaker(false, 'mute');
     _player.clock.reset();
   }
@@ -2668,6 +2786,7 @@ class LiveWebRtcBackend extends VoiceBackend
   /// so there is nothing to cancel server-side; the model yields by itself).
   @override
   void stopAndDrop() {
+    _dropQuiet('stop');
     _dropKey = _openUserKey;
     _dropUntil = DateTime.now().add(const Duration(seconds: 4));
     if (_assistantOpen) {
@@ -2689,7 +2808,8 @@ class LiveWebRtcBackend extends VoiceBackend
 
   /// Remote track on/off, logged with wall-clock ms (barge-in timing in QA).
   void _speaker(bool on, String why) {
-    _rtc?.setSpeakerEnabled(on);
+    // A held reply plays locally; the live track stays off meanwhile.
+    _rtc?.setSpeakerEnabled(on && _heldReply == null);
     debugPrint('gpt-live speaker ${on ? 'on' : 'off'} ($why) t=${DateTime.now().millisecondsSinceEpoch}');
   }
 
@@ -2770,6 +2890,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _ackTimer?.cancel();
     _spokenTimer?.cancel();
     _closeTimer?.cancel();
+    _dropQuiet('closed');
     _renewalTimer?.cancel();
     _applyTimer?.cancel();
     _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'closed'));
@@ -2903,6 +3024,35 @@ class _LiveSession {
     });
     await nativeClosed;
     onClosed?.call();
+  }
+}
+
+/// Reply audio waiting for the user to be quiet, then fed to a player.
+class _QuietReply {
+  final since = DateTime.now();
+  final _pending = <Uint8List>[];
+  bool starting = false;
+  PcmPlayer? player;
+  void Function(Uint8List pcm)? onPlay;
+
+  int get pendingMs => _pending.fold(0, (n, c) => n + pcmDurationMs(c.length));
+
+  void add(Uint8List pcm) {
+    final play = onPlay;
+    if (play == null) {
+      _pending.add(pcm);
+    } else {
+      play(pcm);
+    }
+  }
+
+  void flush() {
+    final play = onPlay;
+    if (play == null) return;
+    for (final c in _pending) {
+      play(c);
+    }
+    _pending.clear();
   }
 }
 

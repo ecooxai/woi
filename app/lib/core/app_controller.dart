@@ -472,6 +472,7 @@ class AppController extends ChangeNotifier {
           audio: platform.audio,
           textReasoningEffort: () => _settings.textReasoningEffort,
           recentConversation: () => contextManager.recentTurns(),
+          speakAfterQuietMs: () => _settings.speakAfterQuietMs,
         ),
       );
       _selection = sel;

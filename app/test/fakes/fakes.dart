@@ -366,8 +366,13 @@ class FakePlatform {
 
 /// Backend whose events are driven by the test.
 class ScriptedBackend extends VoiceBackend {
-  ScriptedBackend({this.serverVad = true});
+  ScriptedBackend({this.serverVad = true, this.fullDuplex = false});
   final bool serverVad;
+
+  /// What [keepsReplyTextOnBargeIn] reports (GPT-Live).
+  final bool fullDuplex;
+  @override
+  bool get keepsReplyTextOnBargeIn => fullDuplex;
   final _events = StreamController<BackendEvent>.broadcast(sync: true);
 
   SessionConfig? config;

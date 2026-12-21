@@ -131,8 +131,12 @@ class AssistantTranscriptDone extends BackendEvent {
 
 /// A chunk of assistant speech, PCM16 24 kHz mono.
 class AssistantAudioDelta extends BackendEvent {
-  const AssistantAudioDelta(this.pcm16);
+  const AssistantAudioDelta(this.pcm16, {this.held = false});
   final Uint8List pcm16;
+
+  /// For the message only: the backend plays it itself later (GPT-Live
+  /// holds its voice until the user is quiet).
+  final bool held;
 }
 
 /// [ToolCall.caller] of a step the app took by itself, without a model.
@@ -264,6 +268,14 @@ abstract class VoiceBackend {
   /// A retired live call cannot safely receive another spoken request.
   /// Reconnect, or let the next typed input prepare a fresh call.
   bool get voiceInputNeedsReconnect => false;
+
+  /// The reply's voice waits until the user is quiet (nothing heard yet):
+  /// speaking on is not a barge-in, the reply text keeps streaming.
+  bool get replyVoiceWaiting => false;
+
+  /// Full duplex (GPT-Live): talking over a reply only mutes its voice; its
+  /// text keeps streaming and the next reply's text is not held back.
+  bool get keepsReplyTextOnBargeIn => false;
 
   Future<void> connect(SessionConfig config);
 

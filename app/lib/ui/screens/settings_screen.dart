@@ -402,6 +402,26 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         keywords: 'silence wait pause response timing',
       ),
+      if (_s.backendMode.isLive)
+        _Item(
+          'Speak after you are quiet',
+          '',
+          detail: Platform.isLinux
+              ? 'GPT-Live can answer and act while you still talk. Its text shows at once; its voice waits '
+                    'until you have been quiet this long. 0 speaks at once.'
+              : 'Linux only for now: here replies are heard at once.',
+          (w) => _slider(
+            value: _s.speakAfterQuietMs.toDouble(),
+            min: 0,
+            max: kMaxSpeakAfterQuietMs.toDouble(),
+            divisions: kMaxSpeakAfterQuietMs ~/ 500,
+            label: _s.speakAfterQuietMs == 0 ? 'Off' : '${(_s.speakAfterQuietMs / 1000).toStringAsFixed(1)} s',
+            semantic: 'Speak after you are quiet',
+            onChanged: (v) => _preview(_s.copyWith(speakAfterQuietMs: v.round())),
+            onChangeEnd: (v) => _apply(_s.copyWith(speakAfterQuietMs: v.round())),
+          ),
+          keywords: 'hold voice audio talk over full duplex delay speak quiet silence',
+        ),
     ]),
     _Group('preferences', 'Preferences', [
       _Item(

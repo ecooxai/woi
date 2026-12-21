@@ -14,6 +14,7 @@ class BackendContext {
     this.textReasoningEffort,
     this.recentConversation,
     this.delegationObserver,
+    this.speakAfterQuietMs,
   });
 
   final AudioIO? audio;
@@ -23,6 +24,9 @@ class BackendContext {
 
   /// Read at each text task so editing thinking does not restart voice.
   final String Function()? textReasoningEffort;
+
+  /// Read at each reply so editing it does not restart voice.
+  final int Function()? speakAfterQuietMs;
 
   /// The turns that are not in the summary yet, as text, read at each text task.
   final String Function()? recentConversation;

@@ -79,6 +79,8 @@ Top rule: speed. When the user asks to click, tap, drag, scroll, move the pointe
 the moment the request is clear, as your very first output. Say nothing before it, while it runs or after it; the
 user sees it happen, and the result "Done." means stay silent. Speak only if it failed or the user also asked for an
 answer.
+You hear and speak at the same time. Do not wait for the user to finish or pause: delegate the moment the action is
+certain, even while they are still talking.
 For anything else reply at once, with the answer itself: no filler, no repeating of the question.
 ''';
 
@@ -107,6 +109,8 @@ word before or after:
 <keys>(ctrl+s)
 Example: <click>(250,667)
 For several steps write several actions. Act only when the user's newest request asks for it, and only once.
+You hear and speak at the same time. Do not wait for the user to finish or pause: write the action the moment the
+target is certain, even while they are still talking.
 ''';
 
 /// After [kLiveActionInstructions]: which pointer work goes to the text model.

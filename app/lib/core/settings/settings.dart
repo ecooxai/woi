@@ -186,6 +186,10 @@ const kDefaultScreenVideoFps = 10;
 const kMinScreenVideoFps = 1;
 const kMaxScreenVideoFps = 30;
 
+/// [AppSettings.speakAfterQuietMs] default and range.
+const kDefaultSpeakAfterQuietMs = 2000;
+const kMaxSpeakAfterQuietMs = 5000;
+
 /// "500 kbit/s", "1 Mbit/s", "1.25 Mbit/s".
 String bitrateLabel(int kbps) =>
     kbps < 1000 ? '$kbps kbit/s' : '${(kbps / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} Mbit/s';
@@ -242,6 +246,7 @@ class AppSettings {
     this.screenVideoKbps = kDefaultScreenVideoKbps,
     this.screenVideoHeight = kDefaultScreenVideoHeight,
     this.screenVideoFps = kDefaultScreenVideoFps,
+    this.speakAfterQuietMs = kDefaultSpeakAfterQuietMs,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = kDefaultScreenshotJpegQuality,
     this.assistantKeepAliveSeconds = 120,
@@ -361,6 +366,11 @@ class AppSettings {
 
   /// The most frames a second the live screen video may have.
   final int screenVideoFps;
+
+  /// GPT-Live may answer while the user still talks: its text shows at once,
+  /// its voice waits until the user has been quiet this long (ms). 0: speak
+  /// at once. Linux only; elsewhere replies are heard at once.
+  final int speakAfterQuietMs;
 
   /// An API key is there for live sessions: chosen as the login (the saved one
   /// or OPENAI_API_KEY), or saved next to the ChatGPT login.
@@ -582,6 +592,7 @@ class AppSettings {
     int? screenVideoKbps,
     int? screenVideoHeight,
     int? screenVideoFps,
+    int? speakAfterQuietMs,
     double? screenshotScale,
     int? screenshotJpegQuality,
     int? assistantKeepAliveSeconds,
@@ -640,6 +651,7 @@ class AppSettings {
     screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
     screenVideoHeight: screenVideoHeight ?? this.screenVideoHeight,
     screenVideoFps: screenVideoFps ?? this.screenVideoFps,
+    speakAfterQuietMs: speakAfterQuietMs ?? this.speakAfterQuietMs,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
     assistantKeepAliveSeconds: assistantKeepAliveSeconds ?? this.assistantKeepAliveSeconds,
@@ -731,6 +743,7 @@ class AppSettings {
     'screenVideoKbps': screenVideoKbps,
     'screenVideoHeight': screenVideoHeight,
     'screenVideoFps': screenVideoFps,
+    'speakAfterQuietMs': speakAfterQuietMs,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
     'assistantKeepAliveSeconds': assistantKeepAliveSeconds,
@@ -815,6 +828,7 @@ class AppSettings {
           ? j['screenVideoHeight'] as int
           : d.screenVideoHeight,
       screenVideoFps: i('screenVideoFps', d.screenVideoFps).clamp(kMinScreenVideoFps, kMaxScreenVideoFps),
+      speakAfterQuietMs: i('speakAfterQuietMs', d.speakAfterQuietMs).clamp(0, kMaxSpeakAfterQuietMs),
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),
