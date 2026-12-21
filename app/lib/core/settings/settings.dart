@@ -271,6 +271,7 @@ class AppSettings {
     this.useLatestModels = true,
     this.knownModels = const [],
     this.screenSize = '',
+    this.extraInstructions = '',
   });
 
   final BackendMode backendMode;
@@ -487,6 +488,10 @@ class AppSettings {
   /// different size at start or later is told to the model.
   final String screenSize;
 
+  /// The user's own text, added to the end of the voice model's system
+  /// prompt ('' = none). A change reconnects the session.
+  final String extraInstructions;
+
   /// The voice used by the current backend mode.
   String get activeVoice => _usesLiveVoice ? liveVoice : voice;
 
@@ -606,6 +611,7 @@ class AppSettings {
     bool? useLatestModels,
     List<String>? knownModels,
     String? screenSize,
+    String? extraInstructions,
   }) => AppSettings(
     backendMode: backendMode ?? this.backendMode,
     apiKey: apiKey ?? this.apiKey,
@@ -663,6 +669,7 @@ class AppSettings {
     useLatestModels: useLatestModels ?? this.useLatestModels,
     knownModels: knownModels ?? this.knownModels,
     screenSize: screenSize ?? this.screenSize,
+    extraInstructions: extraInstructions ?? this.extraInstructions,
   );
 
   /// The most GPT-Live's microphone audio may use (Opus); null: WebRTC's own
@@ -673,6 +680,7 @@ class AppSettings {
   bool sessionDiffers(AppSettings o) =>
       o.backendMode != backendMode ||
       o.webSearchEnabled != webSearchEnabled ||
+      o.extraInstructions.trim() != extraInstructions.trim() ||
       o.textModelEnabled != textModelEnabled ||
       o.pointerAgentOn != pointerAgentOn ||
       // Editing a saved API key must not reconnect an active Codex session.
@@ -753,6 +761,7 @@ class AppSettings {
     'useLatestModels': useLatestModels,
     'knownModels': knownModels,
     'screenSize': screenSize,
+    'extraInstructions': extraInstructions,
   };
 
   factory AppSettings.fromJson(Map<String, Object?> j) {
@@ -851,6 +860,7 @@ class AppSettings {
       useLatestModels: b('useLatestModels', d.useLatestModels),
       knownModels: j['knownModels'] is List ? (j['knownModels'] as List).whereType<String>().toList() : d.knownModels,
       screenSize: j['screenSize'] is String ? j['screenSize'] as String : d.screenSize,
+      extraInstructions: j['extraInstructions'] is String ? j['extraInstructions'] as String : d.extraInstructions,
     );
   }
 }

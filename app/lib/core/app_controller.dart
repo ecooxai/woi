@@ -899,6 +899,8 @@ class AppController extends ChangeNotifier {
         kImageInstructions,
         kCameraMediaInstructions,
       ],
+      if (_settings.extraInstructions.trim().isNotEmpty)
+        'Additional instructions from the user:\n${_settings.extraInstructions.trim()}',
       environmentNote(),
     ].map((e) => e.trim()).join('\n');
   }

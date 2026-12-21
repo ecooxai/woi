@@ -880,6 +880,28 @@ class _SettingsViewState extends State<SettingsView> {
           keywords: 'keep alive warm session assistant panel dismiss suspend latency background',
         ),
       ]),
+    _Group('prompt', 'System prompt', [
+      _Item(
+        'Extra instructions',
+        '',
+        detail: 'Your own text, added to the end of the system prompt. Saving reconnects the voice session.',
+        (w) => _extraInstructionsControl(),
+        keywords: 'system prompt instructions custom append persona rules',
+      ),
+      _Item(
+        'Full system prompt & tools',
+        '',
+        detail: 'What the models are told now: instructions and every tool with its parameters.',
+        (w) => OutlinedButton.icon(
+          key: const ValueKey('view-system-prompt'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, kTouchTarget)),
+          onPressed: _showSystemPrompt,
+          icon: const Icon(Icons.description_outlined, size: 18),
+          label: const Text('View system prompt'),
+        ),
+        keywords: 'system prompt instructions tools tool descriptions parameters schema',
+      ),
+    ]),
     _Group('diagnostics', 'Connection & usage', [
       _Item(
         'Model Click Lab',
@@ -1782,6 +1804,94 @@ class _SettingsViewState extends State<SettingsView> {
     });
   }
 
+  Widget _extraInstructionsControl() {
+    final text = _s.extraInstructions.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              text,
+              key: const ValueKey('extra-instructions-preview'),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: body(13),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            key: const ValueKey('edit-extra-instructions'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, kTouchTarget)),
+            onPressed: _editExtraInstructions,
+            icon: const Icon(Icons.edit_note_rounded, size: 18),
+            label: Text(text.isEmpty ? 'Add instructions' : 'Edit instructions'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _editExtraInstructions() async {
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (context) => _ExtraInstructionsDialog(initial: _s.extraInstructions),
+    );
+    if (saved == null || !mounted || saved == _s.extraInstructions.trim()) return;
+    _apply(_s.copyWith(extraInstructions: saved));
+  }
+
+  Future<void> _showSystemPrompt() async {
+    final controller = c;
+    final tools = controller.contextTools;
+    final textModel = controller.contextTextModelInstructions;
+    final sections = <(String, String)>[
+      ('Voice model instructions', controller.contextInstructions),
+      if (textModel != null) ('Text model instructions', textModel),
+      (
+        'Tools (${tools.length})',
+        tools.isEmpty
+            ? 'No tools in this mode.'
+            : const JsonEncoder.withIndent('  ').convert([for (final t in tools) t.toJson()]),
+      ),
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('System prompt & tools'),
+        content: SizedBox(
+          width: 720,
+          child: SingleChildScrollView(
+            key: const ValueKey('system-prompt-view'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (title, text) in sections) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 6),
+                    child: Text('$title · ${text.length} characters', style: body(13.5, weight: FontWeight.w600)),
+                  ),
+                  SelectableText(text, style: mono(12)),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Clipboard.setData(
+              ClipboardData(text: [for (final (title, text) in sections) '## $title\n\n$text'].join('\n\n')),
+            ),
+            child: const Text('Copy all'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
   Widget _modelClickLabButton() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -1935,6 +2045,51 @@ class _Item {
   final bool full;
   final bool inline;
   final String keywords;
+}
+
+/// Owns its text controller, so the field outlives the closing animation.
+class _ExtraInstructionsDialog extends StatefulWidget {
+  const _ExtraInstructionsDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_ExtraInstructionsDialog> createState() => _ExtraInstructionsDialogState();
+}
+
+class _ExtraInstructionsDialogState extends State<_ExtraInstructionsDialog> {
+  late final _ctl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Extra instructions'),
+    content: SizedBox(
+      width: 560,
+      child: TextField(
+        key: const ValueKey('extra-instructions-field'),
+        controller: _ctl,
+        autofocus: true,
+        minLines: 6,
+        maxLines: 14,
+        keyboardType: TextInputType.multiline,
+        style: body(13.5),
+        decoration: const InputDecoration(hintText: 'For example: Answer in German. Keep replies under two sentences.'),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(
+        key: const ValueKey('save-extra-instructions'),
+        onPressed: () => Navigator.pop(context, _ctl.text.trim()),
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }
 
 class _Group {

@@ -251,6 +251,16 @@ void main() {
     expect(seen.sessionDiffers(d), isFalse);
   });
 
+  test('extra instructions round-trip and reconnect only when the text changes', () {
+    const d = AppSettings();
+    expect(d.extraInstructions, '');
+    final extra = d.copyWith(extraInstructions: 'Answer in German.');
+    expect(AppSettings.fromJson(extra.toJson()).extraInstructions, 'Answer in German.');
+    expect(AppSettings.fromJson(const {'extraInstructions': 3}).extraInstructions, '');
+    expect(extra.sessionDiffers(d), isTrue);
+    expect(extra.sessionDiffers(d.copyWith(extraInstructions: ' Answer in German.\n')), isFalse);
+  });
+
   test('the Android audio route defaults to phone and round-trips through JSON', () {
     const d = AppSettings();
     expect(d.androidAudioRoute, AndroidAudioRoute.phone);
