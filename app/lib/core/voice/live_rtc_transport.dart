@@ -67,14 +67,11 @@ abstract interface class LiveRtcScreenVideo {
 /// How the screen is streamed: at [LiveRtcOptions.screenVideoHeight] lines at
 /// most (by default its own size, so small text stays sharp), at most
 /// [LiveRtcOptions.screenVideoFps] frames a second, using at most
-/// [LiveRtcOptions.screenVideoKbps]. Saved screen clips use [kScreenVideoFps].
-const kScreenVideoFps = 8;
+/// [LiveRtcOptions.screenVideoKbps]. Saved screen clips use the same size and
+/// frame rate, so the chat shows what the model got.
 
 /// [AppSettings.screenVideoHeight] value for half the screen's size.
 const kScreenVideoHalf = -2;
-
-/// The most lines a saved screen clip has.
-const kScreenVideoHeight = 1080;
 
 /// WebRTC's scaleResolutionDownBy for a screen [screenHeight] lines high sent
 /// at [wantHeight] lines at most (0 = its own size, [kScreenVideoHalf] = half

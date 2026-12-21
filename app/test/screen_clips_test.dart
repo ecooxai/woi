@@ -7,6 +7,7 @@ import 'package:woi/core/context/context_manager.dart';
 import 'package:woi/core/models/message.dart';
 import 'package:woi/core/pipeline/turn_pipeline.dart';
 import 'package:woi/core/pipeline/turn_screen_clips.dart';
+import 'package:woi/core/settings/settings.dart' show kScreenVideoHalf;
 import 'package:woi/core/storage/history_store.dart';
 import 'package:woi/core/voice/voice_backend.dart';
 import 'package:woi/platform/screen_clip_recorder.dart';
@@ -22,10 +23,10 @@ class _Recorder implements ScreenClipRecorder {
   Future<ScreenClipRecording?> start({
     required String basePath,
     required int fps,
-    required int maxHeight,
+    required int height,
     required int kbps,
   }) async {
-    final r = _Recording(basePath, fps, kbps);
+    final r = _Recording(basePath, fps, kbps, height);
     made.add(r);
     await gate?.future;
     return r;
@@ -33,9 +34,9 @@ class _Recorder implements ScreenClipRecorder {
 }
 
 class _Recording implements ScreenClipRecording {
-  _Recording(this.base, this.fps, this.kbps);
+  _Recording(this.base, this.fps, this.kbps, this.height);
   final String base;
-  final int fps, kbps;
+  final int fps, kbps, height;
   int stops = 0, discards = 0;
 
   @override
@@ -44,7 +45,8 @@ class _Recording implements ScreenClipRecording {
     for (final ext in ['mp4', 'jpg']) {
       final f = File('$base.$ext');
       f.parent.createSync(recursive: true);
-      f.writeAsStringSync('x');
+      // 150 kB in 6 s: 200 kbit/s.
+      f.writeAsBytesSync(List.filled(ext == 'mp4' ? 150000 : 1, 0));
     }
     return ScreenClip(
       path: '$base.mp4',
@@ -90,6 +92,8 @@ class _Rig {
       options: () => const PipelineOptions(autoScreenshot: false),
       screenClips: recorder,
       screenVideoKbps: () => 1500,
+      screenVideoHeight: () => kScreenVideoHalf,
+      screenVideoFps: () => 5,
     );
     await pipeline.start();
     return _Rig._(fp, store, b, recorder, pipeline);
@@ -126,7 +130,8 @@ void main() {
       final r = await _Rig.create();
       r.ask('what is on my screen');
       await _until(() => r.recorder.made.isNotEmpty);
-      expect((r.recorder.made.single.fps, r.recorder.made.single.kbps), (8, 1500));
+      final made = r.recorder.made.single;
+      expect((made.fps, made.kbps, made.height), (5, 1500, kScreenVideoHalf), reason: 'the clip follows the settings');
       // Still waiting for the answer: the clip goes on.
       await Future<void>.delayed(const Duration(milliseconds: 1900));
       expect(r.recorder.made.single.stops, 0);
@@ -136,7 +141,7 @@ void main() {
         ..emit(const ResponseDone());
       await _until(() => r.users.single.video != null);
       final v = r.users.single.video!;
-      expect((v.durationMs, v.width, v.height, v.fps, v.kbps), (6000, 1280, 720, 8, 1500));
+      expect((v.durationMs, v.width, v.height, v.fps, v.kbps, v.avgKbps), (6000, 1280, 720, 5, 1500, 200));
       expect(v.path, '${r.store.paths.videosDir}/${r.users.single.id}.mp4');
       await r.store.save(r.pipeline.conversation);
       final saved = await r.store.load(r.pipeline.conversation.id);

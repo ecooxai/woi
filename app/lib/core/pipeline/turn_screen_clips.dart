@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import '../../platform/screen_clip_recorder.dart';
 import '../models/message.dart';
 import '../storage/history_store.dart';
-import '../voice/live_rtc_transport.dart' show kScreenVideoFps, kScreenVideoHeight;
 
 /// Puts the screen video the model got during a turn on the user's message.
 /// Records from the request until Woi is done with it, and only while the
@@ -17,6 +16,8 @@ class TurnScreenClips {
     required this.recorder,
     required this.store,
     required this.kbps,
+    this.height = _ownSize,
+    this.fps = _defaultFps,
     required this.sending,
     required this.idle,
     required this.onClip,
@@ -25,6 +26,14 @@ class TurnScreenClips {
   final ScreenClipRecorder recorder;
   final HistoryStore store;
   final int Function() kbps;
+
+  /// The screen video size and frame rate settings, so the clip is what the
+  /// model got (see AppSettings.screenVideoHeight / screenVideoFps).
+  final int Function() height;
+  final int Function() fps;
+
+  static int _ownSize() => 0;
+  static int _defaultFps() => 10;
 
   /// Whether the model is getting the screen right now.
   final bool Function() sending;
@@ -67,12 +76,12 @@ class TurnScreenClips {
     }
   }
 
-  ({Future<ScreenClipRecording?> started, int kbps})? _start(String id) {
-    final limit = kbps();
+  _Recording? _start(String id) {
+    final limit = kbps(), rate = fps();
     final started = recorder.start(
       basePath: p.join(store.paths.videosDir, id),
-      fps: kScreenVideoFps,
-      maxHeight: kScreenVideoHeight,
+      fps: rate,
+      height: height(),
       kbps: limit,
     );
     return (
@@ -81,6 +90,7 @@ class TurnScreenClips {
         return null;
       }),
       kbps: limit,
+      fps: rate,
     );
   }
 
@@ -104,7 +114,7 @@ class TurnScreenClips {
   }
 
   Future<void> _finish(_Turn turn) async {
-    final (:started, :kbps) = turn.recording!;
+    final (:started, :kbps, :fps) = turn.recording!;
     try {
       final recording = await started;
       if (recording == null) return;
@@ -117,14 +127,17 @@ class TurnScreenClips {
         }
         return;
       }
+      final ms = clip.duration.inMilliseconds;
+      final bytes = await File(clip.path).length();
       turn.message.video = VideoClip(
         path: clip.path,
         poster: clip.poster,
-        durationMs: clip.duration.inMilliseconds,
+        durationMs: ms,
         width: clip.width,
         height: clip.height,
-        fps: kScreenVideoFps,
+        fps: fps,
         kbps: kbps,
+        avgKbps: ms > 0 ? (bytes * 8 / ms).round() : null,
       );
       onClip(turn.conversation);
     } catch (e) {
@@ -137,8 +150,10 @@ class _Turn {
   _Turn(this.conversation, this.message);
   final Conversation conversation;
   final Message message;
-  ({Future<ScreenClipRecording?> started, int kbps})? recording;
+  _Recording? recording;
 
   /// False once the message was dropped (Woi heard itself).
   bool get wanted => conversation.messages.contains(message);
 }
+
+typedef _Recording = ({Future<ScreenClipRecording?> started, int kbps, int fps});

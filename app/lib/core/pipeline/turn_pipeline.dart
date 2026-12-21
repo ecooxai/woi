@@ -212,6 +212,8 @@ class TurnPipeline extends ChangeNotifier {
     this.stopWordSpotter,
     ScreenClipRecorder? screenClips,
     int Function()? screenVideoKbps,
+    int Function()? screenVideoHeight,
+    int Function()? screenVideoFps,
     @visibleForTesting EchoGuard? echoGuard,
   }) : _conv = conversation,
        _guard = echoGuard ?? EchoGuard() {
@@ -221,6 +223,8 @@ class TurnPipeline extends ChangeNotifier {
         recorder: screenClips,
         store: store,
         kbps: screenVideoKbps ?? () => kDefaultScreenVideoKbps,
+        height: screenVideoHeight ?? () => kDefaultScreenVideoHeight,
+        fps: screenVideoFps ?? () => kDefaultScreenVideoFps,
         sending: () => switch (_backend) {
           final ScreenVideoBackend b => b.sendsScreenVideo,
           _ => false,

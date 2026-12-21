@@ -641,6 +641,8 @@ class AppController extends ChangeNotifier {
         screen: platform.screen,
         screenClips: platform.screenClips,
         screenVideoKbps: () => _settings.screenVideoKbps,
+        screenVideoHeight: () => _settings.screenVideoHeight,
+        screenVideoFps: () => _settings.screenVideoFps,
         tools: tools,
         context: contextManager,
         store: history,
