@@ -72,6 +72,29 @@ ToolSpec withImageWidth(ToolSpec spec) {
   );
 }
 
+/// [spec] for a model that sees the screen only as video: its points count on
+/// a [kVideoGrid] grid over the frame ([inScreenUnits]), whatever the frame's size.
+ToolSpec withScreenUnits(ToolSpec spec) {
+  if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen'}.contains(spec.name)) return spec;
+  const unit = {'type': 'integer', 'enum': [kVideoGrid], 'description': 'Always $kVideoGrid'};
+  return ToolSpec(
+    name: spec.name,
+    description: spec.description,
+    parameters: {
+      ...spec.parameters,
+      'properties': {
+        ...?(spec.parameters['properties'] as Map?)?.cast<String, Object?>(),
+        'image_width': unit,
+        'image_height': unit,
+      },
+      'required': [...?(spec.parameters['required'] as List?)?.cast<String>(), 'image_width', 'image_height'],
+    },
+  );
+}
+
+/// Grid of [withScreenUnits]: x and y run from 0 to this over the frame.
+const kVideoGrid = 1000;
+
 /// [args] with every coordinate in pixels of [shot]. They are in pixels of an
 /// image of the same screen that is `image_width` wide ([withImageWidth]);
 /// a width that cannot be meant so (0 as filler, a point outside) is ignored.

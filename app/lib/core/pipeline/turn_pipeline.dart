@@ -2843,6 +2843,11 @@ class TurnPipeline extends ChangeNotifier {
     _changed();
   }
 
+  bool get _screenStreams => switch (_backend) {
+    final ScreenVideoBackend b => b.seesScreenVideo,
+    _ => false,
+  };
+
   Future<void> _captureFor(Message msg, {Future<Screenshot?>? shot}) async {
     _screenshotStarted.add(msg.id);
     final opts = options();
@@ -2850,6 +2855,11 @@ class TurnPipeline extends ChangeNotifier {
     final replace = cam != null && opts.cameraReplacesScreenshot;
     if (cam != null) attachContextImage(cam, to: replace ? msg : null);
     if (replace || !opts.autoScreenshot) return;
+    if (_screenStreams) {
+      // The model sees the screen as video: no screenshot is sent or shown.
+      debugPrint('screenshot: skipped, the screen streams as video');
+      return;
+    }
     if (_activationShotFresh) {
       // The assist screenshot of this activation shows the same screen.
       debugPrint(

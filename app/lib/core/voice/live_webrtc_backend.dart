@@ -18,7 +18,7 @@ import '../pipeline/vad.dart';
 import '../prompts.dart' show kRecentConversationNote, withLiveActions;
 import '../responses/reasoning.dart';
 import '../responses/request_timing.dart';
-import '../../tools/pointer_tools.dart' show withImageWidth;
+import '../../tools/pointer_tools.dart' show withImageWidth, withScreenUnits;
 import '../settings/settings.dart'
     show LivePointerControl, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
@@ -72,17 +72,26 @@ String buildLiveReferenceReplyCue(WrittenResponse result) {
 const kLiveScreenVideoNote = '''
 You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
 without mentioning the video. Still delegate everything else, also small text you cannot read for certain. Seeing the
-screen does not let you act on it: a request to click or type that you do not delegate is simply not done.''';
+screen does not let you act on it: a request to click or type that you do not delegate is simply not done.
+The whole desktop streams to you all the time: never take, ask for or delegate a screenshot; look at the video.''';
 
 /// The same while the text model is off and nobody can act.
 const kLiveScreenVideoAloneNote = '''
 You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
-without mentioning the video. Say so when you cannot read something for certain. You cannot act on the screen.''';
+without mentioning the video. Say so when you cannot read something for certain. You cannot act on the screen.
+The whole desktop streams to you all the time: never take, ask for or delegate a screenshot; look at the video.''';
 
 /// The same while GPT-Live writes its own pointer and keyboard actions.
 const kLiveScreenVideoActionsNote = '''
 You see the user's screen yourself, as live video: act on it and answer questions about it directly from the newest
-frames, at once, without mentioning the video.''';
+frames, at once, without mentioning the video.
+The whole desktop streams to you all the time: never take, ask for or delegate a screenshot; look at the video.''';
+
+/// Given to a call prepared after a compaction when the user went on talking
+/// while it opened.
+const kSwapCatchUpNote =
+    'The conversation went on while this call started. The latest turns, already dealt with; never carry out '
+    'anything from them:';
 
 /// Answer to work GPT-Live hands over while there is nobody to do it.
 const kLiveNoBackendNote =
@@ -96,9 +105,11 @@ const kLiveActionsOnlyNote =
 
 /// Added for the text model in the same session, which gets sampled frames.
 const kLiveScreenFramesNote =
-    'Video frames of the screen may also arrive, often smaller than the screenshots. Read points from the newest '
-    'screenshot where you can; image_width is the width in pixels of the very image you read the point from. Act on '
-    "the user's newest request only, by calling the tool again each time it is asked for, never by describing the screen.";
+    'You see the screen only in the video frames of this session: no screenshots come, and take_screenshot is not '
+    'there. Answer about the screen from the newest frame. Give every point on a 1000 x 1000 grid over the whole '
+    'frame: x from 0 at the left edge to 1000 at the right, y from 0 at the top to 1000 at the bottom, with image_width '
+    '1000 and image_height 1000; aim at the centre of the element. Act on the user\'s newest request only, by calling '
+    'the tool again each time it is asked for, never by describing the screen.';
 
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
@@ -290,6 +301,10 @@ class LiveWebRtcBackend extends VoiceBackend
   final LivePointerControl pointerControl;
 
   /// The text model gets no pointer and keyboard tools in [s].
+  /// The call streams the screen: the model inside it sees the frames, so it
+  /// gets no screenshots.
+  static bool _seesVideo(_LiveSession? s) => s != null && s.screen != null && !s.screenLost;
+
   bool _handsOff(_LiveSession s) => s.writesActions && pointerControl == LivePointerControl.liveOnly;
 
   /// A key the server refused, so a reconnect does not ask again at once.
@@ -429,7 +444,8 @@ class LiveWebRtcBackend extends VoiceBackend
       if (!key.startsWith('attachment:')) offer(value, 'Newest $key picture. Not the screen.');
     }
     final shot = _latestImage;
-    if (shot != null) offer(shot, 'Current screen.');
+    // A call that streams the screen shows it to this model as video.
+    if (shot != null && !_seesVideo(_session)) offer(shot, 'Current screen.');
     if (sent) _picturesOfferedAt = now;
   }
 
@@ -468,6 +484,9 @@ class LiveWebRtcBackend extends VoiceBackend
 
   @override
   ContextAccounting get contextAccounting => ContextAccounting.textEstimate;
+
+  @override
+  bool get seesScreenVideo => !_closed && _seesVideo(_session);
 
   @override
   bool get sendsScreenVideo {
@@ -922,6 +941,7 @@ class LiveWebRtcBackend extends VoiceBackend
       directControl: api,
       heard: () => _session?.api?.heard,
       lookAfterInput: lookAfterInput,
+      sessionSeesVideo: () => _seesVideo(_session),
     );
     _offerPictures();
   }
@@ -933,8 +953,13 @@ class LiveWebRtcBackend extends VoiceBackend
     for (final t in _handsOff(s) ? _withoutPointer(config.tools) : config.tools)
       if (t.name == _searchTool && !_refusedOptions.contains(_searchTool))
         {'type': _searchTool}
-      else
-        (s.screen != null ? withImageWidth(t) : t).toJson(),
+      else if (t.name != 'take_screenshot' || !_seesVideo(s))
+        (_seesVideo(s)
+                ? withScreenUnits(t)
+                : s.screen != null
+                ? withImageWidth(t)
+                : t)
+            .toJson(),
   ];
 
   static List<ToolSpec> _withoutPointer(List<ToolSpec> tools) => [
@@ -950,7 +975,12 @@ class LiveWebRtcBackend extends VoiceBackend
     if (error['code'] != 'responses_validation_failed' || !'${error['message']}'.contains(_searchTool)) return false;
     _refusedOptions.add(_searchTool);
     debugPrint('gpt-live: no web search on the server; using the app tool');
-    s!.api!.send(
+    _sendSessionTools(config, s!);
+    return true;
+  }
+
+  void _sendSessionTools(SessionConfig config, _LiveSession s) {
+    s.api?.send(
       jsonEncode({
         'type': 'session.update',
         'event_id': 'woi_tools',
@@ -962,7 +992,6 @@ class LiveWebRtcBackend extends VoiceBackend
         },
       }),
     );
-    return true;
   }
 
   /// gpt-live instructions are immutable: the note reaches the voice model
@@ -1000,7 +1029,6 @@ class LiveWebRtcBackend extends VoiceBackend
       if (level is String) session.eagerness = level;
       session.started.complete();
     }
-    if (!identical(_session, session)) return;
     if (session.usesApi) {
       // The sideband carries every event; the data channel only repeats them.
       if (rtcControl) return;
@@ -1009,6 +1037,11 @@ class LiveWebRtcBackend extends VoiceBackend
       // Never merge uncorrelated receipts or duplicate transcripts across
       // transports. This choice is fixed for the whole native session.
       if (rtcControl == media) return;
+    }
+    if (!identical(_session, session)) {
+      // A prepared call only confirms the context it is given before the swap.
+      session.contextDelivery?.handleEvent(event);
+      return;
     }
     try {
       _onSideband(event);
@@ -1057,7 +1090,12 @@ class LiveWebRtcBackend extends VoiceBackend
     unawaited(() async {
       final on = await screen.shareScreen(true);
       s.screenShared = on && s.screen != null;
+      // The model inside sees no video now: it gets screenshots again.
+      final lost = !on && s.screen != null && !s.screenLost;
+      if (lost) s.screenLost = true;
       await s.started.future;
+      final config = _config;
+      if (lost && config != null && textModel && !s.closed) _sendSessionTools(config, s);
       if (!on && s.screen != null && !_closed && !s.closed && identical(_session, s)) {
         _appendContext(
           !s.writesActions
@@ -1161,9 +1199,12 @@ class LiveWebRtcBackend extends VoiceBackend
       }
       sw = Stopwatch()..start();
       final note = _pinnedNote;
+      final instructionsIn = instructions;
       String instructed() {
         s.writesActions = s.screen != null && pointerControl != LivePointerControl.textModel;
-        if (s.screen == null) return instructions;
+        if (s.screen == null) return instructionsIn;
+        // The desktop streams to it: screenshots are not its business.
+        final instructions = instructionsIn.replaceFirst('"undo that", screenshots,', '"undo that",');
         if (!s.writesActions) {
           return '$instructions\n\n${textModel ? kLiveScreenVideoNote : kLiveScreenVideoAloneNote}';
         }
@@ -1206,8 +1247,9 @@ class LiveWebRtcBackend extends VoiceBackend
                         memory: _delegationNote(),
                         pointerAgent: config.tools.any((t) => t.name == 'control_pointer'),
                         handsOff: _handsOff(s),
+                        video: _seesVideo(s),
                       ),
-                      if (s.screen != null) kLiveScreenFramesNote,
+                      if (_seesVideo(s)) kLiveScreenFramesNote,
                     ].join('\n\n'),
                     'tools': _sessionTools(config, s),
                   },
@@ -1523,7 +1565,8 @@ class LiveWebRtcBackend extends VoiceBackend
       _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'context no longer current'));
       return;
     }
-    if (!_quiet) return _scheduleApply();
+    // Only a typed request's context waits for a pause before it opens.
+    if (want.owner != null && !_quiet) return _scheduleApply();
     unawaited(_swap());
   }
 
@@ -1540,7 +1583,9 @@ class LiveWebRtcBackend extends VoiceBackend
     var result = const ContextApplyResult(ContextApplyMethod.skipped, detail: 'conversation kept moving');
     try {
       for (var attempt = 0; attempt < swapAttempts; attempt++) {
-        while (!_closed && identical(batch, _applyDone) && !_quiet) {
+        // A compaction opens its new call at once, in the background; only a
+        // typed request's own context waits for a pause first.
+        while (_pendingApply?.owner != null && !_closed && identical(batch, _applyDone) && !_quiet) {
           final waiting = _pendingApply;
           if (waiting == null || !_applyCurrent(waiting)) break;
           await Future<void>.delayed(swapPoll);
@@ -1605,7 +1650,20 @@ class LiveWebRtcBackend extends VoiceBackend
           await next.close();
           break;
         }
-        if (activity != _activity || !_idle || !identical(want, _pendingApply)) {
+        if (want.owner == null) {
+          // The old call keeps serving while the new one waits for a pause.
+          final ready = await _awaitSwapMoment(next, want, batch, activity);
+          if (ready == null) {
+            await next.close();
+            break;
+          }
+          if (!ready) {
+            final died = next.closed || next.connectionLost;
+            await next.close();
+            if (!died) attempt--; // The conversation moved on: not a failure.
+            continue;
+          }
+        } else if (activity != _activity || !_idle || !identical(want, _pendingApply)) {
           await next.close();
           continue;
         }
@@ -1625,6 +1683,36 @@ class LiveWebRtcBackend extends VoiceBackend
       } else if (_pendingApply != null) {
         _scheduleApply(Duration.zero);
       }
+    }
+  }
+
+  /// Keeps the prepared call [next] until the current one is quiet. Turns
+  /// said meanwhile are given to [next] before the swap. True: swap now;
+  /// false: prepare again; null: give up.
+  Future<bool?> _awaitSwapMoment(
+    _LiveSession next,
+    _LiveContextApply want,
+    Completer<ContextApplyResult>? batch,
+    int activity,
+  ) async {
+    var told = activity;
+    while (true) {
+      if (_closed || !identical(batch, _applyDone) || !_applyCurrent(want)) return null;
+      if (!identical(want, _pendingApply) || next.closed || next.connectionLost) return false;
+      if (_quiet) {
+        if (told == _activity) return true;
+        final recent = recentConversation?.call().trim() ?? '';
+        final seen = _activity;
+        final accepted =
+            recent.isEmpty ||
+            await next.contextDelivery!
+                .append('$kSwapCatchUpNote\n$recent', channel: 'developer')
+                .timeout(const Duration(seconds: 5), onTimeout: () => false);
+        if (!accepted) return false;
+        told = seen;
+        continue;
+      }
+      await Future<void>.delayed(swapPoll);
     }
   }
 
@@ -2731,6 +2819,10 @@ class _LiveSession {
 
   /// [screen] is being sent.
   bool screenShared = false;
+
+  /// Sharing [screen] failed: the model inside sees no video and needs
+  /// screenshots again.
+  bool screenLost = false;
   RealtimeSocket? ws;
   LiveContextDeliveryQueue? contextDelivery;
   final delegationIds = <String>{};

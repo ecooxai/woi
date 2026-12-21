@@ -87,6 +87,10 @@ class SessionConfig {
 abstract interface class ScreenVideoBackend {
   /// Whether the model is getting the screen right now.
   bool get sendsScreenVideo;
+
+  /// Whether the model sees the screen as video, also while the call's video
+  /// starts: a screenshot would only show it the same again.
+  bool get seesScreenVideo;
 }
 
 /// Events emitted by a [VoiceBackend].

@@ -232,13 +232,16 @@ void main() {
     final responses = (session['delegation'] as Map)['responses'] as Map;
     expect(responses['model'], 'gpt-6-sol');
     expect(responses['instructions'], endsWith(kLiveScreenFramesNote));
-    final click = (responses['tools'] as List).first as Map;
-    expect((click['parameters'] as Map)['required'], contains('image_width'));
+    // The text model sees the video too: points on a grid over the frame, no screenshots.
+    final tools = responses['tools'] as List;
+    expect(jsonEncode(tools), isNot(contains('take_screenshot')));
+    final click = tools.first as Map;
+    expect((click['parameters'] as Map)['required'], containsAll(['image_width', 'image_height']));
     expect(rig.screens.single.shares, [true]);
     expect(rig.backend.sendsScreenVideo, isTrue);
-    // Exact points still come from the app's full-size screenshot.
+    expect(rig.backend.seesScreenVideo, isTrue);
     rig.picture(1);
-    expect(rig.pictures, hasLength(1));
+    expect(rig.pictures, isEmpty);
     expect(rig.socket.sent.where((e) => '${e['type']}'.endsWith('.append')), isEmpty);
     await rig.dispose();
     expect(rig.screens.single.closed, isTrue);
@@ -294,12 +297,9 @@ void main() {
               ? contains('never delegate pointer')
               : isNot(contains('never delegate pointer')),
         );
-        expect(
-          [for (final t in responses(rig)['tools']! as List) (t as Map)['name']],
-          control == LivePointerControl.liveOnly
-              ? ['take_screenshot']
-              : ['click_screen', 'take_screenshot', 'control_pointer'],
-        );
+        expect([
+          for (final t in responses(rig)['tools']! as List) (t as Map)['name'],
+        ], control == LivePointerControl.liveOnly ? isEmpty : ['click_screen', 'control_pointer']);
         await rig.dispose();
       }
     });
@@ -316,6 +316,12 @@ void main() {
       final rig = _Rig(key: 'synthetic-key-a', captures: false, control: LivePointerControl.both);
       await rig.connect();
       await _wait(() => jsonEncode(rig.socket.sent).contains('delegate it.'));
+      // Without the video the text model gets its screenshots back.
+      expect(rig.backend.seesScreenVideo, isFalse);
+      final update = rig.socket.sent.lastWhere((e) => e['type'] == 'session.update');
+      expect(jsonEncode(update), contains('take_screenshot'));
+      rig.picture(1);
+      expect(rig.pictures, hasLength(1));
       rig.heard('Click the blue button.');
       rig.said('<click>(250,667)');
       await _wait(() => jsonEncode(rig.socket.sent).contains('live view of the screen is off'));
@@ -599,6 +605,22 @@ void main() {
     await _wait(() => rig.continues == 2);
     expect(rig.tools.map((t) => t.$1), ['take_screenshot', 'click_screen', 'take_screenshot']);
     expect(rig.outputs['c2']!['ok'], true);
+    await rig.dispose();
+  });
+
+  test('with the screen as video the text model clicks from its frames, without screenshots', () async {
+    final rig = _Rig(key: 'synthetic-key-a', look: const Duration(milliseconds: 50));
+    await rig.connect();
+    rig.delegate('item_1');
+    rig.calls('item_1', [
+      ('c1', 'click_screen', {'x': 500, 'y': 500, 'image_width': 1000, 'image_height': 1000}),
+      ('c2', 'take_screenshot', <String, Object?>{}),
+    ]);
+    await _wait(() => rig.continues == 1);
+    expect(rig.tools.map((t) => t.$1), ['click_screen']);
+    expect(rig.outputs['c1']!['ok'], true);
+    expect(rig.outputs['c2']!['ok'], false);
+    expect(rig.pictures, isEmpty);
     await rig.dispose();
   });
 

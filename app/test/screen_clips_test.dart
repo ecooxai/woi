@@ -65,6 +65,8 @@ class _VideoBackend extends ScriptedBackend implements ScreenVideoBackend {
   bool sends = true;
   @override
   bool get sendsScreenVideo => sends;
+  @override
+  bool get seesScreenVideo => sends;
 }
 
 class _Rig {
@@ -75,7 +77,7 @@ class _Rig {
   final _Recorder recorder;
   final TurnPipeline pipeline;
 
-  static Future<_Rig> create({ScriptedBackend? backend}) async {
+  static Future<_Rig> create({ScriptedBackend? backend, bool autoScreenshot = false}) async {
     final fp = await FakePlatform.create();
     final store = HistoryStore(fp.services.paths);
     await store.init();
@@ -89,7 +91,7 @@ class _Rig {
       store: store,
       conversation: Conversation(),
       sessionConfig: (c) async => const SessionConfig(model: 'gpt-live-1.2', voice: 'marin', instructions: 'test'),
-      options: () => const PipelineOptions(autoScreenshot: false),
+      options: () => PipelineOptions(autoScreenshot: autoScreenshot),
       screenClips: recorder,
       screenVideoKbps: () => 1500,
       screenVideoHeight: () => kScreenVideoHalf,
@@ -125,6 +127,22 @@ Future<void> _until(bool Function() ok) async {
 }
 
 void main() {
+  test('no screenshot is taken, sent or shown while the model sees the screen as video', () async {
+    final r = await _Rig.create(autoScreenshot: true);
+    final b = r.backend as _VideoBackend;
+    r.ask('what is on my screen');
+    await _until(() => r.users.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(r.users.single.image, isNull);
+    expect(r.pipeline.screenshotsSent, 0);
+    // Without the video, the turn gets its screenshot as before.
+    b.sends = false;
+    r.ask('and now');
+    await _until(() => r.pipeline.screenshotsSent == 1);
+    expect(r.users.last.image, isNotNull);
+    await r.dispose();
+  });
+
   group('per turn', () {
     test('a spoken turn keeps the video the model got, once the reply is over', () async {
       final r = await _Rig.create();

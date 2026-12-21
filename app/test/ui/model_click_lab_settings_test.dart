@@ -30,6 +30,9 @@ class _Lab implements ModelClickLab {
   }
 
   @override
+  int get port => ModelClickLab.defaultPort;
+
+  @override
   Future<void> close() async {}
 }
 
