@@ -19,7 +19,7 @@
     ['#eaf2ff','#bdd3f2','#2b5e9a'],['#ebf6f0','#b7d9c9','#34735b'],
     ['#f4edff','#d9c5ee','#78539e'],['#fff2e5','#edcfb0','#9b682e'],
     ['#e8f5f8','#b8dce4','#347c8d'],['#fff0f2','#e9c4cd','#a85d71'],
-    ['#326fbd','#326fbd','#ffffff'],['#f0f2f6','#cfd6e0','#586779']
+    ['#fff8e1','#ead9a6','#86691f'],['#f0f2f6','#cfd6e0','#586779']
   ];
   const state = {seed:0,width:1280,height:480,count:12,revision:0,targets:[],models:[],selectedModel:null,
     inFlight:false,batching:false,stop:false,results:[],events:[],lastRequest:null,lastSnapshot:null,
@@ -178,6 +178,36 @@
     return {seed,width,height,count,targets};
   }
   function roundRect(c,x,y,w,h,r=7){c.beginPath();c.roundRect(x,y,w,h,Math.min(r,h/3));}
+  // Every click on the surface, from a lab run, a real mouse or a remote pointer, turns the
+  // button dark for 5 s and counts. A lab-run click is accurate on the expected button; a
+  // real-mouse click (the lab cannot hear what was asked) is accurate when it lands on a button.
+  const flashMs=5000,flashes=new Map(),clickCounts={all:0,accurate:0};
+  function paintDark(t){
+    success.save();roundRect(success,t.x,t.y,t.w,t.h);success.fillStyle='#1d2430';success.fill();
+    success.textAlign='center';success.textBaseline='middle';success.font='600 '+t.font+'px Arial, sans-serif';success.fillStyle='#ffffff';
+    success.fillText(t.label,t.x+t.w/2,t.y+t.h/2+.5,t.w-10);success.restore();
+  }
+  function flashTarget(t){
+    clearTimeout(flashes.get(t.id));paintDark(t);const revision=state.revision;
+    flashes.set(t.id,setTimeout(()=>{
+      flashes.delete(t.id);if(revision!==state.revision)return;
+      success.clearRect(t.x-2,t.y-2,t.w+4,t.h+4);
+      if(state.completedTargetIds.has(t.id)){success.save();roundRect(success,t.x,t.y,t.w,t.h);success.fillStyle='#000000';success.fill();
+        success.textAlign='center';success.textBaseline='middle';success.font='600 '+t.font+'px Arial, sans-serif';success.fillStyle='#ffffff';
+        success.fillText(t.label,t.x+t.w/2,t.y+t.h/2+.5,t.w-10);success.restore();}
+    },flashMs));
+  }
+  function renderClickCounts(){
+    const {all,accurate}=clickCounts;
+    $('click-counts').textContent=`Clicks ${all} · accurate ${accurate}`+(all?` (${Math.round(accurate/all*100)} %)`:'');
+  }
+  function countClick(event){
+    const id=event.target.closest?.('[data-target]')?.dataset.target||null,t=state.targets.find(v=>v.id===id);
+    const expected=state.dispatch?expectedFor($('instruction').value).target:null;
+    clickCounts.all++;if(t&&(!expected||expected.id===t.id))clickCounts.accurate++;
+    if(t)flashTarget(t);else $('board-event').textContent=`${state.dispatch?'Model':'You'} clicked empty space.`;
+    renderClickCounts();
+  }
   function resetRunFeedback(){
     state.requestTimeline=null;renderRequestTimeline();
     state.completedTargetIds.clear();success.clearRect(0,0,state.width,state.height);
@@ -199,6 +229,7 @@
     ctx.fillStyle='#f6f8fb';ctx.fillRect(0,0,state.width,state.height);
     ctx.textAlign='center';ctx.textBaseline='middle';
     $('hit-layer').replaceChildren();
+    for(const id of flashes.keys())clearTimeout(flashes.get(id));flashes.clear();
     for(const t of state.targets){
       ctx.save();ctx.shadowColor='rgba(38,58,86,.055)';ctx.shadowBlur=3;ctx.shadowOffsetY=2;
       roundRect(ctx,t.x,t.y,t.w,t.h);ctx.fillStyle=t.fill;ctx.fill();ctx.restore();
@@ -280,6 +311,9 @@
     state.events.push(entry);if(state.events.length>5000)state.events.splice(0,state.events.length-5000);
   }
   for(const type of ['pointermove','mousedown','mouseup','click'])$('board-frame').addEventListener(type,recordEvent);
+  $('board-frame').addEventListener('click',countClick);
+  $('reset-click-counts').addEventListener('click',()=>{clickCounts.all=0;clickCounts.accurate=0;renderClickCounts();});
+  renderClickCounts();
   function drawResult(point,expected,result){
     mark.clearRect(0,0,state.width,state.height);
     if(expected){mark.save();mark.setLineDash([5,4]);mark.strokeStyle=result==='hit'?'#4c9e76':'#d29b5b';mark.lineWidth=2;roundRect(mark,expected.x-4,expected.y-4,expected.w+8,expected.h+8,10);mark.stroke();mark.restore();}
