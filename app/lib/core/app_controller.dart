@@ -132,7 +132,8 @@ class AppController extends ChangeNotifier {
   ModelClickLab? _modelClickLab;
 
   /// Isolated benchmark host; it never receives conversation history or uses
-  /// the live assistant's pointer delegate. Start only when Advanced opens it.
+  /// the live assistant's pointer delegate. The desktop app serves it from
+  /// launch; Advanced opens it in the browser.
   ModelClickLab get modelClickLab => _modelClickLab ??= ModelClickLab(
     backend: AppModelClickLabBackend(
       credentials: (mode) => resolveCredentials(mode, _settings.apiKey, manager: authManager),
@@ -141,6 +142,16 @@ class AppController extends ChangeNotifier {
     ),
     opener: platform.urlOpener ?? defaultUrlOpener(),
   );
+
+  /// Serves the click lab at its local address from launch (desktop); a
+  /// failure is only logged.
+  Future<void> serveModelClickLab() async {
+    try {
+      debugPrint('model click lab: ${await modelClickLab.serve()}');
+    } catch (e) {
+      debugPrint('model click lab: $e');
+    }
+  }
 
   /// Responses API (compression + delegation) with the current credentials.
   late final ResponsesClient responses = ResponsesClient(credentials: credentials);

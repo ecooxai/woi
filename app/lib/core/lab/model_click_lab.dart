@@ -99,6 +99,13 @@ class ModelClickLab {
     return opening;
   }
 
+  /// Starts the local server without opening a browser (desktop launch), so
+  /// the fixed address works at once.
+  Future<Uri> serve() {
+    if (_closed) return Future.error(_closedError());
+    return _ensureServer();
+  }
+
   Future<Uri> _open() async {
     final url = await _ensureServer();
     if (_closed) throw _closedError();

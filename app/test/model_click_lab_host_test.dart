@@ -381,6 +381,20 @@ void main() {
     expect(harness.backend.calls, isEmpty);
   });
 
+  test('serve starts the page without a browser; open reuses it', () async {
+    final harness = _Harness();
+    addTearDown(harness.close);
+    final served = await harness.host.serve();
+    expect(harness.opener.calls, isEmpty);
+    harness.launch = served;
+    final page = await harness.request('/');
+    expect(page.status, 200);
+    expect(page.text, 'bundled index.html');
+    expect(await harness.host.serve(), served);
+    expect(await harness.host.open(), served);
+    expect(harness.opener.calls.single.uri, served);
+  });
+
   test('needs no token on the local address but keeps other sites out before any backend call', () async {
     final harness = _Harness();
     addTearDown(harness.close);
