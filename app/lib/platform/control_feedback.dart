@@ -66,7 +66,7 @@ class ControlFeedback {
 }
 
 /// One active operation. Native physical-input detection runs continuously;
-/// this poll also terminates a running xdotool process on takeover.
+/// this poll also stops a running X input action on takeover.
 class ControlLease {
   ControlLease(this.feedback);
   final ControlFeedback feedback;

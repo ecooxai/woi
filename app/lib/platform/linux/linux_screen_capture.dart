@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../screen_capture.dart';
 import '../screenshot_encode.dart';
 import 'exec_util.dart';
+import 'x11_client.dart';
 
 /// X11 full-screen capture via `ffmpeg -f x11grab` (~0.2 s for 1080p),
 /// falling back to ImageMagick `import` (~0.6 s).
@@ -16,15 +17,14 @@ class LinuxScreenCapture implements ScreenCapture {
     if (_cachedGeometry != null && now.difference(_geometryAt) < const Duration(seconds: 10)) {
       return _cachedGeometry!;
     }
-    final xdo = which('xdotool');
-    if (xdo != null) {
-      final r = await runChecked(xdo, ['getdisplaygeometry'], environment: x11Env());
-      final parts = '${r.stdout}'.trim().split(RegExp(r'\s+'));
-      if (parts.length == 2) {
-        _cachedGeometry = (int.parse(parts[0]), int.parse(parts[1]));
-        _geometryAt = now;
-        return _cachedGeometry!;
-      }
+    try {
+      final x = XcbDisplay.shared();
+      final g = x.geometry(x.root);
+      _cachedGeometry = (g.width, g.height);
+      _geometryAt = now;
+      return _cachedGeometry!;
+    } catch (_) {
+      // No X connection (e.g. a Wayland session without Xwayland): try xrandr.
     }
     final xr = which('xrandr');
     if (xr != null) {
@@ -36,7 +36,7 @@ class LinuxScreenCapture implements ScreenCapture {
         return _cachedGeometry!;
       }
     }
-    throw MissingTool(['xdotool', 'xrandr']);
+    throw MissingTool(['xrandr']);
   }
 
   @override

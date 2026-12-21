@@ -1,6 +1,6 @@
 // Stage B of the click benchmark (qa/click_bench/README.md): replays the
 // click_screen calls gpt-realtime-2.1 made in stage A through the app's own
-// planClick + ClickLocator + LinuxScreenCapture + xdotool on a nested X
+// planClick + ClickLocator + LinuxScreenCapture + XTest input on a nested X
 // display, and reads where the click really landed from the page's log.
 //
 //   DISPLAY=:11 WOI_CLICK_BENCH=1 WOI_CLICK_DIR=<results/web> WOI_CLICK_ROWS=<stage A rows.json> \
@@ -111,7 +111,7 @@ void main() {
         'planned=${row['planned']} got=${row['sx']},${row['sy']} "$target" ${row['locate_error'] ?? row['error'] ?? ''}',
       );
       // Close whatever the click opened (dropdowns) before the next one.
-      await Process.run('xdotool', ['key', 'Escape']);
+      await input.keyCombo('Escape');
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
     client.close();

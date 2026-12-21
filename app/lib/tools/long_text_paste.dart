@@ -4,7 +4,7 @@ import '../platform/clipboard_access.dart';
 import '../platform/input_control.dart';
 
 /// Enters long text with one paste instead of key by key (12 ms a character
-/// with xdotool), then puts the user's clipboard back.
+/// with XTest), then puts the user's clipboard back.
 class LongTextPaste {
   LongTextPaste(this._clipboard, this._input, {this.restoreAfter = const Duration(milliseconds: 1500)});
 

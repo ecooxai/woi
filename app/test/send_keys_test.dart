@@ -127,33 +127,15 @@ void main() {
     });
   });
 
-  group('xdotool args', () {
-    test('chord keysyms', () {
-      expect(xdotoolChord(parseKeySequence('esc').single), 'Escape');
-      expect(xdotoolChord(parseKeySequence('ctrl+shift+c').single), 'ctrl+shift+c');
-      expect(xdotoolChord(parseKeySequence('Ctrl+Alt+Shift+A').single), 'ctrl+shift+alt+a');
-      expect(xdotoolChord(parseKeySequence('Meta+Ctrl+Alt+Shift+V').single), 'ctrl+shift+alt+super+v');
-      expect(xdotoolChord(parseKeySequence('enter').single), 'Return');
-      expect(xdotoolChord(parseKeySequence('alt+f4').single), 'alt+F4');
-      expect(xdotoolChord(parseKeySequence('page up').single), 'Prior');
-    });
-
-    test('activate, release modifiers, keys, release, restore', () {
-      final args = sendKeysArgs(parseKeySequence('ctrl+a ctrl+c'), activate: '11', restore: '22');
-      expect(args.take(3), ['windowactivate', '--sync', '11']);
-      final key = args.indexOf('key');
-      expect(args.indexOf('keyup'), lessThan(key));
-      expect(args.sublist(key, key + 5), ['key', '--delay', '40', 'ctrl+a', 'ctrl+c']);
-      expect(args.lastIndexOf('keyup'), greaterThan(key));
-      expect(args.sublist(args.length - 2), ['windowactivate', '22']);
-      expect(args, isNot(contains('--clearmodifiers')));
-      expect(args.where((a) => a == 'Control_L').length, 2);
-    });
-
-    test('no activation when the target already has focus', () {
-      final args = sendKeysArgs(parseKeySequence('esc'));
-      expect(args, isNot(contains('windowactivate')));
-      expect(args.first, 'keyup');
+  group('X keys and windows', () {
+    test('chord keysym names', () {
+      expect(keysymChord(parseKeySequence('esc').single), 'Escape');
+      expect(keysymChord(parseKeySequence('ctrl+shift+c').single), 'ctrl+shift+c');
+      expect(keysymChord(parseKeySequence('Ctrl+Alt+Shift+A').single), 'ctrl+shift+alt+a');
+      expect(keysymChord(parseKeySequence('Meta+Ctrl+Alt+Shift+V').single), 'ctrl+shift+alt+super+v');
+      expect(keysymChord(parseKeySequence('enter').single), 'Return');
+      expect(keysymChord(parseKeySequence('alt+f4').single), 'alt+F4');
+      expect(keysymChord(parseKeySequence('page up').single), 'Prior');
     });
 
     test('alt+tab does not restore focus', () {
@@ -161,35 +143,24 @@ void main() {
       expect(shouldRestoreFocus(parseKeySequence('ctrl+c')), isTrue);
     });
 
-    test('parse xprop output', () {
-      const out = '''
-WM_CLASS(STRING) = "xterm", "XTerm"
-_NET_WM_PID(CARDINAL) = 1234
-_NET_WM_NAME(UTF8_STRING) = "a@host: ~"
-WM_NAME(STRING) = "fallback"
-_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_NORMAL
-_NET_WM_STATE(ATOM) =
-WM_STATE(WM_STATE):
-		window state: Normal
-		icon window: 0x0
-''';
-      final w = XpropWindows.parseXprop('77', out);
+    test('window properties become a window', () {
+      final w = XcbWindows.describeWindow(
+        '77',
+        wmClass: 'xterm\x00XTerm\x00',
+        netWmName: 'a@host: ~',
+        wmName: 'fallback',
+        pid: 1234,
+        wmState: 1,
+      );
       expect(w.title, 'a@host: ~');
       expect(w.wmClass, 'xterm XTerm');
       expect(w.pid, 1234);
       expect(w.hidden, isFalse);
       expect(w.special, isFalse);
-      final dock = XpropWindows.parseXprop('1', '_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DOCK\n');
-      expect(dock.special, isTrue);
-      final min = XpropWindows.parseXprop('2', '_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN\n');
-      expect(min.hidden, isTrue);
-    });
-
-    test('parse stacking list (topmost first, decimal ids)', () {
-      expect(XpropWindows.parseStacking('_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x400001, 0x600003\n'), [
-        '${0x600003}',
-        '${0x400001}',
-      ]);
+      expect(XcbWindows.describeWindow('9', wmName: 'fallback').title, 'fallback');
+      expect(XcbWindows.describeWindow('1', types: {'_NET_WM_WINDOW_TYPE_DOCK'}).special, isTrue);
+      expect(XcbWindows.describeWindow('2', hidden: true).hidden, isTrue);
+      expect(XcbWindows.describeWindow('3', wmState: 3).hidden, isTrue, reason: 'iconic');
     });
   });
 

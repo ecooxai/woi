@@ -5,7 +5,7 @@ import 'package:woi/platform/linux/linux_input_control.dart';
 import 'package:woi/tools/keyboard_tool.dart';
 import 'package:woi/tools/tool_registry.dart';
 
-/// Real key holds through xdotool, on a private X server only:
+/// Real XTest input through libxcb, on a private X server only:
 ///   Xvfb :117 & WOI_XVFB_TEST=1 DISPLAY=:117 flutter test test/linux_key_hold_native_test.dart
 void main() {
   final display = Platform.environment['DISPLAY'] ?? '';
@@ -19,17 +19,6 @@ void main() {
     final r = await Process.run('xinput', ['query-state', 'Virtual core XTEST keyboard']);
     return {for (final m in RegExp(r'key\[(\d+)\]=down').allMatches('${r.stdout}')) int.parse(m.group(1)!)};
   }
-
-  test('xdotool hold arguments let go by themselves', () {
-    expect(LinuxInputControl.holdArgs('ctrl+shift', const Duration(seconds: 11)), [
-      'keydown',
-      'ctrl+shift',
-      'sleep',
-      '11.0',
-      'keyup',
-      'ctrl+shift',
-    ]);
-  });
 
   test('the keyboard tool holds keys down until key up, also pressed twice, and on its own lets go', () async {
     final tool = keyboardTool(LinuxInputControl(), holdLimit: const Duration(seconds: 2));
@@ -56,4 +45,27 @@ void main() {
     await run({'keys': 'ctrl+shift'});
     expect(await held(), isEmpty, reason: 'a click of modifiers lets go');
   }, skip: skip);
+
+  test('typed text reaches a real window, including characters the layout lacks', () async {
+    final out = File('${Directory.systemTemp.path}/woi_xvfb_typed.txt');
+    if (out.existsSync()) out.deleteSync();
+    // xterm runs `cat` into the file; the window has focus without a WM.
+    final term = await Process.start('xterm', ['-geometry', '80x10+0+0', '-e', 'sh', '-c', 'cat > ${out.path}']);
+    try {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final c = LinuxInputControl();
+      await c.click(100, 60);
+      const text = 'Hello, World! ~/a-b_c "q" é€ 1+1=2';
+      await c.typeText('$text\n');
+      await c.keyCombo('ctrl+d');
+      for (var i = 0; i < 30 && (!out.existsSync() || out.readAsStringSync().isEmpty); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(out.readAsStringSync(), '$text\n');
+      expect(await held(), isEmpty);
+    } finally {
+      term.kill();
+    }
+  }, skip: skip ?? (Process.runSync('which', ['xterm']).exitCode != 0 ? 'xterm missing' : null));
 }

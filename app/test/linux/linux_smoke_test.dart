@@ -45,11 +45,11 @@ void main() {
     expect(t.elapsed.inSeconds, lessThan(3));
   }, skip: Platform.isLinux ? null : 'not Linux');
 
-  test('xdotool mouse location', () async {
+  test('mouse location from the X server', () async {
     final p = await LinuxInputControl().mouseLocation();
     expect(p.x, greaterThanOrEqualTo(0));
     expect(p.y, greaterThanOrEqualTo(0));
     // ignore: avoid_print
     print('mouse at ${p.x},${p.y}');
-  }, skip: skip ?? (which('xdotool') == null ? 'xdotool missing' : null));
+  }, skip: skip ?? ((Platform.environment['DISPLAY'] ?? '').isEmpty ? 'no X display' : null));
 }
