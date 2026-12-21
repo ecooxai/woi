@@ -305,7 +305,7 @@ void main() {
       for (final (name, args) in rig.tools)
         if (name != 'take_screenshot') '$name ${args is String ? args : jsonEncode(args)}',
     ];
-    const at = 'click_screen {"x":250,"y":667,"image_width":1000,"image_height":1000}';
+    const at = 'pointer {"action":"click","points":[{"x":250,"y":667}],"image_width":1000,"image_height":1000}';
 
     test('who may act decides the instructions and the tools of the text model', () async {
       for (final control in LivePointerControl.values) {
@@ -313,7 +313,7 @@ void main() {
         await rig.connect();
         final own = control != LivePointerControl.textModel;
         final text = '${session(rig)['instructions']}';
-        expect(text, own ? startsWith(kLiveActionInstructions.trim()) : isNot(contains('<click>')));
+        expect(text, own ? startsWith(kLiveActionInstructions.trim()) : isNot(contains('pointer click (')));
         expect(
           text,
           control == LivePointerControl.liveOnly
@@ -330,7 +330,7 @@ void main() {
     test('with the ChatGPT login the text model keeps the work', () async {
       final rig = _Rig(control: LivePointerControl.liveOnly);
       await rig.connect();
-      expect(session(rig)['instructions'], isNot(contains('<click>')));
+      expect(session(rig)['instructions'], isNot(contains('pointer click (')));
       expect(jsonEncode(responses(rig)['tools']), contains('click_screen'));
       await rig.dispose();
     });
@@ -346,17 +346,17 @@ void main() {
       rig.picture(1);
       expect(rig.pictures, hasLength(1));
       rig.heard('Click the blue button.');
-      rig.said('<click>(250,667)');
+      rig.said('pointer click (250,667)');
       await _wait(() => jsonEncode(rig.socket.sent).contains('live view of the screen is off'));
       expect(clicks(rig), isEmpty);
       await rig.dispose();
     });
 
-    test('a click runs before the reply ends, is not shown and not repeated', () async {
+    test('a click runs before the reply ends, shows as written and is not repeated', () async {
       final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
       await rig.connect();
       rig.heard('Click the blue button.');
-      for (final piece in ['<cli', 'ck>(250', ',66']) {
+      for (final piece in ['poi', 'nter click (250', ',66']) {
         rig.saidExactly(piece);
       }
       await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -366,7 +366,44 @@ void main() {
       rig.saidExactly(' Done.');
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(clicks(rig), [at]);
-      expect(rig.captions.join(), isEmpty, reason: 'the user sees the click');
+      expect(
+        rig.events.whereType<AssistantTranscriptDelta>().map((e) => e.text).join(),
+        'pointer click (250,667) Done.',
+      );
+      await _wait(() => rig.events.whereType<AssistantTranscriptDone>().isNotEmpty);
+      expect(rig.events.whereType<AssistantTranscriptDone>().single.text, 'pointer click (250,667) Done.');
+      await rig.dispose();
+    });
+
+    test('clicks on several points start as each point comes, a second apart', () async {
+      final starts = <DateTime>[];
+      final rig = _Rig(
+        key: 'synthetic-key-a',
+        control: LivePointerControl.liveOnly,
+        toolResult: (_) async {
+          starts.add(DateTime.now());
+          return '{"ok":true}';
+        },
+      );
+      await rig.connect();
+      rig.heard('Click both boxes.');
+      rig.saidExactly('pointer click (100,200)');
+      await _wait(() => starts.isNotEmpty);
+      rig.saidExactly(',(300,400)');
+      await _wait(() => starts.length == 2);
+      final gap = starts[1].difference(starts[0]);
+      expect(gap.inMilliseconds, inInclusiveRange(950, 1300));
+      expect(
+        [for (final c in clicks(rig)) (jsonDecode(c.substring(8)) as Map)['points']],
+        [
+          [
+            {'x': 100, 'y': 200},
+          ],
+          [
+            {'x': 300, 'y': 400},
+          ],
+        ],
+      );
       await rig.dispose();
     });
 
@@ -374,7 +411,7 @@ void main() {
       final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
       await rig.connect();
       rig.heard('Click the blue button.');
-      rig.saidExactly('<click>(250');
+      rig.saidExactly('pointer click (250');
       // Longer than a reply's quiet end (1.2 s).
       await Future<void>.delayed(const Duration(milliseconds: 1500));
       expect(clicks(rig), isEmpty);
@@ -389,7 +426,7 @@ void main() {
       final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both);
       await rig.connect();
       rig.heard('Click the blue button.');
-      rig.said('<click>(250,667)');
+      rig.said('pointer click (250,667)');
       await _wait(() => clicks(rig).isNotEmpty);
       rig.delegate('dlg_1');
       rig.calls('dlg_1', [
@@ -397,7 +434,7 @@ void main() {
       ]);
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(clicks(rig), [at]);
-      expect(rig.captions.join(), isNot(contains('click')));
+      expect(rig.captions.join(), 'pointer click (250,667)', reason: 'only the command is shown');
       await rig.dispose();
     });
 
@@ -407,7 +444,7 @@ void main() {
       rig.heard('Click the blue button.');
       rig.delegate('dlg_1');
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      rig.said('<click>(250,667)');
+      rig.said('pointer click (250,667)');
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(clicks(rig), isEmpty);
       await rig.dispose();
@@ -428,9 +465,9 @@ void main() {
       expect(session(rig)['delegation'], {'type': 'client'});
       expect(session(rig)['instructions'], contains(kLiveActionAloneInstructions.trim()));
       rig.heard('Click the field, type hello and press enter.');
-      rig.said('<click>(250,667) <type>(hello) <keys>(enter)');
+      rig.said('pointer click (250,667)\nkeyboard (hello)\nkeyboard enter');
       await _wait(() => rig.socket.ofType('session.instructions.append').isNotEmpty);
-      expect([for (final c in clicks(rig)) c.split(' ').first], ['click_screen', 'type_text']);
+      expect([for (final c in clicks(rig)) c.split(' ').first], ['pointer', 'keyboard']);
       expect(jsonEncode(rig.socket.ofType('session.instructions.append')), contains('no such place'));
       rig.said('That did not work.');
       await _wait(() => rig.captions.join(' ').contains('did not work'));
@@ -442,7 +479,7 @@ void main() {
       final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.liveOnly, toolResult: (_) => first.future);
       await rig.connect();
       rig.heard('Click the blue button and type hello.');
-      rig.said('<click>(250,667) <type>(hello)');
+      rig.said('pointer click (250,667)\nkeyboard (hello)');
       await _wait(() => clicks(rig).isNotEmpty);
       rig.backend.cancelPendingTools();
       first.complete('{"ok":true}');
@@ -460,7 +497,7 @@ void main() {
         if (!own) await _wait(() => clicks(rig).isNotEmpty);
         expect(clicks(rig).isEmpty, own, reason: 'the text model route runs it at once');
         if (own) {
-          rig.said('<click>(250,667)');
+          rig.said('pointer click (250,667)');
           await _wait(() => clicks(rig).isNotEmpty);
           expect(clicks(rig), [at]);
         }
@@ -483,11 +520,12 @@ void main() {
       final rig = _Rig(key: 'synthetic-key-a', control: LivePointerControl.both, toChat: true);
       await rig.connect();
       rig.heard('Scroll down a bit.');
-      rig.said('<scroll>(500,500,300)');
+      rig.said('pointer scroll (500,500,300)');
       await _wait(() => rig.events.whereType<ToolCall>().isNotEmpty);
       final call = rig.events.whereType<ToolCall>().single;
-      expect((call.name, call.caller), ('scroll_screen', null));
-      expect(jsonDecode(call.argsJson), containsPair('distance', 300));
+      expect((call.name, call.caller), ('pointer', null));
+      expect(jsonDecode(call.argsJson), allOf(containsPair('action', 'scroll'), containsPair('distance', 300)));
+      expect(rig.captions.join(), 'pointer scroll (500,500,300)', reason: 'the chat shows the command');
       await rig.dispose();
     });
   });

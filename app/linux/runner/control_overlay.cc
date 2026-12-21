@@ -5,14 +5,24 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <unordered_set>
+
+#include "xtest_keys.h"
 
 namespace {
 constexpr int kPointerWidth = 40;
 constexpr int kPointerHeight = 52;
 constexpr int kPointerHotspot = 6;
 constexpr double kIndicatorOpacity = 0.5;
+// Keys panel (top right): pressed keys stay 2 s after the press finished; a
+// key that is held stays while down and 2 s after it is released.
+constexpr gint64 kKeysLinger = 2 * G_USEC_PER_SEC;
+// Typed text presses keys for milliseconds; only a key that stays down this
+// long is reported as held.
+constexpr gint64 kHeldAfter = 300 * G_TIME_SPAN_MILLISECOND;
+constexpr gint64 kHeldPoll = 100 * G_TIME_SPAN_MILLISECOND;
 
 struct ControlOverlay {
   GtkWidget* pointer = nullptr;
@@ -28,6 +38,16 @@ struct ControlOverlay {
   std::string text;
   std::string button;
   std::unordered_set<int> synthetic;
+  XDevice* xtest_keyboard = nullptr;
+  bool keyboard_running = false;  // A keyboard action is in progress.
+  gint64 recent_until = 0;        // Pressed keys (text) visible until.
+  std::map<int, gint64> down_since;
+  std::string held;               // Held key names, e.g. "ctrl shift".
+  std::string released;           // Last held names, shown after release.
+  gint64 released_until = 0;
+  gint64 next_poll = 0;
+  std::string panel;              // What the keys panel shows.
+  bool panel_shown = false;
 };
 
 void finish_indicator(cairo_t* cr) {
@@ -103,7 +123,7 @@ gboolean draw_keys(GtkWidget* widget, cairo_t* cr, gpointer data) {
   cairo_rectangle(cr, 0, 0, width, 44);
   cairo_fill(cr);
   cairo_set_source_rgb(cr, 0.12, 0.31, 0.46);
-  PangoLayout* layout = gtk_widget_create_pango_layout(widget, state->text.c_str());
+  PangoLayout* layout = gtk_widget_create_pango_layout(widget, state->panel.c_str());
   PangoFontDescription* font = pango_font_description_from_string("Sans 12");
   pango_layout_set_font_description(layout, font);
   pango_layout_set_width(layout, (width - 24) * PANGO_SCALE);
@@ -167,12 +187,80 @@ void set_pointer_button(ControlOverlay* state, const std::string& button) {
   if (state->pointer != nullptr) gtk_widget_queue_draw(state->pointer);
 }
 
-void hide(ControlOverlay* state) {
-  if (state->pointer) gtk_widget_hide(state->pointer);
+void hide_keys(ControlOverlay* state) {
   if (state->keyboard) gtk_widget_hide(state->keyboard);
   if (state->keys) gtk_widget_hide(state->keys);
+  state->panel_shown = false;
+  state->panel.clear();
+}
+
+void hide(ControlOverlay* state) {
+  if (state->pointer) gtk_widget_hide(state->pointer);
+  hide_keys(state);
   state->text.clear();
   state->button.clear();
+  state->keyboard_running = false;
+  state->recent_until = 0;
+  state->released_until = 0;
+}
+
+void place_keys(ControlOverlay* state) {
+  GdkDisplay* gd = gdk_display_get_default();
+  GdkMonitor* monitor = gdk_display_get_primary_monitor(gd);
+  if (monitor == nullptr) monitor = gdk_display_get_monitor(gd, 0);
+  GdkRectangle rect{0, 0, 1280, 720};
+  if (monitor != nullptr) gdk_monitor_get_geometry(monitor, &rect);
+  gtk_window_move(GTK_WINDOW(state->keyboard), rect.x + (rect.width - 88) / 2, rect.y + (rect.height - 64) / 2);
+  gtk_window_move(GTK_WINDOW(state->keys), rect.x + rect.width - 440, rect.y + 20);
+}
+
+// Asks the X server which synthetic keys are down (polled, not evented: a
+// hold has no events between its press and release).
+void poll_held(ControlOverlay* state, gint64 now) {
+  if (state->xtest_keyboard == nullptr || now < state->next_poll) return;
+  state->next_poll = now + kHeldPoll;
+  const auto codes = xtest_keys::down(state->display, state->xtest_keyboard);
+  std::map<int, gint64> next;
+  for (int code : codes) {
+    auto it = state->down_since.find(code);
+    next[code] = it == state->down_since.end() ? now : it->second;
+  }
+  state->down_since.swap(next);
+  std::string held;
+  for (const auto& [code, since] : state->down_since) {
+    if (now - since < kHeldAfter) continue;
+    if (!held.empty()) held += " ";
+    held += xtest_keys::name(state->display, code);
+  }
+  if (held.empty() && !state->held.empty()) {
+    state->released = state->held;
+    state->released_until = now + kKeysLinger;
+  }
+  state->held = held;
+}
+
+// The keys panel lives on its own deadlines, independent of the pointer's.
+void update_keys(ControlOverlay* state, gint64 now) {
+  std::string panel;
+  if ((state->keyboard_running || now < state->recent_until) && !state->text.empty()) panel = state->text;
+  std::string hold;
+  if (!state->held.empty()) hold = "Held: " + state->held;
+  else if (now < state->released_until) hold = "Released: " + state->released;
+  if (!hold.empty()) panel = panel.empty() ? hold : panel + "   \u00b7   " + hold;
+  if (panel.empty()) {
+    if (state->panel_shown) hide_keys(state);
+    return;
+  }
+  if (state->keys == nullptr) return;
+  if (!state->panel_shown) {
+    place_keys(state);
+    gtk_widget_show(state->keys);
+    state->panel_shown = true;
+  }
+  if (panel != state->panel) {
+    state->panel = panel;
+    gtk_widget_queue_draw(state->keys);
+  }
 }
 
 bool start_input_watch(ControlOverlay* state) {
@@ -196,6 +284,7 @@ bool start_input_watch(ControlOverlay* state) {
       state->synthetic.insert(devices[i].deviceid);
   }
   if (devices != nullptr) XIFreeDeviceInfo(devices);
+  state->xtest_keyboard = xtest_keys::open_keyboard(state->display);
   XFlush(state->display);
   state->ready = true;
   return true;
@@ -220,7 +309,15 @@ void drain_events(ControlOverlay* state, bool observe) {
 gboolean tick(gpointer data) {
   auto* state = static_cast<ControlOverlay*>(data);
   drain_events(state, state->active);
-  if (!state->active) return G_SOURCE_CONTINUE;
+  const gint64 now = g_get_monotonic_time();
+  poll_held(state, now);
+  update_keys(state, now);
+  if (!state->active) {
+    // Keep polling while a key is down or the keys panel is up.
+    if (state->panel_shown || !state->down_since.empty()) return G_SOURCE_CONTINUE;
+    state->timer = 0;
+    return G_SOURCE_REMOVE;
+  }
 
   GdkDisplay* display = gdk_display_get_default();
   GdkSeat* seat = gdk_display_get_default_seat(display);
@@ -254,26 +351,18 @@ void method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
         if (!state->pointer) state->pointer = window(state, kPointerWidth, kPointerHeight, G_CALLBACK(draw_pointer));
         if (!state->keyboard) state->keyboard = window(state, 88, 64, G_CALLBACK(draw_keyboard));
         if (!state->keys) state->keys = window(state, 420, 44, G_CALLBACK(draw_keys));
-        // A rapid pointer action can replace a keyboard indicator before its
-        // fade deadline; remove the previous kind immediately.
-        if (state->kind != "keyboard") {
-          gtk_widget_hide(state->keyboard);
-          gtk_widget_hide(state->keys);
-        }
+        // A pointer action replaces the centre keyboard icon at once; the keys
+        // panel at the top right keeps its own deadlines.
+        state->keyboard_running = state->kind == "keyboard";
+        if (state->kind != "keyboard") gtk_widget_hide(state->keyboard);
+        state->next_poll = 0;
         tick(state);
         gtk_widget_show(state->pointer);
         gtk_widget_queue_draw(state->pointer);
         if (state->kind == "keyboard") {
-          GdkDisplay* gd = gdk_display_get_default();
-          GdkMonitor* monitor = gdk_display_get_primary_monitor(gd);
-          if (monitor == nullptr) monitor = gdk_display_get_monitor(gd, 0);
-          GdkRectangle rect{0, 0, 1280, 720};
-          if (monitor != nullptr) gdk_monitor_get_geometry(monitor, &rect);
-          gtk_window_move(GTK_WINDOW(state->keyboard), rect.x + (rect.width - 88) / 2, rect.y + (rect.height - 64) / 2);
-          gtk_window_move(GTK_WINDOW(state->keys), rect.x + rect.width - 440, rect.y + 20);
+          place_keys(state);
           gtk_widget_show(state->keyboard);
-          gtk_widget_show(state->keys);
-          gtk_widget_queue_draw(state->keys);
+          update_keys(state, g_get_monotonic_time());
         }
         if (state->timer == 0) state->timer = g_timeout_add(16, tick, state);
       }
@@ -286,17 +375,33 @@ void method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     FlValue* args = fl_method_call_get_args(call);
     const auto keys = string_arg(args, "keys");
     if (!keys.empty()) state->text = keys;
+    update_keys(state, g_get_monotonic_time());
     FlValue* button = args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP ? fl_value_lookup_string(args, "button") : nullptr;
     if (button != nullptr && fl_value_get_type(button) == FL_VALUE_TYPE_STRING) {
       set_pointer_button(state, fl_value_get_string(button));
     }
     if (state->keys != nullptr) gtk_widget_queue_draw(state->keys);
-  } else if (strcmp(name, "end") == 0 || strcmp(name, "reset") == 0) {
+  } else if (strcmp(name, "settle") == 0) {
+    // The action finished: its pressed keys stay on screen 2 s more.
+    if (state->keyboard_running) {
+      state->keyboard_running = false;
+      state->recent_until = g_get_monotonic_time() + kKeysLinger;
+    }
+  } else if (strcmp(name, "end") == 0) {
+    // Pointer tail over. The keys panel follows its own deadlines in tick().
+    drain_events(state, state->active);
+    state->active = false;
+    if (state->keyboard_running) {
+      state->keyboard_running = false;
+      state->recent_until = g_get_monotonic_time() + kKeysLinger;
+    }
+    if (state->pointer) gtk_widget_hide(state->pointer);
+    state->button.clear();
+  } else if (strcmp(name, "reset") == 0) {
     drain_events(state, state->active);
     state->active = false;
     hide(state);
-    if (state->timer != 0) { g_source_remove(state->timer); state->timer = 0; }
-    if (strcmp(name, "reset") == 0) state->cancelled = false;
+    state->cancelled = false;
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -310,6 +415,7 @@ void destroy(gpointer data) {
   if (state->pointer) gtk_widget_destroy(state->pointer);
   if (state->keyboard) gtk_widget_destroy(state->keyboard);
   if (state->keys) gtk_widget_destroy(state->keys);
+  if (state->xtest_keyboard) XCloseDevice(state->display, state->xtest_keyboard);
   if (state->display) XCloseDisplay(state->display);
   delete state;
 }

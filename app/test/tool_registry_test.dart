@@ -75,7 +75,13 @@ void main() {
         'edit_file',
         'show_file',
         'delegate_task',
+        // Run GPT-Live's written commands; never offered as model tools.
+        'pointer',
+        'keyboard',
       });
+      final offered = registry.specs.map((s) => s.name).toSet();
+      expect(offered, isNot(contains('pointer')));
+      expect(offered, isNot(contains('keyboard')));
       for (final s in registry.specs) {
         final j = s.toJson();
         expect(j['type'], 'function');

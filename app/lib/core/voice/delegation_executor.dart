@@ -209,6 +209,7 @@ class DelegationToolRun {
 /// Tools that act on the screen like the user's hands.
 const kPointerKeyboardTools = {
   'click_screen', 'control_pointer', 'move_pointer', 'drag_pointer', 'scroll_screen', 'type_text', 'send_keys', //
+  'pointer', 'keyboard',
   'key_combo', 'show_keyboard', 'hide_keyboard',
 };
 
@@ -1244,7 +1245,7 @@ class DelegationExecutor {
   /// Whether [call] can change what the screen shows.
   static bool _changesScreen(DelegationToolCall call) => switch (call.name) {
     'click_screen' || 'control_pointer' || 'move_pointer' || 'drag_pointer' => true,
-    'scroll_screen' || 'type_text' || 'send_keys' => true,
+    'scroll_screen' || 'type_text' || 'send_keys' || 'pointer' || 'keyboard' => true,
     'clipboard' => RegExp(r'"action"\s*:\s*"paste"').hasMatch(call.arguments),
     _ => false,
   };

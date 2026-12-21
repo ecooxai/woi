@@ -10,7 +10,7 @@ import 'exec_util.dart';
 import 'x11_key_target.dart';
 
 /// X11 input injection through xdotool.
-class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput, PasteKeysInput {
+class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput, PasteKeysInput, KeyHoldInput {
   LinuxInputControl({X11Windows? windows, this.control}) : targets = KeyTargetResolver(windows ?? XpropWindows());
 
   final ControlGuard? control;
@@ -138,7 +138,8 @@ class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput, P
   }
 
   /// One xdotool run for the whole drag. Small steps, because apps only start
-  /// a drag (and drop targets only react) when they see the pointer travel.
+  /// a drag (and drop targets only react) when they see the pointer travel;
+  /// each requested point is reached about 0.1 s after the one before.
   static List<String> dragArgs(List<Point<int>> points, {MouseButton button = MouseButton.left, bool hold = false}) {
     if (points.length < 2) throw ArgumentError('A drag needs at least two points');
     var length = 0.0;
@@ -157,12 +158,15 @@ class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput, P
             points[i - 1].x + (points[i].x - points[i - 1].x) * k / n,
             points[i - 1].y + (points[i].y - points[i - 1].y) * k / n,
           ),
-          // Windows merge fast motion: rest at each requested point so that corners are seen.
-          ...['sleep', k == n ? '0.03' : '0.008'],
+          // About 0.1 s from one requested point to the next, so that apps see the travel.
+          ...['sleep', _stepPause(n)],
         ],
       ...['sleep', '0.08', 'mouseup', _button(button)],
     ];
   }
+
+  /// Pause after each of the [steps] moves of one segment of a drag.
+  static String _stepPause(int steps) => max(0.004, 0.1 / steps).toStringAsFixed(3);
 
   /// What one wheel notch scrolls in common apps (browsers: 53 px). X11 has no
   /// pixel scrolling for injected input, so a distance is only approximate.
@@ -258,6 +262,59 @@ class LinuxInputControl implements InputControl, DragInput, ScreenScrollInput, P
   /// events into the target (QA saw `2⌫Hello, world`) and can leave a button
   /// stuck after a click. Plain key-ups of the modifiers give clean text.
   static List<String> typeArgs(String text) => ['keyup', ...typeReleases, 'type', '--delay', '12', '--', text];
+
+  /// The X server lets go of the keys a client pressed when it disconnects,
+  /// so a held chord needs an xdotool that stays: it lets go by itself after
+  /// [keyHoldBackstop], in case nothing else does.
+  final _holders = <String, Process>{};
+  static const keyHoldBackstop = Duration(seconds: 11);
+
+  /// xdotool arguments that hold [chord] for [limit], then let it go.
+  static List<String> holdArgs(String chord, Duration limit) => [
+    'keydown',
+    chord,
+    'sleep',
+    (limit.inMilliseconds / 1000).toStringAsFixed(1),
+    'keyup',
+    chord,
+  ];
+
+  Future<void> _stopHolder(Process? holder) async {
+    if (holder == null) return;
+    holder.kill();
+    await holder.exitCode.timeout(const Duration(seconds: 2), onTimeout: () => -1);
+  }
+
+  @override
+  Future<void> keyDown(KeyChord chord) => _visible('keyboard', () async {
+    final name = xdotoolChord(chord);
+    // Pressed again: the old holder goes first, or its exit would let go.
+    await _stopHolder(_holders.remove(name));
+    await _lease?.check();
+    final holder = await Process.start(_xdo, holdArgs(name, keyHoldBackstop), environment: x11Env());
+    _holders[name] = holder;
+    final errors = holder.stderr.transform(utf8.decoder).join();
+    unawaited(holder.stdout.drain<void>());
+    unawaited(
+      holder.exitCode.then((_) {
+        if (identical(_holders[name], holder)) _holders.remove(name);
+      }),
+    );
+    // A chord xdotool cannot press fails at once.
+    final early = await holder.exitCode.timeout(const Duration(milliseconds: 150), onTimeout: () => -1);
+    if (early > 0) throw CommandFailed('xdotool', early, await errors);
+  }, keys: '$chord down');
+
+  @override
+  Future<void> keyUp(KeyChord chord) => _visible('keyboard', () async {
+    final name = xdotoolChord(chord);
+    final holder = _holders.remove(name);
+    try {
+      await _run(['keyup', name]);
+    } finally {
+      await _stopHolder(holder);
+    }
+  }, keys: '$chord up');
 
   @override
   Future<void> keyCombo(String combo) async {

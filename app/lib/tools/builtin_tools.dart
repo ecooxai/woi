@@ -14,6 +14,7 @@ import '../platform/screen_capture.dart';
 import '../platform/shell.dart';
 import 'confirmation.dart';
 import 'clipboard_tool.dart';
+import 'keyboard_tool.dart';
 import 'long_text_paste.dart';
 import 'pointer_tools.dart';
 import 'python_tool.dart';
@@ -285,6 +286,9 @@ List<ToolDefinition> builtinTools(ToolEnvironment env) {
     if (p.input is DragInput)
       dragPointerTool(p.input as DragInput, reference: () => env.lastScreenshot, capture: measure),
     if (p.input is TouchKeyboardInput) hideKeyboardTool((p.input as TouchKeyboardInput).hideKeyboard),
+    // The commands GPT-Live writes into its reply ("pointer click (x,y)").
+    pointerTool(p.input, reference: () => env.lastScreenshot, capture: measure),
+    keyboardTool(p.input, longText: longText),
     ToolDefinition(
       spec: _spec(
         'click_screen',

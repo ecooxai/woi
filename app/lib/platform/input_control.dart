@@ -51,6 +51,13 @@ abstract interface class ScreenScrollInput {
   });
 }
 
+/// Optional key holding: [keyDown] presses [chord] (modifiers first) and
+/// leaves it pressed until [keyUp] lets it go.
+abstract interface class KeyHoldInput {
+  Future<void> keyDown(KeyChord chord);
+  Future<void> keyUp(KeyChord chord);
+}
+
 /// A real touch keyboard can be visible without a receiving text editor.
 /// Its receipt reports those two capabilities independently.
 abstract interface class TouchKeyboardInput {

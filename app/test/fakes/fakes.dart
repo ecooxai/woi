@@ -233,7 +233,12 @@ class FakeScreen implements ScreenCapture {
 
 // ------------------------------------------------------------------ input
 
-class FakeInput implements InputControl, DragInput {
+class FakeInput implements InputControl, DragInput, KeyHoldInput {
+  @override
+  Future<void> keyDown(KeyChord chord) async => log.add('keydown $chord');
+  @override
+  Future<void> keyUp(KeyChord chord) async => log.add('keyup $chord');
+
   final log = <String>[];
   Point<int> location = const Point(10, 20);
 

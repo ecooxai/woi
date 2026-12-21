@@ -32,13 +32,13 @@ void main() {
         if (s == 'mousemove') Point(int.parse(a[i + 1]), int.parse(a[i + 2])),
     ];
     expect(moves, containsAllInOrder(const [Point(10, 10), Point(10, 110), Point(210, 110)]));
-    expect(
-      [
-        for (final (i, s) in a.indexed)
-          if (s == '0.03') '${a[i - 3]} ${a[i - 2]}',
-      ],
-      ['10 110', '210 110'],
-    );
+    // About 0.1 s for each segment.
+    final down = a.indexOf('mousedown') + 4;
+    final pauses = [
+      for (final (i, s) in a.indexed)
+        if (s == 'sleep' && i > down && i < a.length - 4) double.parse(a[i + 1]),
+    ];
+    expect(pauses.fold<double>(0, (t, p) => t + p), closeTo(0.2, 0.02));
     for (var i = 1; i < moves.length; i++) {
       expect(moves[i].distanceTo(moves[i - 1]), lessThanOrEqualTo(16));
     }

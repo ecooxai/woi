@@ -57,7 +57,7 @@ bool _usableShot(Screenshot? s) =>
 /// [spec] also asking for the width of the image a point was read from, for a
 /// model that gets screenshots and, at another size, video of the same screen.
 ToolSpec withImageWidth(ToolSpec spec) {
-  if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen'}.contains(spec.name)) return spec;
+  if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen', 'pointer'}.contains(spec.name)) return spec;
   return ToolSpec(
     name: spec.name,
     description: spec.description,
@@ -76,7 +76,7 @@ ToolSpec withImageWidth(ToolSpec spec) {
 /// pixels of a frame [width] x [height] ([inScreenUnits]), or of a
 /// [kVideoGrid] grid over the frame when its size is not known.
 ToolSpec withScreenUnits(ToolSpec spec, {int width = kVideoGrid, int height = kVideoGrid}) {
-  if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen'}.contains(spec.name)) return spec;
+  if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen', 'pointer'}.contains(spec.name)) return spec;
   Map<String, Object?> unit(int v) => {'type': 'integer', 'enum': [v], 'description': 'Always $v'};
   return ToolSpec(
     name: spec.name,
@@ -344,3 +344,130 @@ Map<String, Object?>? scrollAction(String request) {
   if (amount == null || amount < 0.1 || amount > 5) return null;
   return {'direction': match.group(1), 'amount': amount};
 }
+
+/// Wait between the clicks of one `pointer` call with several points.
+const kPointerClickGap = Duration(seconds: 1);
+
+/// Wait between the points of one `pointer` move.
+const kPointerMoveStep = Duration(milliseconds: 100);
+
+/// One tool for the whole pointer: click (each point in turn, a second apart),
+/// double_click, move, drag (through every point, about 0.1 s per point) and
+/// scroll (at the first point; a negative distance scrolls up).
+/// [capture] takes a screenshot to measure [inScreenUnits] points by while
+/// there is no [reference] yet; [wait] is the pause between points.
+ToolDefinition pointerTool(
+  InputControl input, {
+  required Screenshot? Function() reference,
+  Future<Screenshot?> Function()? capture,
+  Future<void> Function(Duration) wait = Future.delayed,
+}) => ToolDefinition(
+  offered: false,
+  spec: const ToolSpec(
+    name: 'pointer',
+    description:
+        'Click, double-click, move, drag or scroll the pointer at points in pixels of the latest screenshot. '
+        'Several click points are clicked one by one, a second apart; a drag goes through every point.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['click', 'double_click', 'move', 'drag', 'scroll'],
+        },
+        'points': {
+          'type': 'array',
+          'minItems': 1,
+          'maxItems': 100,
+          'items': {
+            'type': 'object',
+            'properties': {
+              'x': {'type': 'integer'},
+              'y': {'type': 'integer'},
+            },
+            'required': ['x', 'y'],
+            'additionalProperties': false,
+          },
+        },
+        'button': {
+          'type': 'string',
+          'enum': ['left', 'middle', 'right'],
+        },
+        'distance': {'type': 'integer', 'description': 'Scroll: pixels, negative scrolls up'},
+      },
+      'required': ['points'],
+      'additionalProperties': false,
+    },
+  ),
+  handler: (given, call) async {
+    final action = given.str('action', 'click');
+    if (!const {'click', 'double_click', 'move', 'drag', 'scroll'}.contains(action)) {
+      throw ToolFailure('The action must be click, double_click, move, drag or scroll.');
+    }
+    final button = MouseButton.values.asNameMap()[given.str('button', 'left')];
+    if (button == null) throw ToolFailure('The button must be left, middle or right.');
+    final wanted = given['distance'];
+    if (wanted != null && (wanted is! num || !wanted.isFinite)) throw ToolFailure('The distance must be a number.');
+    // Scaled like a point; the sign says which way.
+    final shot = reference() ?? await capture?.call();
+    final args = pointsInShot({...given, 'distance': ?(wanted as num?)?.abs()}, shot);
+    final raw = args['points'];
+    if (raw is! List || raw.isEmpty || raw.length > 100) throw ToolFailure('Give 1 to 100 points.');
+    if (shot == null || !_usableShot(shot)) throw ToolFailure('Take a screenshot before using the pointer.');
+    final points = <Point<int>>[];
+    for (final (i, p) in raw.indexed) {
+      final point = p is Map ? _screenPoint(shot, p['x'], p['y']) : null;
+      if (point == null) {
+        throw ToolFailure('Point ${i + 1} is not a whole pixel inside the ${shot.width}x${shot.height} screenshot.');
+      }
+      points.add(point);
+    }
+    final done = <Point<int>>[];
+    switch (action) {
+      case 'drag':
+        if (points.length < 2) throw ToolFailure('A drag needs at least two points.');
+        if (points.every((p) => p == points.first)) throw ToolFailure('The points are all the same; a drag must move.');
+        if (input is! DragInput) throw ToolFailure('Dragging is not supported here.');
+        await (input as DragInput).drag(points, button: button);
+        done.addAll(points);
+      case 'scroll':
+        if (input is! ScreenScrollInput) throw ToolFailure('Scrolling is not supported here.');
+        final d = args['distance'];
+        final pixels = d is num && d > 0 ? (d * shot.scaleY).round().clamp(1, 10000) : null;
+        final result = await (input as ScreenScrollInput).scroll(
+          direction: wanted is num && wanted < 0 ? ScrollDirection.up : ScrollDirection.down,
+          distance: pixels,
+          at: points.first,
+        );
+        return {
+          'ok': true,
+          'action': action,
+          ...result,
+          'screen_points': [
+            [points.first.x, points.first.y],
+          ],
+        };
+      default:
+        for (final (i, p) in points.indexed) {
+          if (i > 0) await wait(action == 'move' ? kPointerMoveStep : kPointerClickGap);
+          switch (action) {
+            case 'move':
+              await input.moveMouse(p.x, p.y);
+            case 'double_click':
+              await input.doubleClick(p.x, p.y, button: button);
+            default:
+              await input.click(p.x, p.y, button: button);
+          }
+          done.add(p);
+        }
+    }
+    return {
+      'ok': true,
+      'action': action,
+      if (button != MouseButton.left) 'button': button.name,
+      'screen_points': [
+        for (final p in done) [p.x, p.y],
+      ],
+    };
+  },
+);

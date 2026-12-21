@@ -662,7 +662,7 @@ class LiveWebRtcBackend extends VoiceBackend
     final text = _ackText.toString();
     _ackText.clear();
     _ackHeld = false;
-    if (emit && text.isNotEmpty && !_dropTurn) _emit(AssistantTranscriptDelta(text));
+    if (emit && text.isNotEmpty && !_dropTurn) _showText(text);
   }
 
   void _dropAck() {
@@ -703,6 +703,13 @@ class LiveWebRtcBackend extends VoiceBackend
   /// The speaker is off because an action is being written.
   bool _tagMuted = false;
 
+  /// The reply as GPT-Live wrote it, commands included, and how much of it
+  /// the chat has. Once a command runs, the chat shows the raw text, so the
+  /// user can read the command that was carried out.
+  final _rawReply = StringBuffer();
+  int _shownLen = 0;
+  bool _showCommands = false;
+
   /// Done since the user last spoke. GPT-Live may repeat one when it remarks
   /// on it ([_spokenEcho]).
   final _spokenDone = <String>{};
@@ -737,6 +744,24 @@ class LiveWebRtcBackend extends VoiceBackend
       ..takeActions();
     _spokenRun = null;
     _tagMuted = false;
+    _rawReply.clear();
+    _shownLen = 0;
+    _showCommands = false;
+  }
+
+  /// Puts [text] of the reply in the chat.
+  void _showText(String text) {
+    if (text.isEmpty) return;
+    _shownLen += text.length;
+    _emit(AssistantTranscriptDelta(text));
+  }
+
+  /// Puts the raw reply not yet in the chat there, commands included.
+  void _showRaw() {
+    final all = _rawReply.toString();
+    if (all.length <= _shownLen) return;
+    _emit(AssistantTranscriptDelta(all.substring(_shownLen)));
+    _shownLen = all.length;
   }
 
   /// Takes the actions out of a piece of the reply; returns its other text.
@@ -766,7 +791,9 @@ class LiveWebRtcBackend extends VoiceBackend
     if (session == null) return;
     if (_spoken.acted && _spokenRun == null) {
       _spokenRun = _SpokenRun(session, _actionGeneration);
+      // Held words reach the chat with the raw text that follows.
       _clearAck();
+      _showCommands = !_dropping && !_discardRetiredReplies;
       _controlAsked = true;
       // The user sees it happen, so nothing of this reply is heard.
       if (!_wantsWords.hasMatch(_userRequest)) {
@@ -778,6 +805,7 @@ class LiveWebRtcBackend extends VoiceBackend
       _tagMuted = true;
       if (!_speakerMuted) _mute();
     }
+    if (_showCommands) _showRaw();
     final run = _spokenRun;
     if (run == null) return;
     for (final action in _spoken.takeActions()) {
@@ -823,7 +851,14 @@ class LiveWebRtcBackend extends VoiceBackend
     _runningActions++;
     run.chain = run.chain.then((_) async {
       try {
+        // Clicks on several points come a second apart, moves faster.
+        final last = run.lastStart;
+        if (action.gap > Duration.zero && last != null) {
+          final wait = last.add(action.gap).difference(DateTime.now());
+          if (wait > Duration.zero) await Future<void>.delayed(wait);
+        }
         if (_current(run) && run.error == null) {
+          run.lastStart = DateTime.now();
           run.error = await _performSpoken(run, action, took);
           if (run.error == null) _spokenDone.add('$action');
         }
@@ -1810,11 +1845,15 @@ class LiveWebRtcBackend extends VoiceBackend
       case 'output_transcript.added':
         _touchPendingReply(progress: _itemText(ev).trim().isNotEmpty);
         _openAssistant(_int(ev['start_ms']));
-        final t = _writesActions ? _readSpoken(_itemText(ev)) : _itemText(ev);
-        if (_ackHeld) {
+        final raw = _itemText(ev);
+        if (_writesActions) _rawReply.write(raw);
+        final t = _writesActions ? _readSpoken(raw) : raw;
+        if (_showCommands) {
+          // [_readSpoken] showed it raw.
+        } else if (_ackHeld) {
           _onAckText(t);
         } else if (t.isNotEmpty && !_dropTurn) {
-          _emit(AssistantTranscriptDelta(t));
+          _showText(t);
         }
         _markSpoken();
       case 'turn.created':
@@ -1962,7 +2001,11 @@ class LiveWebRtcBackend extends VoiceBackend
 
   void _closeAssistant(int endMs, String text) {
     if (!_assistantOpen) _openAssistant(endMs);
-    final said = _writesActions ? _endSpoken(text) : text;
+    // The chat shows commands as written: a failed one can close it early.
+    final raw = text.isNotEmpty ? text : _rawReply.toString();
+    if (_writesActions) _assistantClosingText = raw;
+    var said = _writesActions ? _endSpoken(text) : text;
+    if (_showCommands) said = raw;
     // Telling about a failed action can already have closed it.
     if (!_assistantOpen) return;
     _assistantCloseAtMs = endMs < _assistantStartMs ? _assistantStartMs : endMs;
@@ -1982,10 +2025,11 @@ class LiveWebRtcBackend extends VoiceBackend
     _assistantOpen = false;
     _assistantCloseAtMs = null;
     if (_ackHeld) _clearAck();
-    if (!_dropTurn) _emit(AssistantTranscriptDone(_assistantClosingText));
+    if (!_dropTurn || _showCommands) _emit(AssistantTranscriptDone(_assistantClosingText));
     _emit(ResponseDone(cancelled: _interrupted));
     _interrupted = false;
     _dropTurn = false;
+    _showCommands = false;
   }
 
   /// Saves the session timeline slice of an assistant turn (§3.5).
@@ -2949,6 +2993,9 @@ class _SpokenRun {
   Future<void> chain = Future.value();
   int seen = 0, open = 0;
   String? error;
+
+  /// When the last action started; the next one keeps its gap from it.
+  DateTime? lastStart;
 }
 
 /// One gpt-live call: WebRTC media plus its sideband socket.
