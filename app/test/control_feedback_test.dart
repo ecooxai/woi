@@ -35,10 +35,13 @@ class _Native {
   });
 }
 
+/// Tests below pin the earlier three-second tail; the default is checked first.
+const _tail = Duration(seconds: 3);
+
 void main() {
   for (final kind in ['pointer', 'keyboard']) {
     test(
-      '$kind runs after 120ms and returns with three seconds of visible feedback',
+      '$kind runs after 120ms and returns with six seconds of visible feedback',
       () {
         fakeAsync((clock) {
           final native = _Native();
@@ -56,7 +59,7 @@ void main() {
           clock.elapse(const Duration(milliseconds: 1));
           expect(native.events, ['show:$kind', 'input']);
           expect(finished, isTrue);
-          clock.elapse(const Duration(milliseconds: 2999));
+          clock.elapse(const Duration(milliseconds: 5999));
           expect(native.events, isNot(contains('hide')));
           clock.elapse(const Duration(milliseconds: 1));
           expect(native.events.last, 'hide');
@@ -69,7 +72,7 @@ void main() {
   test('takeover during the short lead-in stops input and latches retries', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       final errors = <Object>[];
       var actions = 0;
       guard
@@ -111,7 +114,7 @@ void main() {
   test('takeover signals an in-flight action and stops further input', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       var stopped = false;
       Object? failure;
       guard
@@ -139,7 +142,7 @@ void main() {
   test('takeover in the third visual second blocks subsequent input', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       var actions = 0;
       var returned = false;
       Object? failure;
@@ -173,7 +176,7 @@ void main() {
   test('sequential actions do not wait for the visual tail or hide a newer indicator', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       guard.run('pointer', (_) async {
         native.events.add('click');
       });
@@ -202,7 +205,7 @@ void main() {
     () {
       fakeAsync((clock) {
         final native = _Native();
-        final guard = ControlGuard(native.feedback);
+        final guard = ControlGuard(native.feedback, cooldown: _tail);
         guard.run('pointer', (_) async {
           native.events.add('click');
         });
@@ -226,7 +229,7 @@ void main() {
   test('reset retires a visible tail and does not cancel the new request', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       guard.run('pointer', (_) async {
         native.events.add('first');
       });
@@ -256,7 +259,7 @@ void main() {
       () {
         fakeAsync((clock) {
           final native = _Native();
-          final guard = ControlGuard(native.feedback);
+          final guard = ControlGuard(native.feedback, cooldown: _tail);
           guard.run(
             'pointer',
             (lease) async {
@@ -316,7 +319,7 @@ void main() {
           if (method == 'end' && ends++ == 0) await endGate.future;
           return null;
         });
-        final guard = ControlGuard(feedback);
+        final guard = ControlGuard(feedback, cooldown: _tail);
         Object? staleFailure;
         guard.run('pointer', (_) async {
           events.add('first');
@@ -348,7 +351,7 @@ void main() {
   test('missing native monitoring fails closed immediately without timers', () {
     fakeAsync((clock) {
       final native = _Native()..available = false;
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       var acted = false;
       Object? failure;
       guard

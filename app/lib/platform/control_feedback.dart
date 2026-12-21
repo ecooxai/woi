@@ -108,14 +108,14 @@ class ControlLease {
 }
 
 /// Serializes input with a short visible lead-in. Feedback remains visible for
-/// three seconds after the last action without delaying results or later input.
+/// six seconds after the last action without delaying results or later input.
 /// Physical takeover stays armed during that visual tail and latches retries.
 /// Failed/missing native feedback never permits input.
 class ControlGuard {
   ControlGuard(
     this.feedback, {
     this.warning = const Duration(milliseconds: 120),
-    this.cooldown = const Duration(seconds: 3),
+    this.cooldown = const Duration(seconds: 6),
   });
   final ControlFeedback feedback;
   final Duration warning;
