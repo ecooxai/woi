@@ -228,6 +228,10 @@ void main() {
     expect(screenVideoScale(1080, kScreenVideoHalf), 2.0, reason: 'half: 540 lines of a 1080-line screen');
     expect(screenVideoScale(900, kScreenVideoHalf), 2.0);
     expect(screenVideoScale(0, kScreenVideoHalf), 1.0);
+    expect(screenFrameSizeFor(1920, 1080, kScreenVideoHalf), (width: 960, height: 540));
+    expect(screenFrameSizeFor(1920, 1080, 0), (width: 1920, height: 1080));
+    expect(screenFrameSizeFor(1920, 1080, 720), (width: 1280, height: 720));
+    expect(screenFrameSizeFor(0, 0, 720), isNull, reason: 'no display known');
     expect(const LiveRtcOptions().screenVideoHeight, 0);
     expect(const LiveRtcOptions().screenVideoFps, 10);
   });

@@ -62,6 +62,18 @@ abstract interface class LiveRtcScreenVideo {
 
   /// What is really sent (size, frames, bytes), for diagnostics.
   Future<Map<String, Object?>> screenVideoStats();
+
+  /// Size in pixels of the frames the video line sends, when known.
+  ({int width, int height})? get screenFrameSize;
+}
+
+/// Frame size for a screen of [width] x [height] streamed at [wantHeight]
+/// ([screenVideoScale]); even, as encoders send them.
+({int width, int height})? screenFrameSizeFor(double width, double height, int wantHeight) {
+  if (width <= 0 || height <= 0) return null;
+  final scale = screenVideoScale(height, wantHeight);
+  int even(double v) => (v / scale).round() ~/ 2 * 2;
+  return (width: even(width), height: even(height));
 }
 
 /// How the screen is streamed: at [LiveRtcOptions.screenVideoHeight] lines at

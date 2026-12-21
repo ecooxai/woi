@@ -72,11 +72,12 @@ ToolSpec withImageWidth(ToolSpec spec) {
   );
 }
 
-/// [spec] for a model that sees the screen only as video: its points count on
-/// a [kVideoGrid] grid over the frame ([inScreenUnits]), whatever the frame's size.
-ToolSpec withScreenUnits(ToolSpec spec) {
+/// [spec] for a model that sees the screen only as video: its points are
+/// pixels of a frame [width] x [height] ([inScreenUnits]), or of a
+/// [kVideoGrid] grid over the frame when its size is not known.
+ToolSpec withScreenUnits(ToolSpec spec, {int width = kVideoGrid, int height = kVideoGrid}) {
   if (!const {'click_screen', 'move_pointer', 'drag_pointer', 'scroll_screen'}.contains(spec.name)) return spec;
-  const unit = {'type': 'integer', 'enum': [kVideoGrid], 'description': 'Always $kVideoGrid'};
+  Map<String, Object?> unit(int v) => {'type': 'integer', 'enum': [v], 'description': 'Always $v'};
   return ToolSpec(
     name: spec.name,
     description: spec.description,
@@ -84,15 +85,15 @@ ToolSpec withScreenUnits(ToolSpec spec) {
       ...spec.parameters,
       'properties': {
         ...?(spec.parameters['properties'] as Map?)?.cast<String, Object?>(),
-        'image_width': unit,
-        'image_height': unit,
+        'image_width': unit(width),
+        'image_height': unit(height),
       },
       'required': [...?(spec.parameters['required'] as List?)?.cast<String>(), 'image_width', 'image_height'],
     },
   );
 }
 
-/// Grid of [withScreenUnits]: x and y run from 0 to this over the frame.
+/// Grid of [withScreenUnits] when the frame size is not known.
 const kVideoGrid = 1000;
 
 /// [args] with every coordinate in pixels of [shot]. They are in pixels of an

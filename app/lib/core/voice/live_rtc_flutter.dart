@@ -83,6 +83,14 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
   @override
   bool get offersScreenVideo => _screenSender != null;
 
+  @override
+  ({int width, int height})? get screenFrameSize {
+    final displays = PlatformDispatcher.instance.displays;
+    if (displays.isEmpty) return null;
+    final size = displays.first.size;
+    return screenFrameSizeFor(size.width, size.height, options.screenVideoHeight);
+  }
+
   /// The call goes on with voice only when the video line cannot be made.
   Future<void> _addScreenLine(RTCPeerConnection pc) async {
     try {

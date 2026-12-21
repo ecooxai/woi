@@ -18,7 +18,7 @@ import '../pipeline/vad.dart';
 import '../prompts.dart' show kRecentConversationNote, withLiveActions;
 import '../responses/reasoning.dart';
 import '../responses/request_timing.dart';
-import '../../tools/pointer_tools.dart' show withImageWidth, withScreenUnits;
+import '../../tools/pointer_tools.dart' show kVideoGrid, withImageWidth, withScreenUnits;
 import '../settings/settings.dart'
     show LivePointerControl, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
@@ -103,13 +103,19 @@ const kLiveActionsOnlyNote =
     'Not done: the text model is turned off in Settings. You can only write the pointer and keyboard actions from your '
     'instructions, or answer by yourself; otherwise tell the user this in one short sentence.';
 
-/// Added for the text model in the same session, which gets sampled frames.
-const kLiveScreenFramesNote =
-    'You see the screen only in the video frames of this session: no screenshots come, and take_screenshot is not '
-    'there. Answer about the screen from the newest frame. Give every point on a 1000 x 1000 grid over the whole '
-    'frame: x from 0 at the left edge to 1000 at the right, y from 0 at the top to 1000 at the bottom, with image_width '
-    '1000 and image_height 1000; aim at the centre of the element. Act on the user\'s newest request only, by calling '
-    'the tool again each time it is asked for, never by describing the screen.';
+/// Added for the text model in the same session, which gets sampled frames;
+/// points are frame pixels ([frame], a 1000 x 1000 grid when not known).
+String liveScreenFramesNote(({int width, int height})? frame) {
+  final w = frame?.width ?? 1000, h = frame?.height ?? 1000;
+  final where = frame == null
+      ? 'on a 1000 x 1000 grid over the whole frame: x from 0 at the left edge to 1000 at the right, y from 0 at the '
+            'top to 1000 at the bottom'
+      : 'in pixels of the frame, which is $w x $h pixels: x from 0 at the left edge, y from 0 at the top';
+  return 'You see the screen only in the video frames of this session: no screenshots come, and take_screenshot is not '
+      'there. Answer about the screen from the newest frame. Give every point $where, with image_width $w and '
+      "image_height $h; aim at the centre of the element. Act on the user's newest request only, by calling the tool "
+      'again each time it is asked for, never by describing the screen.';
+}
 
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
@@ -955,7 +961,11 @@ class LiveWebRtcBackend extends VoiceBackend
         {'type': _searchTool}
       else if (t.name != 'take_screenshot' || !_seesVideo(s))
         (_seesVideo(s)
-                ? withScreenUnits(t)
+                ? withScreenUnits(
+                    t,
+                    width: s.screen?.screenFrameSize?.width ?? kVideoGrid,
+                    height: s.screen?.screenFrameSize?.height ?? kVideoGrid,
+                  )
                 : s.screen != null
                 ? withImageWidth(t)
                 : t)
@@ -1249,7 +1259,7 @@ class LiveWebRtcBackend extends VoiceBackend
                         handsOff: _handsOff(s),
                         video: _seesVideo(s),
                       ),
-                      if (_seesVideo(s)) kLiveScreenFramesNote,
+                      if (_seesVideo(s)) liveScreenFramesNote(s.screen?.screenFrameSize),
                     ].join('\n\n'),
                     'tools': _sessionTools(config, s),
                   },

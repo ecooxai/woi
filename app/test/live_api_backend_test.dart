@@ -231,12 +231,16 @@ void main() {
     expect(session['instructions'], allOf(startsWith('Be brief.'), endsWith(kLiveScreenVideoNote)));
     final responses = (session['delegation'] as Map)['responses'] as Map;
     expect(responses['model'], 'gpt-6-sol');
-    expect(responses['instructions'], endsWith(kLiveScreenFramesNote));
-    // The text model sees the video too: points on a grid over the frame, no screenshots.
+    expect(responses['instructions'], endsWith(liveScreenFramesNote((width: 960, height: 540))));
+    expect(responses['instructions'], contains('which is 960 x 540 pixels'));
+    // The text model sees the video too: points in pixels of the frame, no screenshots.
     final tools = responses['tools'] as List;
     expect(jsonEncode(tools), isNot(contains('take_screenshot')));
     final click = tools.first as Map;
     expect((click['parameters'] as Map)['required'], containsAll(['image_width', 'image_height']));
+    final props = (click['parameters'] as Map)['properties'] as Map;
+    expect((props['image_width'] as Map)['enum'], [960]);
+    expect((props['image_height'] as Map)['enum'], [540]);
     expect(rig.screens.single.shares, [true]);
     expect(rig.backend.sendsScreenVideo, isTrue);
     expect(rig.backend.seesScreenVideo, isTrue);
@@ -613,7 +617,7 @@ void main() {
     await rig.connect();
     rig.delegate('item_1');
     rig.calls('item_1', [
-      ('c1', 'click_screen', {'x': 500, 'y': 500, 'image_width': 1000, 'image_height': 1000}),
+      ('c1', 'click_screen', {'x': 480, 'y': 270, 'image_width': 960, 'image_height': 540}),
       ('c2', 'take_screenshot', <String, Object?>{}),
     ]);
     await _wait(() => rig.continues == 1);
