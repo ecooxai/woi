@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'clipboard_selection_area.dart';
 import 'code_highlight.dart';
+import 'scroll_settle.dart';
 
 /// One piece of a reply: running text, or the body of a fenced code block.
 class BubbleSegment {
@@ -141,7 +142,7 @@ class BubbleCodeBlock extends StatefulWidget {
   State<BubbleCodeBlock> createState() => _BubbleCodeBlockState();
 }
 
-class _BubbleCodeBlockState extends State<BubbleCodeBlock> {
+class _BubbleCodeBlockState extends State<BubbleCodeBlock> with DeferredChrome {
   bool _copied = false;
   int _copySeq = 0;
 
@@ -220,16 +221,26 @@ class _BubbleCodeBlockState extends State<BubbleCodeBlock> {
                       style: mono(11, color: faint),
                     ),
                   ),
-                  IconButton(
-                    key: const ValueKey('bubble-code-copy'),
-                    tooltip: _copied ? 'Copied' : 'Copy code',
-                    constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-                    padding: EdgeInsets.zero,
-                    iconSize: 15,
-                    color: _copied ? (dark ? const Color(0xFF6EE7B7) : const Color(0xFF047857)) : faint,
-                    onPressed: _copy,
-                    icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded),
-                  ),
+                  if (chromeReady)
+                    IconButton(
+                      key: const ValueKey('bubble-code-copy'),
+                      tooltip: _copied ? 'Copied' : 'Copy code',
+                      constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                      padding: EdgeInsets.zero,
+                      iconSize: 15,
+                      color: _copied ? (dark ? const Color(0xFF6EE7B7) : const Color(0xFF047857)) : faint,
+                      onPressed: _copy,
+                      icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded),
+                    )
+                  else
+                    RestingIconButton(
+                      key: const ValueKey('bubble-code-copy'),
+                      icon: _copied ? Icons.check_rounded : Icons.copy_rounded,
+                      iconSize: 15,
+                      color: _copied ? (dark ? const Color(0xFF6EE7B7) : const Color(0xFF047857)) : faint,
+                      tooltip: _copied ? 'Copied' : 'Copy code',
+                      onTap: _copy,
+                    ),
                 ],
               ),
             ),
