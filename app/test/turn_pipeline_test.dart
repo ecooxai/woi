@@ -1543,6 +1543,40 @@ void main() {
       await h.dispose();
     });
 
+    test('full duplex: talking over Woi mutes its voice; its text streams on', () async {
+      final h = await Harness.create(
+        options: const PipelineOptions(autoScreenshot: false),
+        backend: () => ScriptedBackend(fullDuplex: true),
+      );
+      final b = h.scripted;
+      b.emit(const AssistantTranscriptDelta('Clicking the button. '));
+      b.emit(AssistantAudioDelta(pcm(500, amplitude: 1000)));
+      b.emit(const SpeechStarted(itemId: 'u1'));
+      expect(b.cancels, 1);
+      expect(h.player.isPlaying, isFalse, reason: 'the voice stops');
+      final written = h.player.written.length;
+      b.emit(const AssistantTranscriptDelta('<pointer-click>(10,20)</pointer-click>'));
+      b.emit(AssistantAudioDelta(pcm(100, amplitude: 1000)));
+      expect(h.player.written.length, written, reason: 'no voice while the user talks');
+      final reply = ofKind(h.conv, MessageKind.assistant).single;
+      expect(reply.text, contains('pointer-click'), reason: 'the text keeps streaming');
+      b.emit(const ResponseDone(cancelled: true));
+      expect(reply.streaming, isFalse);
+      expect(reply.interrupted, isTrue);
+      await h.dispose();
+    });
+
+    test('full duplex: the stop button still drops the rest of the reply', () async {
+      final h = await Harness.create(backend: () => ScriptedBackend(fullDuplex: true));
+      final b = h.scripted;
+      b.emit(const AssistantTranscriptDelta('A long story '));
+      b.emit(AssistantAudioDelta(pcm(100, amplitude: 1000)));
+      h.pipeline.interrupt();
+      b.emit(const AssistantTranscriptDelta('that goes on'));
+      expect(ofKind(h.conv, MessageKind.assistant).single.text, 'A long story ');
+      await h.dispose();
+    });
+
     test('interrupt() (stop button) behaves like barge-in', () async {
       final h = await Harness.create();
       h.scripted.emit(AssistantAudioDelta(pcm(100, amplitude: 1000)));

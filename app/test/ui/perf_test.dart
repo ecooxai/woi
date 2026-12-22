@@ -2,6 +2,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/ui/perf.dart';
 
 void main() {
+  group('video file info', () {
+    test('reads size, frame rate and the stream bitrate from ffprobe', () {
+      const out = 'width=600\nheight=450\navg_frame_rate=10/1\nbit_rate=181578\nbit_rate=182823\n';
+      final info = parseVideoInfo(out)!;
+      expect((info.width, info.height, info.fps, info.kbps), (600, 450, 10.0, 182));
+      expect(videoInfoLabel(info), '600×450 · 10 fps · 182 kbit/s');
+    });
+
+    test('unknown frame rate or bitrate is left out; no size is no info', () {
+      final info = parseVideoInfo('width=1920\nheight=1080\navg_frame_rate=0/0\nbit_rate=N/A\n')!;
+      expect(videoInfoLabel(info), '1920×1080');
+      expect(videoInfoLabel((width: 1280, height: 720, fps: 29.97, kbps: 2500)), '1280×720 · 30.0 fps · 2.5 Mbit/s');
+      expect(parseVideoInfo(''), isNull);
+    });
+  });
+
   group('videoDecoders', () {
     test('default (direct rendering): fvp picks, hardware first', () {
       expect(videoDecoders({}), isNull);

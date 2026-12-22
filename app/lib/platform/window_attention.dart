@@ -5,16 +5,23 @@ import 'package:flutter/services.dart';
 
 import '../core/audio/earcon.dart';
 import 'audio_io.dart';
+import 'linux/x11_client.dart';
 
 /// Brings the main window to the front and plays a cue when something
 /// (an approval dialog) needs the user, so Enter/Esc reach Woi and not the
 /// window the user was working in.
 class WindowAttention {
-  WindowAttention({required this.audio, this.channel = const MethodChannel('woi/window'), this.xdotool = 'xdotool'});
+  WindowAttention({
+    required this.audio,
+    this.channel = const MethodChannel('woi/window'),
+    Future<void> Function(int xid)? activate,
+  }) : activate = activate ?? _activateX11;
 
   final AudioIO audio;
   final MethodChannel channel;
-  final String xdotool;
+
+  /// Asks the window manager to activate an X window (_NET_ACTIVE_WINDOW).
+  final Future<void> Function(int xid) activate;
   PcmPlayer? _player;
 
   /// Number of requests (tests/diagnostics).
@@ -37,11 +44,13 @@ class WindowAttention {
     // Many X11 WMs refuse focus requests from background apps; activate the
     // window through _NET_ACTIVE_WINDOW as well.
     try {
-      await Process.run(xdotool, ['windowactivate', '$xid']);
+      await activate(xid);
     } catch (e) {
-      debugPrint('xdotool windowactivate: $e');
+      debugPrint('window activate: $e');
     }
   }
+
+  static Future<void> _activateX11(int xid) => activateX11Window(XcbDisplay.shared(), xid, wait: false);
 
   Future<void> _chime() async {
     try {

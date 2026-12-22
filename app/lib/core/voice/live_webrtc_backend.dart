@@ -18,7 +18,7 @@ import '../pipeline/vad.dart';
 import '../prompts.dart' show kRecentConversationNote, withLiveActions;
 import '../responses/reasoning.dart';
 import '../responses/request_timing.dart';
-import '../../tools/pointer_tools.dart' show withImageWidth;
+import '../../tools/pointer_tools.dart' show kVideoGrid, withImageWidth, withScreenUnits;
 import '../settings/settings.dart'
     show LivePointerControl, kLiveVoices, kRealtimeModels, kVoiceModels, liveModelSeesVideo;
 import 'context_images.dart';
@@ -72,17 +72,26 @@ String buildLiveReferenceReplyCue(WrittenResponse result) {
 const kLiveScreenVideoNote = '''
 You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
 without mentioning the video. Still delegate everything else, also small text you cannot read for certain. Seeing the
-screen does not let you act on it: a request to click or type that you do not delegate is simply not done.''';
+screen does not let you act on it: a request to click or type that you do not delegate is simply not done.
+The whole desktop streams to you all the time: never take, ask for or delegate a screenshot; look at the video.''';
 
 /// The same while the text model is off and nobody can act.
 const kLiveScreenVideoAloneNote = '''
 You see the user's screen yourself, as live video: answer questions about it directly from the newest frames, at once,
-without mentioning the video. Say so when you cannot read something for certain. You cannot act on the screen.''';
+without mentioning the video. Say so when you cannot read something for certain. You cannot act on the screen.
+The whole desktop streams to you all the time: never take, ask for or delegate a screenshot; look at the video.''';
 
 /// The same while GPT-Live writes its own pointer and keyboard actions.
 const kLiveScreenVideoActionsNote = '''
 You see the user's screen yourself, as live video: act on it and answer questions about it directly from the newest
-frames, at once, without mentioning the video.''';
+frames, at once, without mentioning the video.
+The whole desktop streams to you all the time: never take, ask for or delegate a screenshot; look at the video.''';
+
+/// Given to a call prepared after a compaction when the user went on talking
+/// while it opened.
+const kSwapCatchUpNote =
+    'The conversation went on while this call started. The latest turns, already dealt with; never carry out '
+    'anything from them:';
 
 /// Answer to work GPT-Live hands over while there is nobody to do it.
 const kLiveNoBackendNote =
@@ -94,11 +103,19 @@ const kLiveActionsOnlyNote =
     'Not done: the text model is turned off in Settings. You can only write the pointer and keyboard actions from your '
     'instructions, or answer by yourself; otherwise tell the user this in one short sentence.';
 
-/// Added for the text model in the same session, which gets sampled frames.
-const kLiveScreenFramesNote =
-    'Video frames of the screen may also arrive, often smaller than the screenshots. Read points from the newest '
-    'screenshot where you can; image_width is the width in pixels of the very image you read the point from. Act on '
-    "the user's newest request only, by calling the tool again each time it is asked for, never by describing the screen.";
+/// Added for the text model in the same session, which gets sampled frames;
+/// points are frame pixels ([frame], a 1000 x 1000 grid when not known).
+String liveScreenFramesNote(({int width, int height})? frame) {
+  final w = frame?.width ?? 1000, h = frame?.height ?? 1000;
+  final where = frame == null
+      ? 'on a 1000 x 1000 grid over the whole frame: x from 0 at the left edge to 1000 at the right, y from 0 at the '
+            'top to 1000 at the bottom'
+      : 'in pixels of the frame, which is $w x $h pixels: x from 0 at the left edge, y from 0 at the top';
+  return 'You see the screen only in the video frames of this session: no screenshots come, and take_screenshot is not '
+      'there. Answer about the screen from the newest frame. Give every point $where, with image_width $w and '
+      "image_height $h; aim at the centre of the element. Act on the user's newest request only, by calling the tool "
+      'again each time it is asked for, never by describing the screen.';
+}
 
 const _kScreenVideoLost =
     'The live view of the screen is off. Treat earlier frames as history and delegate questions about what is on the '
@@ -234,6 +251,8 @@ class LiveWebRtcBackend extends VoiceBackend
     this.recentConversation,
     this.speechEagerness = 'high',
     this.vadStopMs = 550,
+    this.speakAfterQuietMs,
+    this.quietReplyPlayer,
     this.swapQuiet = const Duration(milliseconds: 1500),
     this.swapPoll = const Duration(milliseconds: 250),
     this.swapAttempts = 3,
@@ -290,6 +309,10 @@ class LiveWebRtcBackend extends VoiceBackend
   final LivePointerControl pointerControl;
 
   /// The text model gets no pointer and keyboard tools in [s].
+  /// The call streams the screen: the model inside it sees the frames, so it
+  /// gets no screenshots.
+  static bool _seesVideo(_LiveSession? s) => s != null && s.screen != null && !s.screenLost;
+
   bool _handsOff(_LiveSession s) => s.writesActions && pointerControl == LivePointerControl.liveOnly;
 
   /// A key the server refused, so a reconnect does not ask again at once.
@@ -312,6 +335,15 @@ class LiveWebRtcBackend extends VoiceBackend
   /// cannot answer "what did I just tell you" or do "that" again.
   final String Function()? recentConversation;
   final int vadStopMs;
+
+  /// The model may answer while the user still talks (full duplex): its
+  /// text shows at once, but its voice waits until the user has been quiet
+  /// this long (ms; 0 or null: speak at once). Needs [quietReplyPlayer].
+  final int Function()? speakAfterQuietMs;
+
+  /// Plays a held reply later through the system output: the WebRTC track
+  /// only plays in real time. Null: replies always play at once.
+  final Future<PcmPlayer> Function()? quietReplyPlayer;
 
   /// Compaction swap ([applySummary]): how long the call must have been idle,
   /// how often to check, and how many prepared sessions may be discarded
@@ -360,6 +392,13 @@ class LiveWebRtcBackend extends VoiceBackend
 
   // ---- user speech state
   late final EnergyVad _vad = EnergyVad(stopMs: vadStopMs);
+  // What the local VAD hears now (the server-side user turn can close while
+  // the user still talks), and when the voice last ended.
+  bool _voiceActive = false;
+  DateTime? _voiceEndedAt;
+  // Reply audio held while the user talks; played once they are quiet.
+  _QuietReply? _heldReply;
+  Timer? _quietTimer;
   bool _userSpeaking = false;
   // Client key of the user turn the pipeline is filling. It stays open across
   // VAD pauses until the server finishes the turn or the assistant takes the
@@ -429,7 +468,8 @@ class LiveWebRtcBackend extends VoiceBackend
       if (!key.startsWith('attachment:')) offer(value, 'Newest $key picture. Not the screen.');
     }
     final shot = _latestImage;
-    if (shot != null) offer(shot, 'Current screen.');
+    // A call that streams the screen shows it to this model as video.
+    if (shot != null && !_seesVideo(_session)) offer(shot, 'Current screen.');
     if (sent) _picturesOfferedAt = now;
   }
 
@@ -468,6 +508,9 @@ class LiveWebRtcBackend extends VoiceBackend
 
   @override
   ContextAccounting get contextAccounting => ContextAccounting.textEstimate;
+
+  @override
+  bool get seesScreenVideo => !_closed && _seesVideo(_session);
 
   @override
   bool get sendsScreenVideo {
@@ -619,7 +662,7 @@ class LiveWebRtcBackend extends VoiceBackend
     final text = _ackText.toString();
     _ackText.clear();
     _ackHeld = false;
-    if (emit && text.isNotEmpty && !_dropTurn) _emit(AssistantTranscriptDelta(text));
+    if (emit && text.isNotEmpty && !_dropTurn) _showText(text);
   }
 
   void _dropAck() {
@@ -660,6 +703,13 @@ class LiveWebRtcBackend extends VoiceBackend
   /// The speaker is off because an action is being written.
   bool _tagMuted = false;
 
+  /// The reply as GPT-Live wrote it, commands included, and how much of it
+  /// the chat has. Once a command runs, the chat shows the raw text, so the
+  /// user can read the command that was carried out.
+  final _rawReply = StringBuffer();
+  int _shownLen = 0;
+  bool _showCommands = false;
+
   /// Done since the user last spoke. GPT-Live may repeat one when it remarks
   /// on it ([_spokenEcho]).
   final _spokenDone = <String>{};
@@ -694,6 +744,24 @@ class LiveWebRtcBackend extends VoiceBackend
       ..takeActions();
     _spokenRun = null;
     _tagMuted = false;
+    _rawReply.clear();
+    _shownLen = 0;
+    _showCommands = false;
+  }
+
+  /// Puts [text] of the reply in the chat.
+  void _showText(String text) {
+    if (text.isEmpty) return;
+    _shownLen += text.length;
+    _emit(AssistantTranscriptDelta(text));
+  }
+
+  /// Puts the raw reply not yet in the chat there, commands included.
+  void _showRaw() {
+    final all = _rawReply.toString();
+    if (all.length <= _shownLen) return;
+    _emit(AssistantTranscriptDelta(all.substring(_shownLen)));
+    _shownLen = all.length;
   }
 
   /// Takes the actions out of a piece of the reply; returns its other text.
@@ -723,7 +791,9 @@ class LiveWebRtcBackend extends VoiceBackend
     if (session == null) return;
     if (_spoken.acted && _spokenRun == null) {
       _spokenRun = _SpokenRun(session, _actionGeneration);
+      // Held words reach the chat with the raw text that follows.
       _clearAck();
+      _showCommands = !_dropping && !_discardRetiredReplies;
       _controlAsked = true;
       // The user sees it happen, so nothing of this reply is heard.
       if (!_wantsWords.hasMatch(_userRequest)) {
@@ -735,6 +805,7 @@ class LiveWebRtcBackend extends VoiceBackend
       _tagMuted = true;
       if (!_speakerMuted) _mute();
     }
+    if (_showCommands) _showRaw();
     final run = _spokenRun;
     if (run == null) return;
     for (final action in _spoken.takeActions()) {
@@ -780,7 +851,14 @@ class LiveWebRtcBackend extends VoiceBackend
     _runningActions++;
     run.chain = run.chain.then((_) async {
       try {
+        // Clicks on several points come a second apart, moves faster.
+        final last = run.lastStart;
+        if (action.gap > Duration.zero && last != null) {
+          final wait = last.add(action.gap).difference(DateTime.now());
+          if (wait > Duration.zero) await Future<void>.delayed(wait);
+        }
         if (_current(run) && run.error == null) {
+          run.lastStart = DateTime.now();
           run.error = await _performSpoken(run, action, took);
           if (run.error == null) _spokenDone.add('$action');
         }
@@ -922,6 +1000,7 @@ class LiveWebRtcBackend extends VoiceBackend
       directControl: api,
       heard: () => _session?.api?.heard,
       lookAfterInput: lookAfterInput,
+      sessionSeesVideo: () => _seesVideo(_session),
     );
     _offerPictures();
   }
@@ -933,8 +1012,17 @@ class LiveWebRtcBackend extends VoiceBackend
     for (final t in _handsOff(s) ? _withoutPointer(config.tools) : config.tools)
       if (t.name == _searchTool && !_refusedOptions.contains(_searchTool))
         {'type': _searchTool}
-      else
-        (s.screen != null ? withImageWidth(t) : t).toJson(),
+      else if (t.name != 'take_screenshot' || !_seesVideo(s))
+        (_seesVideo(s)
+                ? withScreenUnits(
+                    t,
+                    width: s.screen?.screenFrameSize?.width ?? kVideoGrid,
+                    height: s.screen?.screenFrameSize?.height ?? kVideoGrid,
+                  )
+                : s.screen != null
+                ? withImageWidth(t)
+                : t)
+            .toJson(),
   ];
 
   static List<ToolSpec> _withoutPointer(List<ToolSpec> tools) => [
@@ -950,7 +1038,12 @@ class LiveWebRtcBackend extends VoiceBackend
     if (error['code'] != 'responses_validation_failed' || !'${error['message']}'.contains(_searchTool)) return false;
     _refusedOptions.add(_searchTool);
     debugPrint('gpt-live: no web search on the server; using the app tool');
-    s!.api!.send(
+    _sendSessionTools(config, s!);
+    return true;
+  }
+
+  void _sendSessionTools(SessionConfig config, _LiveSession s) {
+    s.api?.send(
       jsonEncode({
         'type': 'session.update',
         'event_id': 'woi_tools',
@@ -962,7 +1055,6 @@ class LiveWebRtcBackend extends VoiceBackend
         },
       }),
     );
-    return true;
   }
 
   /// gpt-live instructions are immutable: the note reaches the voice model
@@ -1000,7 +1092,6 @@ class LiveWebRtcBackend extends VoiceBackend
       if (level is String) session.eagerness = level;
       session.started.complete();
     }
-    if (!identical(_session, session)) return;
     if (session.usesApi) {
       // The sideband carries every event; the data channel only repeats them.
       if (rtcControl) return;
@@ -1009,6 +1100,11 @@ class LiveWebRtcBackend extends VoiceBackend
       // Never merge uncorrelated receipts or duplicate transcripts across
       // transports. This choice is fixed for the whole native session.
       if (rtcControl == media) return;
+    }
+    if (!identical(_session, session)) {
+      // A prepared call only confirms the context it is given before the swap.
+      session.contextDelivery?.handleEvent(event);
+      return;
     }
     try {
       _onSideband(event);
@@ -1057,7 +1153,12 @@ class LiveWebRtcBackend extends VoiceBackend
     unawaited(() async {
       final on = await screen.shareScreen(true);
       s.screenShared = on && s.screen != null;
+      // The model inside sees no video now: it gets screenshots again.
+      final lost = !on && s.screen != null && !s.screenLost;
+      if (lost) s.screenLost = true;
       await s.started.future;
+      final config = _config;
+      if (lost && config != null && textModel && !s.closed) _sendSessionTools(config, s);
       if (!on && s.screen != null && !_closed && !s.closed && identical(_session, s)) {
         _appendContext(
           !s.writesActions
@@ -1161,9 +1262,12 @@ class LiveWebRtcBackend extends VoiceBackend
       }
       sw = Stopwatch()..start();
       final note = _pinnedNote;
+      final instructionsIn = instructions;
       String instructed() {
         s.writesActions = s.screen != null && pointerControl != LivePointerControl.textModel;
-        if (s.screen == null) return instructions;
+        if (s.screen == null) return instructionsIn;
+        // The desktop streams to it: screenshots are not its business.
+        final instructions = instructionsIn.replaceFirst('"undo that", screenshots,', '"undo that",');
         if (!s.writesActions) {
           return '$instructions\n\n${textModel ? kLiveScreenVideoNote : kLiveScreenVideoAloneNote}';
         }
@@ -1206,8 +1310,9 @@ class LiveWebRtcBackend extends VoiceBackend
                         memory: _delegationNote(),
                         pointerAgent: config.tools.any((t) => t.name == 'control_pointer'),
                         handsOff: _handsOff(s),
+                        video: _seesVideo(s),
                       ),
-                      if (s.screen != null) kLiveScreenFramesNote,
+                      if (_seesVideo(s)) liveScreenFramesNote(s.screen?.screenFrameSize),
                     ].join('\n\n'),
                     'tools': _sessionTools(config, s),
                   },
@@ -1523,7 +1628,8 @@ class LiveWebRtcBackend extends VoiceBackend
       _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'context no longer current'));
       return;
     }
-    if (!_quiet) return _scheduleApply();
+    // Only a typed request's context waits for a pause before it opens.
+    if (want.owner != null && !_quiet) return _scheduleApply();
     unawaited(_swap());
   }
 
@@ -1540,7 +1646,9 @@ class LiveWebRtcBackend extends VoiceBackend
     var result = const ContextApplyResult(ContextApplyMethod.skipped, detail: 'conversation kept moving');
     try {
       for (var attempt = 0; attempt < swapAttempts; attempt++) {
-        while (!_closed && identical(batch, _applyDone) && !_quiet) {
+        // A compaction opens its new call at once, in the background; only a
+        // typed request's own context waits for a pause first.
+        while (_pendingApply?.owner != null && !_closed && identical(batch, _applyDone) && !_quiet) {
           final waiting = _pendingApply;
           if (waiting == null || !_applyCurrent(waiting)) break;
           await Future<void>.delayed(swapPoll);
@@ -1605,7 +1713,20 @@ class LiveWebRtcBackend extends VoiceBackend
           await next.close();
           break;
         }
-        if (activity != _activity || !_idle || !identical(want, _pendingApply)) {
+        if (want.owner == null) {
+          // The old call keeps serving while the new one waits for a pause.
+          final ready = await _awaitSwapMoment(next, want, batch, activity);
+          if (ready == null) {
+            await next.close();
+            break;
+          }
+          if (!ready) {
+            final died = next.closed || next.connectionLost;
+            await next.close();
+            if (!died) attempt--; // The conversation moved on: not a failure.
+            continue;
+          }
+        } else if (activity != _activity || !_idle || !identical(want, _pendingApply)) {
           await next.close();
           continue;
         }
@@ -1625,6 +1746,36 @@ class LiveWebRtcBackend extends VoiceBackend
       } else if (_pendingApply != null) {
         _scheduleApply(Duration.zero);
       }
+    }
+  }
+
+  /// Keeps the prepared call [next] until the current one is quiet. Turns
+  /// said meanwhile are given to [next] before the swap. True: swap now;
+  /// false: prepare again; null: give up.
+  Future<bool?> _awaitSwapMoment(
+    _LiveSession next,
+    _LiveContextApply want,
+    Completer<ContextApplyResult>? batch,
+    int activity,
+  ) async {
+    var told = activity;
+    while (true) {
+      if (_closed || !identical(batch, _applyDone) || !_applyCurrent(want)) return null;
+      if (!identical(want, _pendingApply) || next.closed || next.connectionLost) return false;
+      if (_quiet) {
+        if (told == _activity) return true;
+        final recent = recentConversation?.call().trim() ?? '';
+        final seen = _activity;
+        final accepted =
+            recent.isEmpty ||
+            await next.contextDelivery!
+                .append('$kSwapCatchUpNote\n$recent', channel: 'developer')
+                .timeout(const Duration(seconds: 5), onTimeout: () => false);
+        if (!accepted) return false;
+        told = seen;
+        continue;
+      }
+      await Future<void>.delayed(swapPoll);
     }
   }
 
@@ -1694,11 +1845,15 @@ class LiveWebRtcBackend extends VoiceBackend
       case 'output_transcript.added':
         _touchPendingReply(progress: _itemText(ev).trim().isNotEmpty);
         _openAssistant(_int(ev['start_ms']));
-        final t = _writesActions ? _readSpoken(_itemText(ev)) : _itemText(ev);
-        if (_ackHeld) {
+        final raw = _itemText(ev);
+        if (_writesActions) _rawReply.write(raw);
+        final t = _writesActions ? _readSpoken(raw) : raw;
+        if (_showCommands) {
+          // [_readSpoken] showed it raw.
+        } else if (_ackHeld) {
           _onAckText(t);
         } else if (t.isNotEmpty && !_dropTurn) {
-          _emit(AssistantTranscriptDelta(t));
+          _showText(t);
         }
         _markSpoken();
       case 'turn.created':
@@ -1797,6 +1952,7 @@ class LiveWebRtcBackend extends VoiceBackend
     debugPrint(
       'gpt-live turn open (muted=$_speakerMuted held=$_replyHeld drop=$_dropTurn) t=${DateTime.now().millisecondsSinceEpoch}',
     );
+    if (!_dropTurn && _heldReply == null && _userStillTalking) _holdReply();
     if (_dropTurn) {
       _interrupted = true;
       _mute();
@@ -1828,7 +1984,16 @@ class LiveWebRtcBackend extends VoiceBackend
     if (until > _emittedUntilMs) {
       final pcm = _out.slice(_emittedUntilMs, until);
       _emittedUntilMs = until;
-      if (pcm.isNotEmpty && !_speakerMuted && !_dropTurn) _emit(AssistantAudioDelta(pcm));
+      if (pcm.isNotEmpty && !_speakerMuted && !_dropTurn) {
+        final q = _heldReply;
+        if (q == null) {
+          _emit(AssistantAudioDelta(pcm));
+        } else {
+          // Kept for the message now; heard once the user is quiet.
+          _emit(AssistantAudioDelta(pcm, held: true));
+          q.add(pcm);
+        }
+      }
     }
     final closeAt = _assistantCloseAtMs;
     if (closeAt != null && _outEndMs >= closeAt) _finishAssistant();
@@ -1836,7 +2001,11 @@ class LiveWebRtcBackend extends VoiceBackend
 
   void _closeAssistant(int endMs, String text) {
     if (!_assistantOpen) _openAssistant(endMs);
-    final said = _writesActions ? _endSpoken(text) : text;
+    // The chat shows commands as written: a failed one can close it early.
+    final raw = text.isNotEmpty ? text : _rawReply.toString();
+    if (_writesActions) _assistantClosingText = raw;
+    var said = _writesActions ? _endSpoken(text) : text;
+    if (_showCommands) said = raw;
     // Telling about a failed action can already have closed it.
     if (!_assistantOpen) return;
     _assistantCloseAtMs = endMs < _assistantStartMs ? _assistantStartMs : endMs;
@@ -1856,10 +2025,11 @@ class LiveWebRtcBackend extends VoiceBackend
     _assistantOpen = false;
     _assistantCloseAtMs = null;
     if (_ackHeld) _clearAck();
-    if (!_dropTurn) _emit(AssistantTranscriptDone(_assistantClosingText));
+    if (!_dropTurn || _showCommands) _emit(AssistantTranscriptDone(_assistantClosingText));
     _emit(ResponseDone(cancelled: _interrupted));
     _interrupted = false;
     _dropTurn = false;
+    _showCommands = false;
   }
 
   /// Saves the session timeline slice of an assistant turn (§3.5).
@@ -1873,8 +2043,11 @@ class LiveWebRtcBackend extends VoiceBackend
       final c = Uint8List.sublistView(pcm, o, (o + chunk).clamp(0, pcm.length));
       switch (_vad.process(c)) {
         case VadEvent.speechStarted:
+          _voiceActive = true;
           _userStarted();
         case VadEvent.speechStopped:
+          _voiceActive = false;
+          _voiceEndedAt = DateTime.now().subtract(Duration(milliseconds: vadStopMs));
           if (_userSpeaking) _userStopped();
         case null:
       }
@@ -2458,12 +2631,36 @@ class LiveWebRtcBackend extends VoiceBackend
   @override
   void updateScreenMemory(String text) => _screenMemory = text.trim();
 
+  /// Last screen size change, for every later delegation.
+  String _screenResizedNote = '';
+
+  @override
+  void screenResized(int width, int height, String note) {
+    final s = _session;
+    _screenResizedNote = note;
+    if (_closed || s == null || s.closed) return;
+    unawaited(() async {
+      await s.screen?.screenResized(width, height);
+      if (_closed || s.closed || !identical(_session, s)) return;
+      final frame = _seesVideo(s) ? s.screen?.screenFrameSize : null;
+      if (frame != null) {
+        _screenResizedNote =
+            '$note Screen video frames are now ${frame.width} x ${frame.height} pixels; '
+            'give screen positions in those pixels.';
+      }
+      final config = _config;
+      if (config != null && textModel) _sendSessionTools(config, s);
+      _appendContext(_screenResizedNote, channel: 'developer');
+    }());
+  }
+
   String? _delegationNote() {
     final recent = recentConversation?.call().trim() ?? '';
     final parts = [
       if (_summary != null && _summary!.trim().isNotEmpty) _summary!.trim(),
       if (recent.isNotEmpty) '$kRecentConversationNote\n$recent',
       if (_screenMemory.isNotEmpty) 'Earlier screens (described):\n$_screenMemory',
+      if (_screenResizedNote.isNotEmpty) _screenResizedNote,
       if (_appliedWrittenContext.isNotEmpty && _guardCurrent(_appliedWrittenCurrent)) _appliedWrittenContext,
     ];
     return parts.isEmpty ? null : parts.join('\n\n');
@@ -2531,8 +2728,96 @@ class LiveWebRtcBackend extends VoiceBackend
     _mute();
   }
 
+  // ---- reply voice held until the user is quiet
+
+  @override
+  bool get keepsReplyTextOnBargeIn => true;
+
+  @override
+  bool get replyVoiceWaiting {
+    final q = _heldReply;
+    return q != null && q.player == null && !q.starting;
+  }
+
+  int get _quietMs => quietReplyPlayer == null ? 0 : (speakAfterQuietMs?.call() ?? 0);
+
+  /// Whether a reply must not be heard yet: the user talks, or stopped less
+  /// than [speakAfterQuietMs] ago.
+  bool get _userStillTalking {
+    final ms = _quietMs;
+    if (ms <= 0) return false;
+    if (_voiceActive || _userSpeaking) return true;
+    final end = _voiceEndedAt;
+    return end != null && DateTime.now().difference(end).inMilliseconds < ms;
+  }
+
+  void _holdReply() {
+    _heldReply = _QuietReply();
+    _rtc?.setSpeakerEnabled(false);
+    debugPrint('gpt-live reply voice held until the user is quiet t=${DateTime.now().millisecondsSinceEpoch}');
+    _quietTimer?.cancel();
+    _quietTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _checkQuiet());
+  }
+
+  void _checkQuiet() {
+    final q = _heldReply;
+    if (q == null) return;
+    if (q.player == null && !q.starting) {
+      if (_userStillTalking) {
+        // A reply the user talked over for this long is stale.
+        if (DateTime.now().difference(q.since) > const Duration(seconds: 30)) _dropQuiet('stale');
+        return;
+      }
+      q.starting = true;
+      debugPrint('gpt-live held reply plays (${q.pendingMs} ms) t=${DateTime.now().millisecondsSinceEpoch}');
+      unawaited(_startQuiet(q));
+      return;
+    }
+    final p = q.player;
+    if (p != null && !_assistantOpen && !p.isPlaying && !_player.clock.isPlaying) _dropQuiet('done');
+  }
+
+  Future<void> _startQuiet(_QuietReply q) async {
+    PcmPlayer? p;
+    try {
+      p = await quietReplyPlayer!();
+    } catch (e) {
+      debugPrint('gpt-live held reply player failed: $e');
+    }
+    if (!identical(_heldReply, q) || p == null) {
+      if (p != null) unawaited(p.close());
+      if (identical(_heldReply, q)) _dropQuiet('no player');
+      return;
+    }
+    q.player = p;
+    q.onPlay = (pcm) {
+      p!.write(pcm);
+      _player.clock.onWrite(pcm);
+    };
+    q.flush();
+  }
+
+  /// Stops a held reply (barge-in, stop, close) and gives the WebRTC track
+  /// back.
+  void _dropQuiet(String why) {
+    final q = _heldReply;
+    if (q == null) return;
+    _heldReply = null;
+    _quietTimer?.cancel();
+    _quietTimer = null;
+    final p = q.player;
+    // close() alone: stop() would spawn a warm player just to kill it.
+    if (p != null) unawaited(p.close().catchError((Object _) {}));
+    if (why != 'done') _player.clock.reset();
+    if (!_speakerMuted) _rtc?.setSpeakerEnabled(true);
+    debugPrint('gpt-live held reply ended ($why) t=${DateTime.now().millisecondsSinceEpoch}');
+  }
+
   void _mute() {
     _speakerMuted = true;
+    // A reply cut off or dropped is not heard later either; a merely muted
+    // one (ack, action tag being read) keeps its held voice.
+    if (_interrupted || _dropTurn) _dropQuiet('cut');
     _speaker(false, 'mute');
     _player.clock.reset();
   }
@@ -2546,6 +2831,7 @@ class LiveWebRtcBackend extends VoiceBackend
   /// so there is nothing to cancel server-side; the model yields by itself).
   @override
   void stopAndDrop() {
+    _dropQuiet('stop');
     _dropKey = _openUserKey;
     _dropUntil = DateTime.now().add(const Duration(seconds: 4));
     if (_assistantOpen) {
@@ -2567,7 +2853,8 @@ class LiveWebRtcBackend extends VoiceBackend
 
   /// Remote track on/off, logged with wall-clock ms (barge-in timing in QA).
   void _speaker(bool on, String why) {
-    _rtc?.setSpeakerEnabled(on);
+    // A held reply plays locally; the live track stays off meanwhile.
+    _rtc?.setSpeakerEnabled(on && _heldReply == null);
     debugPrint('gpt-live speaker ${on ? 'on' : 'off'} ($why) t=${DateTime.now().millisecondsSinceEpoch}');
   }
 
@@ -2648,6 +2935,7 @@ class LiveWebRtcBackend extends VoiceBackend
     _ackTimer?.cancel();
     _spokenTimer?.cancel();
     _closeTimer?.cancel();
+    _dropQuiet('closed');
     _renewalTimer?.cancel();
     _applyTimer?.cancel();
     _finishApply(const ContextApplyResult(ContextApplyMethod.skipped, detail: 'closed'));
@@ -2705,6 +2993,9 @@ class _SpokenRun {
   Future<void> chain = Future.value();
   int seen = 0, open = 0;
   String? error;
+
+  /// When the last action started; the next one keeps its gap from it.
+  DateTime? lastStart;
 }
 
 /// One gpt-live call: WebRTC media plus its sideband socket.
@@ -2731,6 +3022,10 @@ class _LiveSession {
 
   /// [screen] is being sent.
   bool screenShared = false;
+
+  /// Sharing [screen] failed: the model inside sees no video and needs
+  /// screenshots again.
+  bool screenLost = false;
   RealtimeSocket? ws;
   LiveContextDeliveryQueue? contextDelivery;
   final delegationIds = <String>{};
@@ -2777,6 +3072,35 @@ class _LiveSession {
     });
     await nativeClosed;
     onClosed?.call();
+  }
+}
+
+/// Reply audio waiting for the user to be quiet, then fed to a player.
+class _QuietReply {
+  final since = DateTime.now();
+  final _pending = <Uint8List>[];
+  bool starting = false;
+  PcmPlayer? player;
+  void Function(Uint8List pcm)? onPlay;
+
+  int get pendingMs => _pending.fold(0, (n, c) => n + pcmDurationMs(c.length));
+
+  void add(Uint8List pcm) {
+    final play = onPlay;
+    if (play == null) {
+      _pending.add(pcm);
+    } else {
+      play(pcm);
+    }
+  }
+
+  void flush() {
+    final play = onPlay;
+    if (play == null) return;
+    for (final c in _pending) {
+      play(c);
+    }
+    _pending.clear();
   }
 }
 

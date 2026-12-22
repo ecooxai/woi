@@ -209,6 +209,7 @@ class DelegationToolRun {
 /// Tools that act on the screen like the user's hands.
 const kPointerKeyboardTools = {
   'click_screen', 'control_pointer', 'move_pointer', 'drag_pointer', 'scroll_screen', 'type_text', 'send_keys', //
+  'pointer', 'keyboard',
   'key_combo', 'show_keyboard', 'hide_keyboard',
 };
 
@@ -310,6 +311,7 @@ class DelegationExecutor {
     this.directControl = false,
     this.lookAfterInput = const Duration(seconds: 1),
     this.heard,
+    this.sessionSeesVideo,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -318,6 +320,10 @@ class DelegationExecutor {
   final DelegationToolRunner runTool;
   final DelegationObserver? observer;
   final DelegationImage? Function()? latestScreenshot;
+
+  /// The live session streams the screen, so its model sees the video
+  /// frames: no screenshots are taken or uploaded for it.
+  final bool Function()? sessionSeesVideo;
 
   /// Camera frame and media image (gpt-live keeps them per slot); attached
   /// to every request while fresh ([contextImageMaxAge]).
@@ -403,6 +409,13 @@ class DelegationExecutor {
       'stop before it and continue from that picture, without take_screenshot. Pass long text to type_text whole. '
       'After the last step worked, your final text is exactly "Done." and nothing else. Write something else only when '
       'a step failed or the user also asked for an answer; then say just that in one short sentence.';
+
+  static const _screenAfterSteps =
+      'The results come with a picture of the screen one second later: when a step depends on how the screen changes, '
+      'stop before it and continue from that picture, without take_screenshot.';
+  static const _framesAfterSteps =
+      'The next video frames show how the screen changed: when a step depends on that, stop before it and continue '
+      'from the newest frame.';
 
   /// Instead of [controlInstructions] when GPT-Live alone clicks and types.
   static const handsOffInstructions =
@@ -1232,7 +1245,7 @@ class DelegationExecutor {
   /// Whether [call] can change what the screen shows.
   static bool _changesScreen(DelegationToolCall call) => switch (call.name) {
     'click_screen' || 'control_pointer' || 'move_pointer' || 'drag_pointer' => true,
-    'scroll_screen' || 'type_text' || 'send_keys' => true,
+    'scroll_screen' || 'type_text' || 'send_keys' || 'pointer' || 'keyboard' => true,
     'clipboard' => RegExp(r'"action"\s*:\s*"paste"').hasMatch(call.arguments),
     _ => false,
   };
@@ -1276,7 +1289,7 @@ class DelegationExecutor {
 
   static bool _sameInput(String a, String b) {
     // Wording, filler and the source of a point do not change what is done.
-    const ignored = {'target', 'position', 'image_width'};
+    const ignored = {'target', 'position', 'image_width', 'image_height'};
     bool same(Object? p, Object? q, {bool near = false}) {
       if (p is Map && q is Map) {
         return {
@@ -1310,12 +1323,19 @@ class DelegationExecutor {
     String? memory,
     bool pointerAgent = false,
     bool handsOff = false,
+    bool video = false,
   }) => [
-    handsOff ? handsOffInstructions : _controlFor(pointerAgent),
-    instructions,
-    'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. Pass the '
-        'center of the element in it as x and y, never a guess: without a screen picture, or when the screen changed by '
-        'something other than your own calls, call take_screenshot first.',
+    if (handsOff)
+      handsOffInstructions
+    else if (video)
+      _controlFor(pointerAgent).replaceFirst(_screenAfterSteps, _framesAfterSteps)
+    else
+      _controlFor(pointerAgent),
+    video ? instructions.replaceFirst('Points are pixels of the newest screenshot. ', '') : instructions,
+    if (!video)
+      'Pictures of the screen, the camera and open media arrive as messages; the newest screen picture counts. Pass the '
+          'center of the element in it as x and y, never a guess: without a screen picture, or when the screen changed by '
+          'something other than your own calls, call take_screenshot first.',
     if (environment != null && environment.trim().isNotEmpty) environment.trim(),
     if (memory != null && memory.trim().isNotEmpty) 'Conversation memory (background only):\n${memory.trim()}',
     if (pinnedNote != null) pinnedNoteBlock(pinnedNote),
@@ -1326,7 +1346,8 @@ class DelegationExecutor {
   /// request, and a second actor would do it twice.
   Future<void> _runSession(DelegationReport report, Stopwatch sw, SessionDelegation session) async {
     _observePlanner(report);
-    final canLook = tools.any((t) => t.name == 'take_screenshot');
+    final video = sessionSeesVideo?.call() ?? false;
+    final canLook = !video && tools.any((t) => t.name == 'take_screenshot');
     final texts = <String>[];
     final seen = <String>{};
     final refused = <String>{};
@@ -1356,6 +1377,9 @@ class DelegationExecutor {
         final isInput = _inputTools.contains(call.name) || _pointTools.contains(call.name);
         if (stopped != null) return refuse(stopped!);
         if (isInput && lookAgain) return refuse('Not done: look at the fresh screenshot first.');
+        if (video && call.name == 'take_screenshot') {
+          return refuse('No screenshots: you see the screen in the video frames. Use the newest frame.');
+        }
         if (_changesScreen(call) && !refused.contains(call.name) && _justDone(call, inputs)) {
           refused.add(call.name);
           report.repeated = true;
@@ -1442,7 +1466,7 @@ class DelegationExecutor {
         break;
       }
       report.toolsDone = sw.elapsed;
-      if (screenChanged && stopped == null && !lookAgain) {
+      if (canLook && screenChanged && stopped == null && !lookAgain) {
         final after = await _screenAfterInput(report, sw);
         if (after != null) pictures.add((after, 'The screen after these calls.'));
       }

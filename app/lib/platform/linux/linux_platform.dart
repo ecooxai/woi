@@ -47,5 +47,14 @@ PlatformServices createLinuxPlatform({bool secondaryWindows = true}) {
     ),
     mediaGrab: const FfmpegMediaGrabber(),
     elements: AtspiElementSource(),
+    screenSize: _linuxScreenSize,
   );
+}
+
+Future<(int, int)?> _linuxScreenSize() async {
+  try {
+    return await LinuxScreenCapture.displayGeometry();
+  } catch (_) {
+    return null;
+  }
 }

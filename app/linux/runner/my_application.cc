@@ -170,7 +170,7 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(fl_method_call_get_name(call), "present") == 0) {
     // Raise and focus this window (approval dialogs); returns the X11 window
-    // id so the caller can fall back to xdotool if the WM ignores the hint.
+    // id so the caller can also send _NET_ACTIVE_WINDOW if the WM ignores the hint.
     GtkWidget* toplevel = gtk_widget_get_toplevel(view);
     int64_t xid = 0;
     if (GTK_IS_WINDOW(toplevel)) {

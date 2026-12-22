@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/voice/live_rtc_transport.dart' show screenVideoScale;
 import '../screen_clip_recorder.dart';
 import 'exec_util.dart';
 import 'linux_screen_capture.dart';
@@ -19,7 +20,7 @@ class LinuxScreenClipRecorder implements ScreenClipRecorder {
   Future<ScreenClipRecording?> start({
     required String basePath,
     required int fps,
-    required int maxHeight,
+    required int height,
     required int kbps,
   }) async {
     final ffmpeg = which('ffmpeg');
@@ -28,14 +29,15 @@ class LinuxScreenClipRecorder implements ScreenClipRecorder {
     await dir.create(recursive: true);
     await _removeLeftovers(dir);
     final (w, h) = await LinuxScreenCapture.displayGeometry();
-    final height = (h > maxHeight ? maxHeight : h) ~/ 2 * 2;
-    final width = (w * height / h / 2).round() * 2;
+    // The same size as the stream the model gets (see screenVideoScale).
+    final lines = (h / screenVideoScale(h.toDouble(), height)).round() ~/ 2 * 2;
+    final width = (w * lines / h / 2).round() * 2;
     final command = [
       ffmpeg,
       ...['-hide_banner', '-loglevel', 'error'],
       ...['-f', 'x11grab', '-framerate', '$fps', '-video_size', '${w}x$h', '-i', '${x11Display()}+0,0'],
       '-filter_complex',
-      '[0:v]scale=$width:$height,format=yuv420p,split=2[v][p];[p]scale=480:-2[q]',
+      '[0:v]scale=$width:$lines,format=yuv420p,split=2[v][p];[p]scale=480:-2[q]',
       ...['-map', '[v]', '-t', '${maxLength.inSeconds}', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28'],
       ...['-maxrate', '${kbps}k', '-bufsize', '${kbps * 2}k', '-g', '${fps * 5}', '-threads', '2'],
       ...['-y', '$basePath$_part.mp4'],
@@ -44,7 +46,7 @@ class LinuxScreenClipRecorder implements ScreenClipRecorder {
     final nice = which('nice');
     if (nice != null) command.insertAll(0, [nice, '-n', '10']);
     final process = await Process.start(command.first, command.sublist(1), environment: x11Env());
-    return _Recording(process, basePath, width, height);
+    return _Recording(process, basePath, width, lines);
   }
 
   /// Unfinished files of a Woi that was killed while recording.

@@ -2,11 +2,13 @@
 /// chat can show what the model saw. The recording stays on this device.
 abstract interface class ScreenClipRecorder {
   /// Starts recording to `[basePath].mp4` with a first frame in
-  /// `[basePath].jpg`; null when this machine cannot record.
+  /// `[basePath].jpg`; null when this machine cannot record. [height] is the
+  /// screen video size setting: 0 = the screen's own size, -2 (kScreenVideoHalf)
+  /// = half of it, otherwise at most that many lines.
   Future<ScreenClipRecording?> start({
     required String basePath,
     required int fps,
-    required int maxHeight,
+    required int height,
     required int kbps,
   });
 }

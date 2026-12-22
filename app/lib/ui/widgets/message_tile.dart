@@ -1237,6 +1237,8 @@ const _toolIcons = <String, IconData>{
   'drag_pointer': Icons.open_with,
   'scroll_screen': Icons.swap_vert,
   'type_text': Icons.keyboard,
+  'pointer': Icons.ads_click,
+  'keyboard': Icons.keyboard,
   'key_combo': Icons.keyboard_command_key,
   'send_keys': Icons.keyboard_command_key,
   'run_bash': Icons.terminal,
@@ -1260,6 +1262,8 @@ String toolTitle(String name) => switch (name) {
   'drag_pointer' => 'Drag',
   'scroll_screen' => 'Scroll',
   'type_text' => 'Type text',
+  'pointer' => 'Pointer',
+  'keyboard' => 'Keyboard',
   'key_combo' => 'Key combo',
   'send_keys' => 'Send keys',
   'run_bash' => 'Shell command',
@@ -1284,6 +1288,23 @@ Map<String, Object?> _decode(String? s) {
   } catch (_) {
     return {'raw': s};
   }
+}
+
+/// "double click (1, 2), (3, 4)", "drag (1, 2) → (3, 4)", "scroll (5, 5) -300".
+String _pointerSummary(Map<String, Object?> a) {
+  final action = '${a['action'] ?? 'click'}';
+  if (action == 'drag') return 'drag ${_dragSummary(a)}';
+  final points = [
+    for (final p in a['points'] is List ? a['points'] as List : const [])
+      if (p is Map) '(${p['x']}, ${p['y']})',
+  ];
+  final button = a['button'] ?? 'left';
+  return [
+    if (button != 'left') '$button',
+    action.replaceAll('_', ' '),
+    points.join(', '),
+    if (a['distance'] != null) '${a['distance']}',
+  ].join(' ');
 }
 
 String _dragSummary(Map<String, Object?> a) {
@@ -1336,6 +1357,15 @@ String toolArgSummary(String name, String argsJson) {
       '(${a['x']}, ${a['y']})${a['double'] == true ? ' ×2' : ''}${a['button'] != null && a['button'] != 'left' ? ' ${a['button']}' : ''}',
     'move_pointer' when a['x'] != null => '(${a['x']}, ${a['y']})',
     'drag_pointer' => _dragSummary(a),
+    'pointer' => _pointerSummary(a),
+    'keyboard' => [
+      if (a['action'] != null && a['action'] != 'click') a['action'],
+      [
+        ...?(a['modifiers'] as List?),
+        if (a['keys'] != null) a['keys'],
+      ].join('+'),
+      if (a['text'] != null) '"${a['text']}"',
+    ].where((s) => '$s'.isNotEmpty).join(' '),
     'scroll_screen' => _scrollSummary(a),
     'delegate_task' => a['task'],
     'read_note' => '',

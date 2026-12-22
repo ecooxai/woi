@@ -8,11 +8,15 @@ import '../../core/settings/settings.dart' show bitrateLabel;
 import '../../platform/media_viewer.dart';
 import '../theme.dart';
 
-/// "6 s · 1280×720 · 8 fps · up to 1 Mbit/s".
+/// "6 s · 600×450 · 10 fps · 182 kbit/s of up to 1 Mbit/s" (older clips: no
+/// measured bitrate, only the limit).
 String screenVideoDetails(VideoClip clip) {
   final seconds = math.max(1, (clip.durationMs / 1000).round());
   final length = seconds < 60 ? '$seconds s' : '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')} min';
-  return '$length · ${clip.width}×${clip.height} · ${clip.fps} fps · up to ${bitrateLabel(clip.kbps)}';
+  final avg = clip.avgKbps;
+  final limit = 'up to ${bitrateLabel(clip.kbps)}';
+  final rate = avg == null ? limit : '${bitrateLabel(avg)} of $limit';
+  return '$length · ${clip.width}×${clip.height} · ${clip.fps} fps · $rate';
 }
 
 /// The screen video the model got during a turn; a tap plays it.

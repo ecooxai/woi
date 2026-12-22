@@ -179,6 +179,20 @@ void main() {
     }
   });
 
+  testWidgets('a window wider than 700 always shows the chat on the right', (t) async {
+    final env = _Env();
+    await env.start(t, savedSettings: const AppSettings(micMode: MicMode.muted));
+    addTearDown(() => env.stop(t));
+    await _pumpHome(t, env.c, const Size(701, 800));
+    await _settle(t);
+    final pane = find.byKey(const ValueKey('chat-pane'));
+    expect(pane, findsOneWidget);
+    expect(t.getRect(pane).right, closeTo(701, 1));
+    await _pumpHome(t, env.c, const Size(700, 800));
+    await _settle(t);
+    expect(pane, findsNothing, reason: '700 and narrower: one view at a time');
+  });
+
   testWidgets('selected tab stays visible through viewport and text-scale changes without following manual scroll', (
     t,
   ) async {
@@ -790,7 +804,7 @@ void main() {
     testWidgets('Settings is a tab: Ctrl+4, Ctrl+, and voice select it, Esc goes back', (t) async {
       final env = _Env();
       await env.start(t);
-      await _pumpHome(t, env.c, const Size(900, 900));
+      await _pumpHome(t, env.c, const Size(700, 900));
       final a = env.c.actions;
       Future<void> ctrl(LogicalKeyboardKey k) async {
         await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -931,7 +945,7 @@ void main() {
     testWidgets('Run sends the cursor line as a user turn shown in the chat', (t) async {
       final env = _Env();
       await env.start(t);
-      await _pumpHome(t, env.c, const Size(900, 900));
+      await _pumpHome(t, env.c, const Size(700, 900));
       expect(env.c.pipeline.status, SessionStatus.connected);
 
       final editor = t.state<NoteEditorState>(find.byType(NoteEditor));
@@ -1098,6 +1112,69 @@ void main() {
       unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
       await _settle(t);
       expect(t.widget<Slider>(slider).onChanged, isNull);
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
+    testWidgets('the screen video size is a choice, native by default, off without a key', (t) async {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = true;
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(
+          backendMode: BackendMode.apiKeyLive,
+          voiceModel: 'gpt-live-1.2',
+          apiKey: 'qa-only-key',
+          micMode: MicMode.muted,
+        ),
+      );
+      await pumpSettings(t, env, const Size(400, 800));
+      await search(t, 'video size');
+      final size = find.byKey(const ValueKey('select-screen-video-size'));
+      expect(t.widget<DropdownButton<int>>(size).value, 0);
+      expect(find.text('Native (screen size)'), findsOneWidget);
+      t.widget<DropdownButton<int>>(size).onChanged!(720);
+      await _settle(t);
+      expect(env.c.settings.screenVideoHeight, 720);
+      expect(t.widget<DropdownButton<int>>(size).value, 720);
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
+      await _settle(t);
+      expect(t.widget<DropdownButton<int>>(size).onChanged, isNull);
+      expect(t.takeException(), isNull);
+      await env.stop(t);
+    });
+
+    testWidgets('the screen video fps is typed, 10 by default, off without the video', (t) async {
+      final supported = screenVideoSupported;
+      addTearDown(() => screenVideoSupported = supported);
+      screenVideoSupported = true;
+      final env = _Env();
+      await env.start(
+        t,
+        savedSettings: const AppSettings(
+          backendMode: BackendMode.apiKeyLive,
+          voiceModel: 'gpt-live-1.2',
+          apiKey: 'qa-only-key',
+          micMode: MicMode.muted,
+        ),
+      );
+      await pumpSettings(t, env, const Size(400, 800));
+      await search(t, 'video fps');
+      final fps = find.byKey(const ValueKey('setting-screen-video-fps'));
+      expect(t.widget<TextField>(fps).controller!.text, '10');
+      await t.enterText(fps, '5');
+      await t.pump(const Duration(milliseconds: 800));
+      await _settle(t);
+      expect(env.c.settings.screenVideoFps, 5);
+      await t.enterText(fps, '');
+      await t.pump(const Duration(milliseconds: 800));
+      await _settle(t);
+      expect(env.c.settings.screenVideoFps, 5, reason: 'an empty field keeps the last number');
+      unawaited(env.c.updateSettings(env.c.settings.copyWith(liveScreenVideo: false)));
+      await _settle(t);
+      expect(t.widget<TextField>(fps).enabled, isFalse);
       expect(t.takeException(), isNull);
       await env.stop(t);
     });

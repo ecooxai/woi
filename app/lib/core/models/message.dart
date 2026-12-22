@@ -79,6 +79,7 @@ class VideoClip {
     required this.height,
     required this.fps,
     required this.kbps,
+    this.avgKbps,
   });
   final String path;
 
@@ -92,6 +93,9 @@ class VideoClip {
   /// The bitrate limit, not what was used.
   final int kbps;
 
+  /// What the file uses on average (size / length); null for older clips.
+  final int? avgKbps;
+
   Map<String, Object?> toJson() => {
     'path': path,
     'poster': ?poster,
@@ -100,6 +104,7 @@ class VideoClip {
     'h': height,
     'fps': fps,
     'kbps': kbps,
+    'avg': ?avgKbps,
   };
 
   factory VideoClip.fromJson(Map<String, Object?> j) {
@@ -112,6 +117,7 @@ class VideoClip {
       height: i('h'),
       fps: i('fps'),
       kbps: i('kbps'),
+      avgKbps: (j['avg'] as num?)?.toInt(),
     );
   }
 }

@@ -4,211 +4,347 @@ import 'package:woi/core/voice/spoken_actions.dart';
 const _units = {'image_width': kSpokenUnits, 'image_height': kSpokenUnits};
 
 /// What [pieces] say and do, with the reply ended when [end].
-(String, List<String>) _read(List<String> pieces, {bool end = true}) {
+(String, List<SpokenAction>) _read(List<String> pieces, {bool end = true}) {
   final parser = SpokenActionParser();
   final text = StringBuffer();
   for (final p in pieces) {
     text.write(parser.add(p));
   }
   if (end) text.write(parser.finish());
-  return ('$text', [for (final a in parser.takeActions()) '$a']);
+  return ('$text', parser.takeActions());
 }
 
-String _call(String tool, Map<String, Object?> args) => '${SpokenAction(tool, {...args, ..._units})}';
+Map<String, Object?> _pointer(String action, List<List<int>> points, [Map<String, Object?> more = const {}]) => {
+  'action': action,
+  'points': [
+    for (final p in points) {'x': p[0], 'y': p[1]},
+  ],
+  ...more,
+  ..._units,
+};
+
+/// Each character on its own: the slowest the reply can arrive.
+List<String> _chars(String s) => [for (final c in s.split('')) c];
 
 void main() {
-  test('a click is found as soon as its last number is certain', () {
+  test('the first point of a click acts while the next is still written', () {
     final p = SpokenActionParser();
-    expect(p.add('<cl'), '');
+    expect(p.add('pointer cl'), '');
     expect(p.busy, isTrue);
-    p.add('ick>(594,');
+    p.add('ick (594,');
     p.add('105');
-    expect(p.takeActions(), isEmpty, reason: 'may become 1059');
-    p.add('9)');
-    expect(p.takeActions(), isEmpty, reason: 'off the screen');
-    expect(p.busy, isFalse);
-
-    p.add('<click>(594,28');
-    expect(p.takeActions(), isEmpty);
+    expect(p.takeActions(), isEmpty, reason: '105 may become 1059');
     p.add(')');
-    expect(p.takeActions().single.toString(), _call('click_screen', {'x': 594, 'y': 28}));
-    expect(p.busy, isFalse);
+    final first = p.takeActions().single;
+    expect(first.tool, 'pointer');
+    expect(
+      first.args,
+      _pointer('click', [
+        [594, 105],
+      ]),
+    );
+    expect(first.gap, Duration.zero);
     expect(p.acted, isTrue);
-  });
-
-  test('a pause or the end of the reply completes numbers without brackets', () {
-    final p = SpokenActionParser()..add('<click> 5, 7');
+    p.add(',(20');
+    expect(p.takeActions(), isEmpty);
+    p.add(',30)');
+    final second = p.takeActions().single;
+    expect(
+      second.args,
+      _pointer('click', [
+        [20, 30],
+      ]),
+    );
+    expect(second.gap, kSpokenClickGap, reason: 'clicks of one command are a second apart');
+    expect(p.busy, isTrue, reason: 'more points may follow');
     expect(p.patience, isNotNull);
     p.settle();
-    expect(p.takeActions().single.toString(), _call('click_screen', {'x': 5, 'y': 7}));
-    expect(p.patience, isNull);
-    expect(_read(['<click>5,7']).$2, [
-      _call('click_screen', {'x': 5, 'y': 7}),
-    ]);
+    expect(p.busy, isFalse);
   });
 
-  test('a pause inside an action is waited out', () {
-    for (final (pieces, call) in [
-      (['<double-click>', '(500', ',5', '00)'], _call('click_screen', {'x': 500, 'y': 500, 'double': true})),
-      (['<click>(5,', '7)'], _call('click_screen', {'x': 5, 'y': 7})),
-      (['<click> 5,', '7 <'], _call('click_screen', {'x': 5, 'y': 7})),
-      (['<scroll>(5,7', ',30', '0)'], _call('scroll_screen', {'x': 5, 'y': 7, 'direction': 'down', 'distance': 300})),
-      (
-        ['<drag>(1,2)', ',(3', ',4)<'],
-        _call('drag_pointer', {
-          'points': [
-            {'x': 1, 'y': 2},
-            {'x': 3, 'y': 4},
-          ],
-        }),
-      ),
-    ]) {
-      final p = SpokenActionParser();
-      for (final piece in pieces) {
-        expect(p.takeActions(), isEmpty, reason: '$pieces');
-        p.add(piece);
-        if (piece == pieces.last) break;
-        expect(p.patience, isNull, reason: '$pieces, after $piece');
-        p.settle();
-        expect(p.busy, isTrue);
-      }
-      expect(p.takeActions().single.toString(), call);
-    }
-    final drag = SpokenActionParser()..add('<drag>(1,2),(3,4)');
-    expect(drag.patience, isNotNull);
-    drag.settle();
-    expect(drag.takeActions(), hasLength(1));
-  });
-
-  test('a reply cut off inside a bracket does nothing: the number may go on', () {
-    for (final s in ['<click>(500,50', '<click>(5,', '<scroll>(500,400', '<scroll>(5,4,30', '<drag>(1,2),(3,4']) {
-      expect(_read([s]).$2, isEmpty, reason: s);
-    }
-  });
-
-  test('spellings the model was seen to use', () {
-    final click = [
-      _call('click_screen', {'x': 12, 'y': 34}),
-    ];
-    for (final s in [
-      '<click>(12,34)',
-      '<click>(12, 34)</click>',
-      '<pointer-click>(12,34)</pointer-click>',
-      '<pointer-click >( 12 , 34 )</ pointer-click>',
-      '< Click > 12,34',
-      '<pointer_click>(12.6,34.2)',
-      '<click>((12,34))',
-    ]) {
-      final (text, calls) = _read([s]);
-      expect(calls, click, reason: s);
-      expect(text.trim(), isEmpty, reason: s);
-      final split = _read(s.split(''));
-      expect(split.$2, click, reason: 'letter by letter: $s');
-      expect(split.$1.trim(), isEmpty, reason: s);
-    }
-  });
-
-  test('every kind of action', () {
-    expect(_read(['<double-click>(1,2)<right-click>(3,4)<middle-click>(5,6)<move>(1000,0)']).$2, [
-      _call('click_screen', {'x': 1, 'y': 2, 'double': true}),
-      _call('click_screen', {'x': 3, 'y': 4, 'button': 'right'}),
-      _call('click_screen', {'x': 5, 'y': 6, 'button': 'middle'}),
-      _call('move_pointer', {'x': 999, 'y': 0}),
-    ]);
-    expect(_read(['<scroll>(500,400,300)<scroll>(500,400,\u2212200)<scroll>(500,400)']).$2, [
-      _call('scroll_screen', {'x': 500, 'y': 400, 'direction': 'down', 'distance': 300}),
-      _call('scroll_screen', {'x': 500, 'y': 400, 'direction': 'up', 'distance': 200}),
-      _call('scroll_screen', {'x': 500, 'y': 400, 'direction': 'down'}),
-    ]);
-    const three = [
-      {'x': 1, 'y': 2},
-      {'x': 3, 'y': 4},
-      {'x': 5, 'y': 6},
-    ];
-    expect(_read(['<drag>(1,2),(3,4)</drag><drag>(1,2) (3,4), (5,6)']).$2, [
-      _call('drag_pointer', {'points': three.sublist(0, 2)}),
-      _call('drag_pointer', {'points': three}),
-    ]);
-    expect(_read(['<keys>(ctrl+s)<press>enter']).$2, ['send_keys {keys: ctrl+s}', 'send_keys {keys: enter}']);
-  });
-
-  test('a scroll waits for its distance, a drag for more points', () {
-    expect(_read(['<scroll>(500,400,'], end: false).$2, isEmpty);
-    expect(_read(['<scroll>(500,400'], end: false).$2, isEmpty);
-    expect(_read(['<drag>(1,2)'], end: false).$2, isEmpty);
-    expect(_read(['<drag>(1,2),(3,4)'], end: false).$2, isEmpty);
-    expect(_read(['<drag>(1,2),(3,4)<'], end: false).$2, hasLength(1));
-    expect(_read(['<drag>(1,2)']).$2, isEmpty, reason: 'one point is no drag');
-  });
-
-  test('typed text keeps brackets, commas and "<"', () {
-    for (final (said, typed) in [
-      ('<type>(hello world)', 'hello world'),
-      ('<type>hello world</type>', 'hello world'),
-      ('<type-keys>(f(x) = 2, y)</type-keys>', 'f(x) = 2, y'),
-      ('<type>(a < b)', 'a < b'),
-      ('<type>(if a <b> c)', 'if a <b> c'),
-      ('<type>hello', 'hello'),
-      ('<type>(never closed', 'never closed'),
-    ]) {
-      expect(_read([said]).$2, ['type_text {text: $typed}'], reason: said);
-      expect(_read(said.split('')).$2, ['type_text {text: $typed}'], reason: said);
-    }
-    final p = SpokenActionParser()..add('<type>(hello');
-    expect(p.patience, isNull, reason: 'its bracket ends it');
-    p.add(')');
-    expect(p.takeActions(), hasLength(1));
-  });
-
-  test('several actions stay in order', () {
-    expect(_read(['<click>(10,', '20)<type>(woi', ')', '<keys>(enter)']).$2, [
-      _call('click_screen', {'x': 10, 'y': 20}),
-      'type_text {text: woi}',
-      'send_keys {keys: enter}',
-    ]);
-  });
-
-  test('ordinary text passes unchanged', () {
-    for (final s in [
-      'Two is < three.',
-      'It is <b>bold</b>.',
-      'x<y',
-      '<3',
-      'a <clicker> b',
-      'ends with <',
-      'Click (5, 7) yourself.',
-      '<closet>',
-    ]) {
+  test('every action, button and key form is read', () {
+    final cases = <String, List<(String, Map<String, Object?>)>>{
+      'pointer click (250,667)': [
+        (
+          'pointer',
+          _pointer('click', [
+            [250, 667],
+          ]),
+        ),
+      ],
+      'pointer (5,7)': [
+        (
+          'pointer',
+          _pointer('click', [
+            [5, 7],
+          ]),
+        ),
+      ],
+      'pointer right click (1,2)': [
+        (
+          'pointer',
+          _pointer(
+            'click',
+            [
+              [1, 2],
+            ],
+            {'button': 'right'},
+          ),
+        ),
+      ],
+      'pointer click middle (1,2)': [
+        (
+          'pointer',
+          _pointer(
+            'click',
+            [
+              [1, 2],
+            ],
+            {'button': 'middle'},
+          ),
+        ),
+      ],
+      'pointer left click (1,2)': [
+        (
+          'pointer',
+          _pointer('click', [
+            [1, 2],
+          ]),
+        ),
+      ],
+      'pointer double click (3,4)': [
+        (
+          'pointer',
+          _pointer('double_click', [
+            [3, 4],
+          ]),
+        ),
+      ],
+      'pointer double-click (3,4)': [
+        (
+          'pointer',
+          _pointer('double_click', [
+            [3, 4],
+          ]),
+        ),
+      ],
+      'pointer move (9,8)': [
+        (
+          'pointer',
+          _pointer('move', [
+            [9, 8],
+          ]),
+        ),
+      ],
+      'pointer scroll (500,500,-300)': [
+        (
+          'pointer',
+          _pointer(
+            'scroll',
+            [
+              [500, 500],
+            ],
+            {'distance': -300},
+          ),
+        ),
+      ],
+      'pointer drag (1,2),(3,4) (5,6)': [
+        (
+          'pointer',
+          _pointer('drag', [
+            [1, 2],
+            [3, 4],
+            [5, 6],
+          ]),
+        ),
+      ],
+      'pointer drag (1,2) to (3,4)': [
+        (
+          'pointer',
+          _pointer('drag', [
+            [1, 2],
+            [3, 4],
+          ]),
+        ),
+      ],
+      'pointer right drag (1,2),(3,4)': [
+        (
+          'pointer',
+          _pointer(
+            'drag',
+            [
+              [1, 2],
+              [3, 4],
+            ],
+            {'button': 'right'},
+          ),
+        ),
+      ],
+      'keyboard ctrl+s': [
+        ('keyboard', {'keys': 'ctrl+s'}),
+      ],
+      'keyboard click enter': [
+        ('keyboard', {'keys': 'enter'}),
+      ],
+      'keyboard ctrl+a ctrl+c': [
+        ('keyboard', {'keys': 'ctrl+a'}),
+        ('keyboard', {'keys': 'ctrl+c'}),
+      ],
+      'keyboard (Hello, world (again))': [
+        ('keyboard', {'text': 'Hello, world (again)'}),
+      ],
+      'keyboard ctrl+shift (t)': [
+        (
+          'keyboard',
+          {
+            'modifiers': ['ctrl', 'shift'],
+            'text': 't',
+          },
+        ),
+      ],
+      'keyboard ctrl shift (t)': [
+        (
+          'keyboard',
+          {
+            'modifiers': ['ctrl', 'shift'],
+            'text': 't',
+          },
+        ),
+      ],
+      'keyboard down shift': [
+        ('keyboard', {'action': 'down', 'keys': 'shift'}),
+      ],
+      'keyboard down ctrl+shift': [
+        ('keyboard', {'action': 'down', 'keys': 'ctrl+shift'}),
+      ],
+      'keyboard up shift': [
+        ('keyboard', {'action': 'up', 'keys': 'shift'}),
+      ],
+      'keyboard up': [
+        ('keyboard', {'action': 'up'}),
+      ],
+      'keyboard super': [
+        ('keyboard', {'keys': 'super'}),
+      ],
+      'keyboard up arrowup shift+tab': [
+        ('keyboard', {'action': 'up', 'keys': 'arrowup'}),
+        ('keyboard', {'action': 'up', 'keys': 'shift+tab'}),
+      ],
+      'keyboard arrowup up': [
+        ('keyboard', {'keys': 'arrowup'}),
+        ('keyboard', {'keys': 'up'}),
+      ],
+      'keyboard alt+f4.': [
+        ('keyboard', {'keys': 'alt+f4'}),
+      ],
+    };
+    for (final MapEntry(key: line, value: want) in cases.entries) {
       for (final pieces in [
-        [s],
-        s.split(''),
+        [line],
+        _chars(line),
       ]) {
-        final (text, calls) = _read(pieces);
-        expect(text, s);
-        expect(calls, isEmpty, reason: s);
+        final (text, actions) = _read(pieces);
+        expect(text, '', reason: line);
+        expect(
+          [
+            for (final a in actions) [a.tool, a.args],
+          ],
+          [
+            for (final w in want) [w.$1, w.$2],
+          ],
+          reason: '$line in ${pieces.length} pieces',
+        );
       }
     }
-    final p = SpokenActionParser()..add('a <c');
+  });
+
+  test('"keyboard up" alone releases every held key', () {
+    final p = SpokenActionParser()..add('keyboard up\n');
+    expect(p.acted, isTrue);
+    expect(p.takeActions().single.args, {'action': 'up'});
+  });
+
+  test('a command between words leaves the words', () {
+    final (text, actions) = _read([
+      'On it.\npointer click (1,',
+      '2)\nkeyboard (hi)\nDone, the pointer is on it and the keyboard shortcut works.',
+    ]);
+    expect(text, 'On it.\n\n\nDone, the pointer is on it and the keyboard shortcut works.');
+    expect([for (final a in actions) a.tool], ['pointer', 'keyboard']);
+  });
+
+  test('words that only begin like a command are kept whole', () {
+    for (final line in ['Keep pointing at the key.', 'The pointers are fine', 'keyboards', 'pointer.']) {
+      for (final pieces in [
+        [line],
+        _chars(line),
+      ]) {
+        final (text, actions) = _read(pieces);
+        expect(text, line);
+        expect(actions, isEmpty, reason: line);
+      }
+    }
+  });
+
+  test('backticks around a command are allowed', () {
+    final (text, actions) = _read(['`pointer click (10,20)` `keyboard enter`']);
+    expect(text.trim(), '');
+    expect([for (final a in actions) a.tool], ['pointer', 'keyboard']);
+  });
+
+  test('a point off the screen acts on nothing but counts as a command', () {
+    final p = SpokenActionParser()..add('pointer click (1200,50)\n');
+    expect(p.acted, isTrue);
+    expect(p.takeActions(), isEmpty);
+  });
+
+  test('a drag waits for its last point; a move steps 0.1 s', () {
+    final p = SpokenActionParser()..add('pointer drag (1,2),(3,4)');
+    expect(p.takeActions(), isEmpty);
+    p.add(',(5,6)');
+    expect(p.takeActions(), isEmpty);
+    expect(p.patience, isNotNull);
+    p.settle();
+    expect(p.takeActions().single.args['points'], hasLength(3));
+
+    final (_, moves) = _read(['pointer move (1,2),(3,4)']);
+    expect([for (final m in moves) m.gap], [Duration.zero, kSpokenMoveStep]);
+  });
+
+  test('chords act one by one as each is certain', () {
+    final p = SpokenActionParser()..add('keyboard ctrl+a');
+    expect(p.takeActions(), isEmpty, reason: 'ctrl+a may become ctrl+alt…');
+    expect(p.patience, isNotNull);
+    p.add(' ctrl+');
+    expect(p.takeActions().single.args, {'keys': 'ctrl+a'});
+    expect(p.patience, isNull, reason: 'a chord without its key');
+    p.add('c\n');
+    expect(p.takeActions().single.args, {'keys': 'ctrl+c'});
+  });
+
+  test('long text is typed in parts while it is written', () {
+    final p = SpokenActionParser()..add('keyboard (The quick brown fox jumps ');
+    final first = p.takeActions().single;
+    expect(first.args, {'text': 'The quick brown fox jumps '});
+    p.add('over the lazy dog)');
+    expect(p.takeActions().single.args, {'text': 'over the lazy dog'});
     expect(p.busy, isTrue);
-    expect(p.add('at'), '<cat');
+  });
+
+  test('isOpen tells an unfinished command', () {
+    expect(SpokenActionParser.isOpen('ok pointer click (5'), isTrue);
+    expect(SpokenActionParser.isOpen('keyboard (abc'), isTrue);
+    expect(SpokenActionParser.isOpen('keyboard ctrl+'), isTrue);
+    expect(SpokenActionParser.isOpen('pointer click (5,5)'), isFalse);
+    expect(SpokenActionParser.isOpen('keyboard enter'), isFalse);
+    expect(SpokenActionParser.isOpen('All done.'), isFalse);
+  });
+
+  test('finish forgets an open command', () {
+    final p = SpokenActionParser()..add('pointer click (5');
+    p.finish();
     expect(p.busy, isFalse);
     expect(p.acted, isFalse);
-  });
-
-  test('words around an action are kept, the action is not', () {
-    final (text, calls) = _read([' box .<click>(594,28) done']);
-    expect(text, ' box .done');
-    expect(calls, [
-      _call('click_screen', {'x': 594, 'y': 28}),
-    ]);
-  });
-
-  test('the next reply starts clean', () {
-    final p = SpokenActionParser()..add('<click>(5');
-    p.finish();
-    expect(p.takeActions(), isEmpty);
-    expect((p.busy, p.acted), (false, false));
-    expect(p.add('12,34)'), '12,34)');
     expect(p.takeActions(), isEmpty);
   });
 }

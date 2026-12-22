@@ -17,6 +17,7 @@ import '../platform/audio_io.dart';
 import '../platform/camera.dart';
 import '../platform/clipboard_access.dart';
 import '../platform/media_capture.dart';
+import '../platform/input_control.dart' show PasteKeysInput;
 import '../platform/media_viewer.dart';
 import '../tools/confirmation.dart';
 import '../tools/app_tools.dart';
@@ -131,7 +132,8 @@ class AppController extends ChangeNotifier {
   ModelClickLab? _modelClickLab;
 
   /// Isolated benchmark host; it never receives conversation history or uses
-  /// the live assistant's pointer delegate. Start only when Advanced opens it.
+  /// the live assistant's pointer delegate. The desktop app serves it from
+  /// launch; Advanced opens it in the browser.
   ModelClickLab get modelClickLab => _modelClickLab ??= ModelClickLab(
     backend: AppModelClickLabBackend(
       credentials: (mode) => resolveCredentials(mode, _settings.apiKey, manager: authManager),
@@ -140,6 +142,16 @@ class AppController extends ChangeNotifier {
     ),
     opener: platform.urlOpener ?? defaultUrlOpener(),
   );
+
+  /// Serves the click lab at its local address from launch (desktop); a
+  /// failure is only logged.
+  Future<void> serveModelClickLab() async {
+    try {
+      debugPrint('model click lab: ${await modelClickLab.serve()}');
+    } catch (e) {
+      debugPrint('model click lab: $e');
+    }
+  }
 
   /// Responses API (compression + delegation) with the current credentials.
   late final ResponsesClient responses = ResponsesClient(credentials: credentials);
@@ -356,7 +368,55 @@ class AppController extends ChangeNotifier {
     return 'Environment: user name ${user.isEmpty ? 'unknown' : user}; home directory (\$HOME, ~) is $home; '
         'workspace directory (relative paths and the default shell cwd) is $ws. '
         'Use exactly these paths; never invent others such as /home/oai or /home/user.'
-        '${platform.deviceNote.isEmpty ? '' : ' ${platform.deviceNote}'}';
+        '${platform.deviceNote.isEmpty ? '' : ' ${platform.deviceNote}'}'
+        '${_screenSize == null ? '' : ' The screen is ${_screenSize!.$1} x ${_screenSize!.$2} pixels$_screenSizeSince.'}';
+  }
+
+  /// Screen size seen now (null: unknown or not checked yet).
+  (int, int)? _screenSize;
+
+  /// " (changed from A since Woi last ran)" when the size differs at launch.
+  String _screenSizeSince = '';
+  Timer? _screenSizeTimer;
+  bool _checkingScreenSize = false;
+
+  /// How often the screen size is checked while Woi runs.
+  static const screenSizeCheckEvery = Duration(seconds: 10);
+
+  /// Compares the screen size with the one in the settings; a different size
+  /// is saved, positions measured on the old screen are dropped, and the
+  /// running voice session is told. Nothing is said the first time a size is seen.
+  Future<void> checkScreenSize({bool atLaunch = false}) async {
+    final read = platform.screenSize;
+    if (read == null || _checkingScreenSize) return;
+    _checkingScreenSize = true;
+    try {
+      final size = await read();
+      if (size == null || size.$1 <= 0 || size.$2 <= 0) return;
+      final now = '${size.$1}x${size.$2}';
+      final saved = _settings.screenSize;
+      _screenSize = size;
+      if (saved == now) return;
+      if (atLaunch && saved.isNotEmpty) _screenSizeSince = ' (changed from $saved since Woi last ran)';
+      if (atLaunch) {
+        // Before the conversation and the session exist: only save it.
+        _settings = _settings.copyWith(screenSize: now);
+        await _settingsStore.save(_settings);
+        return;
+      }
+      if (_ready) toolEnv.lastScreenshot = null;
+      await updateSettings(_settings.copyWith(screenSize: now));
+      if (saved.isEmpty) return;
+      debugPrint('screen size changed: $saved -> $now');
+      final note =
+          'The screen resolution changed from $saved to $now pixels. '
+          'Screen positions seen before no longer hold; look at the screen again before pointing.';
+      if (_ready) pipeline.backend?.screenResized(size.$1, size.$2, note);
+    } catch (e) {
+      debugPrint('screen size check: $e');
+    } finally {
+      _checkingScreenSize = false;
+    }
   }
 
   BackendSelection? _selection;
@@ -412,6 +472,7 @@ class AppController extends ChangeNotifier {
           audio: platform.audio,
           textReasoningEffort: () => _settings.textReasoningEffort,
           recentConversation: () => contextManager.recentTurns(),
+          speakAfterQuietMs: () => _settings.speakAfterQuietMs,
         ),
       );
       _selection = sel;
@@ -555,6 +616,7 @@ class AppController extends ChangeNotifier {
       await agents.restore();
       if (platform.audio case final EchoCancellable ec) ec.echoCancellation = _settings.echoCancellation;
       if (platform.audio case final AudioRouted r) r.audioRoute = _settings.androidAudioRoute.name;
+      if (platform.input case final PasteKeysInput p) p.pasteKeys = _settings.pasteKeys;
       // Woi listens from launch: a mic muted in the last session comes back
       // on (push-to-talk stays push-to-talk). QA: WOI_MIC_MODE=muted (or
       // handsFree / pushToTalk) sets the launch mode for this run only.
@@ -567,6 +629,10 @@ class AppController extends ChangeNotifier {
       }
       _defaultWorkspace = platform.files.workspaceDir;
       _applyWorkspace();
+      await checkScreenSize(atLaunch: true);
+      if (platform.screenSize != null) {
+        _screenSizeTimer = Timer.periodic(screenSizeCheckEvery, (_) => unawaited(checkScreenSize()));
+      }
       await history.init();
       await clipboardHistory.load();
       codexAuth = await CodexAuthInfo.load(path: authManager.path);
@@ -641,6 +707,8 @@ class AppController extends ChangeNotifier {
         screen: platform.screen,
         screenClips: platform.screenClips,
         screenVideoKbps: () => _settings.screenVideoKbps,
+        screenVideoHeight: () => _settings.screenVideoHeight,
+        screenVideoFps: () => _settings.screenVideoFps,
         tools: tools,
         context: contextManager,
         store: history,
@@ -832,6 +900,8 @@ class AppController extends ChangeNotifier {
         kImageInstructions,
         kCameraMediaInstructions,
       ],
+      if (_settings.extraInstructions.trim().isNotEmpty)
+        'Additional instructions from the user:\n${_settings.extraInstructions.trim()}',
       environmentNote(),
     ].map((e) => e.trim()).join('\n');
   }
@@ -929,6 +999,7 @@ class AppController extends ChangeNotifier {
     final prev = _settings;
     if (prev.lunaPointerActive && !next.lunaPointerActive) _interruptPointerControl();
     _settings = next;
+    if (platform.input case final PasteKeysInput p) p.pasteKeys = next.pasteKeys;
     contextManager
       ..threshold = next.compressionThreshold
       ..compressionModel = compactionChoice.model
@@ -1459,6 +1530,8 @@ class AppController extends ChangeNotifier {
     if (_ready) await backgroundTasks.shutdown();
     _pinnedTimer?.cancel();
     _pinnedTimer = null;
+    _screenSizeTimer?.cancel();
+    _screenSizeTimer = null;
     _backgroundTimer?.cancel();
     _assistantTimer?.cancel();
     usage.setActive(false);

@@ -221,7 +221,7 @@ class AtspiElementSource implements ElementSource {
 /// Pid of the topmost usable (not Woi, not hidden) X11 window: the app the
 /// user is looking at.
 Future<Set<int>> frontWindowPids() async {
-  final x = XpropWindows();
+  final x = XcbWindows();
   final r = KeyTargetResolver(x);
   for (final id in await x.stackingTopFirst()) {
     final w = await x.info(id);

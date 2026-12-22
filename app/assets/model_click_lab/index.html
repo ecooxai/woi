@@ -19,7 +19,8 @@
       <div class="panel-top">
         <div class="section-label"><h2 id="board-title">Test surface</h2><span id="layout-label" class="muted"></span></div>
         <div class="board-controls">
-          <label class="compact-label">Size<select id="resolution"><option value="1280x480">1280 × 480</option><option value="960x540">960 × 540</option><option value="1280x720">1280 × 720</option><option value="1600x900">1600 × 900</option><option value="1920x1080">1920 × 1080</option><option value="2560x1440">2560 × 1440</option></select></label>
+          <label class="compact-label">Size<select id="resolution"><option value="800x600">800 × 600</option><option value="1280x480">1280 × 480</option><option value="960x540">960 × 540</option><option value="1280x720">1280 × 720</option><option value="1600x900">1600 × 900</option><option value="1920x1080">1920 × 1080</option><option value="2560x1440">2560 × 1440</option></select></label>
+          <label class="compact-label" title="GPT-Live gets the screenshot as video. Half sends it at half size (540p for 1080) and still tells the model the full size.">Live video<select id="video-scale"><option value="1">Full size</option><option value="2">Half size</option></select></label>
           <label class="compact-label">Buttons<select id="button-count"><option>6</option><option selected>12</option><option>20</option><option>32</option></select></label>
           <button id="randomize" class="button secondary" type="button"><span aria-hidden="true">↻</span> Randomize</button>
         </div>
@@ -32,7 +33,7 @@
           <canvas id="markers" width="1280" height="480" aria-hidden="true"></canvas>
         </div>
       </div>
-      <div class="board-meta"><span id="capture-meta"></span><span id="screen-meta"></span><span id="board-event" aria-live="polite">Click a button yourself to check the surface.</span></div>
+      <div class="board-meta"><span id="capture-meta"></span><span id="screen-meta"></span><span id="board-event" aria-live="polite">Click a button yourself to check the surface.</span><span class="click-counts"><span id="click-counts" title="Lab-run clicks are accurate on the expected button; real-mouse clicks are accurate when they land on a button."></span><button type="button" id="reset-click-counts" class="text-button">Reset</button></span></div>
     </section>
 
     <div class="work-grid">

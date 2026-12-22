@@ -46,6 +46,12 @@ void main() {
     });
   }
 
+  test('a clip with a measured bitrate shows it next to the limit', () {
+    final measured = VideoClip.fromJson({...clip.toJson(), 'w': 600, 'h': 450, 'fps': 10, 'avg': 182});
+    expect(screenVideoDetails(measured), '6 s · 600×450 · 10 fps · 182 kbit/s of up to 1 Mbit/s');
+    expect(VideoClip.fromJson(measured.toJson()).avgKbps, 182);
+  });
+
   test('a long clip is given in minutes', () {
     final long = VideoClip.fromJson({...clip.toJson(), 'ms': 65000, 'kbps': 1500});
     expect(screenVideoDetails(long), '1:05 min · 1280×720 · 8 fps · up to 1.5 Mbit/s');

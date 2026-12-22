@@ -676,6 +676,13 @@ class RealtimeWsBackend extends VoiceBackend implements LiveContextSync, PinnedN
     _nextRequest = SocketRequest();
   }
 
+  @override
+  void screenResized(int width, int height, String note) {
+    // Not connected: the next session's environment note has the new size.
+    if (!_ready) return;
+    _send({'type': 'conversation.item.create', 'item': _systemItem(_newItemId('screen'), note)});
+  }
+
   String _newItemId(String kind) => 'woi_${kind}_${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}${_idSeq++}';
 
   Map<String, Object?> _systemItem(String id, String text) => {

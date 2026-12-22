@@ -83,11 +83,39 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
   @override
   bool get offersScreenVideo => _screenSender != null;
 
+  @override
+  ({int width, int height})? get screenFrameSize {
+    final resized = _resized;
+    if (resized != null) {
+      return screenFrameSizeFor(resized.$1, resized.$2, options.screenVideoHeight, scale: _lineScale);
+    }
+    final displays = PlatformDispatcher.instance.displays;
+    if (displays.isEmpty) return null;
+    final size = displays.first.size;
+    return screenFrameSizeFor(size.width, size.height, options.screenVideoHeight, scale: _lineScale);
+  }
+
+  /// Screen size told after the call started (the display may not report it).
+  (double, double)? _resized;
+
+  /// scaleResolutionDownBy of the video line; it stays for the whole call.
+  double? _lineScale;
+
+  @override
+  Future<void> screenResized(int width, int height) async {
+    _resized = (width.toDouble(), height.toDouble());
+    if (_screen == null || _closed) return;
+    // A new capture takes the new size.
+    await shareScreen(false);
+    await shareScreen(true);
+  }
+
   /// The call goes on with voice only when the video line cannot be made.
   Future<void> _addScreenLine(RTCPeerConnection pc) async {
     try {
       final displays = PlatformDispatcher.instance.displays;
       final height = displays.isEmpty ? 0.0 : displays.first.size.height;
+      final scale = _lineScale = screenVideoScale(height, options.screenVideoHeight);
       final line = await pc.addTransceiver(
         kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
         init: RTCRtpTransceiverInit(
@@ -95,8 +123,8 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
           sendEncodings: [
             RTCRtpEncoding(
               maxBitrate: options.screenVideoKbps * 1000,
-              maxFramerate: kScreenVideoFps,
-              scaleResolutionDownBy: height > kScreenVideoHeight ? height / kScreenVideoHeight : 1.0,
+              maxFramerate: options.screenVideoFps,
+              scaleResolutionDownBy: scale,
             ),
           ],
         ),
@@ -136,7 +164,7 @@ class FlutterLiveRtcTransport implements LiveRtcTransport, LiveRtcEventSource, L
           'video': {
             // Screen "0" is the first one; without it the plugin may pick a window.
             'deviceId': {'exact': '0'},
-            'mandatory': {'frameRate': kScreenVideoFps.toDouble()},
+            'mandatory': {'frameRate': options.screenVideoFps.toDouble()},
             'cursor': 'always',
           },
           'audio': false,
