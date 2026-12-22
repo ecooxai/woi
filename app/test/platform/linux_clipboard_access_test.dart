@@ -35,6 +35,18 @@ void main() {
     }
   });
 
+  test('forgetting a passive read reaches the runner and tolerates an older one', () async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    await clipboard.forgetPassiveRead();
+    expect(calls, ['forgetPassive']);
+    messenger.setMockMethodCallHandler(channel, null);
+    await clipboard.forgetPassiveRead();
+  });
+
   test('native events preserve explicit fresh reads and passive read flags', () async {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
