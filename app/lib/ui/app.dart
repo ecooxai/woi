@@ -73,6 +73,8 @@ class _WoiAppState extends State<WoiApp> with WidgetsBindingObserver {
     }
     _controller.addListener(_syncTheme);
     _controller.init();
+    // Desktop: the click lab is always at its fixed local address.
+    if (widget.platform == null && !Platform.isAndroid) unawaited(_controller.serveModelClickLab());
     if (Platform.isAndroid) {
       _android = AndroidIntegration(_controller)..start();
       _startAssistPanel(AndroidBridge.instance);

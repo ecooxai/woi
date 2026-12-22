@@ -312,7 +312,7 @@ void main() {
         await c.init();
       });
       expect(c.initError, isNull);
-      await t.binding.setSurfaceSize(const Size(900, 900));
+      await t.binding.setSurfaceSize(const Size(kWideBreakpoint, 900));
       addTearDown(() => t.binding.setSurfaceSize(null));
       await t.pumpWidget(
         MaterialApp(

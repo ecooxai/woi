@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../platform/key_chords.dart' show PasteKeys;
 import '../../platform/screen_capture.dart' show kDefaultScreenshotJpegQuality, kMinScreenshotJpegQuality;
 import '../auth/auth.dart';
 import '../responses/reasoning.dart';
+import '../voice/live_rtc_transport.dart' show kScreenVideoHalf;
+
+export '../voice/live_rtc_transport.dart' show kScreenVideoHalf;
 
 enum MicMode {
   handsFree('Hands-free'),
@@ -177,9 +181,30 @@ const kMinScreenVideoKbps = 250;
 const kMaxScreenVideoKbps = 4000;
 const kScreenVideoKbpsStep = 250;
 
+/// [AppSettings.screenVideoFps] default and range.
+const kDefaultScreenVideoFps = 10;
+const kMinScreenVideoFps = 1;
+const kMaxScreenVideoFps = 30;
+
+/// [AppSettings.speakAfterQuietMs] default and range.
+const kDefaultSpeakAfterQuietMs = 2000;
+const kMaxSpeakAfterQuietMs = 5000;
+
 /// "500 kbit/s", "1 Mbit/s", "1.25 Mbit/s".
 String bitrateLabel(int kbps) =>
     kbps < 1000 ? '$kbps kbit/s' : '${(kbps / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} Mbit/s';
+
+/// [AppSettings.screenVideoHeight] choices in lines; 0 = the screen's own size,
+/// [kScreenVideoHalf] = half of it (540 lines on a 1080-line screen).
+const kScreenVideoHeights = [0, kScreenVideoHalf, 1440, 1080, 720, 540];
+const kDefaultScreenVideoHeight = 0;
+
+/// "Native (screen size)", "Half (half the screen size)", "1080p".
+String screenVideoHeightLabel(int lines) => switch (lines) {
+  kScreenVideoHalf => 'Half (half the screen size)',
+  <= 0 => 'Native (screen size)',
+  _ => '${lines}p',
+};
 
 /// [AppSettings.replyDelayMs] default and range.
 const kDefaultReplyDelayMs = 0;
@@ -217,7 +242,11 @@ class AppSettings {
     this.autoScreenshot = true,
     this.liveScreenVideo = true,
     this.livePointerControl = LivePointerControl.both,
+    this.pasteKeys = PasteKeys.ctrlShiftV,
     this.screenVideoKbps = kDefaultScreenVideoKbps,
+    this.screenVideoHeight = kDefaultScreenVideoHeight,
+    this.screenVideoFps = kDefaultScreenVideoFps,
+    this.speakAfterQuietMs = kDefaultSpeakAfterQuietMs,
     this.screenshotScale = 0.0,
     this.screenshotJpegQuality = kDefaultScreenshotJpegQuality,
     this.assistantKeepAliveSeconds = 120,
@@ -246,6 +275,8 @@ class AppSettings {
     this.idleStandbySeconds = kDefaultIdleStandbySeconds,
     this.useLatestModels = true,
     this.knownModels = const [],
+    this.screenSize = '',
+    this.extraInstructions = '',
   });
 
   final BackendMode backendMode;
@@ -323,8 +354,23 @@ class AppSettings {
   /// surely as the text model, in half the time.
   final LivePointerControl livePointerControl;
 
+  /// Keys Woi presses to paste text it enters (long text, paste actions).
+  final PasteKeys pasteKeys;
+
   /// The most the live screen video may use, in kbit/s.
   final int screenVideoKbps;
+
+  /// The most lines the live screen video may have; 0 sends the screen at its
+  /// own size, [kScreenVideoHalf] at half of it. One of [kScreenVideoHeights].
+  final int screenVideoHeight;
+
+  /// The most frames a second the live screen video may have.
+  final int screenVideoFps;
+
+  /// GPT-Live may answer while the user still talks: its text shows at once,
+  /// its voice waits until the user has been quiet this long (ms). 0: speak
+  /// at once. Linux only; elsewhere replies are heard at once.
+  final int speakAfterQuietMs;
 
   /// An API key is there for live sessions: chosen as the login (the saved one
   /// or OPENAI_API_KEY), or saved next to the ChatGPT login.
@@ -448,6 +494,14 @@ class AppSettings {
   /// version the user chose on purpose.
   final List<String> knownModels;
 
+  /// The screen size Woi last saw, as "1920x1080" ('' = not seen yet): a
+  /// different size at start or later is told to the model.
+  final String screenSize;
+
+  /// The user's own text, added to the end of the voice model's system
+  /// prompt ('' = none). A change reconnects the session.
+  final String extraInstructions;
+
   /// The voice used by the current backend mode.
   String get activeVoice => _usesLiveVoice ? liveVoice : voice;
 
@@ -534,7 +588,11 @@ class AppSettings {
     bool? autoScreenshot,
     bool? liveScreenVideo,
     LivePointerControl? livePointerControl,
+    PasteKeys? pasteKeys,
     int? screenVideoKbps,
+    int? screenVideoHeight,
+    int? screenVideoFps,
+    int? speakAfterQuietMs,
     double? screenshotScale,
     int? screenshotJpegQuality,
     int? assistantKeepAliveSeconds,
@@ -563,6 +621,8 @@ class AppSettings {
     int? idleStandbySeconds,
     bool? useLatestModels,
     List<String>? knownModels,
+    String? screenSize,
+    String? extraInstructions,
   }) => AppSettings(
     backendMode: backendMode ?? this.backendMode,
     apiKey: apiKey ?? this.apiKey,
@@ -587,7 +647,11 @@ class AppSettings {
     autoScreenshot: autoScreenshot ?? this.autoScreenshot,
     liveScreenVideo: liveScreenVideo ?? this.liveScreenVideo,
     livePointerControl: livePointerControl ?? this.livePointerControl,
+    pasteKeys: pasteKeys ?? this.pasteKeys,
     screenVideoKbps: screenVideoKbps ?? this.screenVideoKbps,
+    screenVideoHeight: screenVideoHeight ?? this.screenVideoHeight,
+    screenVideoFps: screenVideoFps ?? this.screenVideoFps,
+    speakAfterQuietMs: speakAfterQuietMs ?? this.speakAfterQuietMs,
     screenshotScale: screenshotScale ?? this.screenshotScale,
     screenshotJpegQuality: screenshotJpegQuality ?? this.screenshotJpegQuality,
     assistantKeepAliveSeconds: assistantKeepAliveSeconds ?? this.assistantKeepAliveSeconds,
@@ -616,6 +680,8 @@ class AppSettings {
     idleStandbySeconds: idleStandbySeconds ?? this.idleStandbySeconds,
     useLatestModels: useLatestModels ?? this.useLatestModels,
     knownModels: knownModels ?? this.knownModels,
+    screenSize: screenSize ?? this.screenSize,
+    extraInstructions: extraInstructions ?? this.extraInstructions,
   );
 
   /// The most GPT-Live's microphone audio may use (Opus); null: WebRTC's own
@@ -626,6 +692,7 @@ class AppSettings {
   bool sessionDiffers(AppSettings o) =>
       o.backendMode != backendMode ||
       o.webSearchEnabled != webSearchEnabled ||
+      o.extraInstructions.trim() != extraInstructions.trim() ||
       o.textModelEnabled != textModelEnabled ||
       o.pointerAgentOn != pointerAgentOn ||
       // Editing a saved API key must not reconnect an active Codex session.
@@ -643,7 +710,10 @@ class AppSettings {
                     o.liveUsesApiKey != liveUsesApiKey ||
                     o.liveSeesScreenVideo != liveSeesScreenVideo ||
                     (liveSeesScreenVideo &&
-                        (o.screenVideoKbps != screenVideoKbps || o.livePointerControl != livePointerControl)) ||
+                        (o.screenVideoKbps != screenVideoKbps ||
+                            o.screenVideoHeight != screenVideoHeight ||
+                            o.screenVideoFps != screenVideoFps ||
+                            o.livePointerControl != livePointerControl)) ||
                     (liveUsesApiKey && o.apiKey != apiKey))
           : o.replyDelayMs != replyDelayMs);
 
@@ -669,7 +739,11 @@ class AppSettings {
     'autoScreenshot': autoScreenshot,
     'liveScreenVideo': liveScreenVideo,
     'livePointerControl': livePointerControl.name,
+    'pasteKeys': pasteKeys.name,
     'screenVideoKbps': screenVideoKbps,
+    'screenVideoHeight': screenVideoHeight,
+    'screenVideoFps': screenVideoFps,
+    'speakAfterQuietMs': speakAfterQuietMs,
     'screenshotScale': screenshotScale,
     'screenshotJpegQuality': screenshotJpegQuality,
     'assistantKeepAliveSeconds': assistantKeepAliveSeconds,
@@ -699,6 +773,8 @@ class AppSettings {
     'idleStandbySeconds': idleStandbySeconds,
     'useLatestModels': useLatestModels,
     'knownModels': knownModels,
+    'screenSize': screenSize,
+    'extraInstructions': extraInstructions,
   };
 
   factory AppSettings.fromJson(Map<String, Object?> j) {
@@ -746,7 +822,13 @@ class AppSettings {
       autoScreenshot: b('autoScreenshot', d.autoScreenshot),
       liveScreenVideo: b('liveScreenVideo', d.liveScreenVideo),
       livePointerControl: LivePointerControl.values.asNameMap()[j['livePointerControl']] ?? d.livePointerControl,
+      pasteKeys: PasteKeys.values.asNameMap()[j['pasteKeys']] ?? d.pasteKeys,
       screenVideoKbps: i('screenVideoKbps', d.screenVideoKbps).clamp(kMinScreenVideoKbps, kMaxScreenVideoKbps),
+      screenVideoHeight: kScreenVideoHeights.contains(j['screenVideoHeight'])
+          ? j['screenVideoHeight'] as int
+          : d.screenVideoHeight,
+      screenVideoFps: i('screenVideoFps', d.screenVideoFps).clamp(kMinScreenVideoFps, kMaxScreenVideoFps),
+      speakAfterQuietMs: i('speakAfterQuietMs', d.speakAfterQuietMs).clamp(0, kMaxSpeakAfterQuietMs),
       screenshotScale: switch (j['screenshotScale']) {
         final num v when v.isFinite && v <= 0 => 0.0,
         final num v when v.isFinite => v.toDouble().clamp(0.25, 1.0),
@@ -791,6 +873,8 @@ class AppSettings {
       idleStandbySeconds: i('idleStandbySeconds', d.idleStandbySeconds).clamp(0, kMaxIdleStandbySeconds),
       useLatestModels: b('useLatestModels', d.useLatestModels),
       knownModels: j['knownModels'] is List ? (j['knownModels'] as List).whereType<String>().toList() : d.knownModels,
+      screenSize: j['screenSize'] is String ? j['screenSize'] as String : d.screenSize,
+      extraInstructions: j['extraInstructions'] is String ? j['extraInstructions'] as String : d.extraInstructions,
     );
   }
 }

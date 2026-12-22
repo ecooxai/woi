@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_controller.dart';
 import '../../platform/audio_io.dart';
+import '../../platform/key_chords.dart' show PasteKeys;
 import '../../platform/screen_capture.dart' show kMinScreenshotJpegQuality, kScreenshotScales;
 import '../../platform/android/android_accessibility.dart';
 import '../../core/auth/auth.dart';
@@ -43,6 +44,7 @@ class _SettingsViewState extends State<SettingsView> {
   late final _imageModel = TextEditingController(text: _s.imageModel);
   late final _workspace = TextEditingController(text: _s.workspaceDir);
   late final _stopWords = TextEditingController(text: _s.stopWords.join(', '));
+  late final _screenVideoFps = TextEditingController(text: '${_s.screenVideoFps}');
 
   /// Model choices showing the custom-id field.
   final _customModel = <String>{};
@@ -91,12 +93,14 @@ class _SettingsViewState extends State<SettingsView> {
     'imageModel': _imageModel,
     'workspaceDir': _workspace,
     'stopWords': _stopWords,
+    'screenVideoFps': _screenVideoFps,
   };
 
   static bool _same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
   String _editorValue(String field, AppSettings settings) => switch (field) {
     'stopWords' => settings.stopWords.join(', '),
+    'screenVideoFps' => '${settings.screenVideoFps}',
     _ => settings.toJson()[field] as String? ?? '',
   };
 
@@ -212,6 +216,7 @@ class _SettingsViewState extends State<SettingsView> {
     _imageModel.dispose();
     _workspace.dispose();
     _stopWords.dispose();
+    _screenVideoFps.dispose();
     widget.find?.detach(this);
     _scroll.dispose();
     super.dispose();
@@ -397,6 +402,26 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         keywords: 'silence wait pause response timing',
       ),
+      if (_s.backendMode.isLive)
+        _Item(
+          'Speak after you are quiet',
+          '',
+          detail: Platform.isLinux
+              ? 'GPT-Live can answer and act while you still talk. Its text shows at once; its voice waits '
+                    'until you have been quiet this long. 0 speaks at once.'
+              : 'Linux only for now: here replies are heard at once.',
+          (w) => _slider(
+            value: _s.speakAfterQuietMs.toDouble(),
+            min: 0,
+            max: kMaxSpeakAfterQuietMs.toDouble(),
+            divisions: kMaxSpeakAfterQuietMs ~/ 500,
+            label: _s.speakAfterQuietMs == 0 ? 'Off' : '${(_s.speakAfterQuietMs / 1000).toStringAsFixed(1)} s',
+            semantic: 'Speak after you are quiet',
+            onChanged: (v) => _preview(_s.copyWith(speakAfterQuietMs: v.round())),
+            onChangeEnd: (v) => _apply(_s.copyWith(speakAfterQuietMs: v.round())),
+          ),
+          keywords: 'hold voice audio talk over full duplex delay speak quiet silence',
+        ),
     ]),
     _Group('preferences', 'Preferences', [
       _Item(
@@ -481,6 +506,20 @@ class _SettingsViewState extends State<SettingsView> {
         ),
       if (screenVideoSupported)
         _Item(
+          'Paste with Ctrl+Shift+V',
+          '',
+          detail: 'How Woi pastes long text. Web terminals in a browser paste only on Ctrl+Shift+V.',
+          (w) => _quickChoices<PasteKeys>(
+            id: 'paste-keys',
+            options: PasteKeys.values,
+            value: _s.pasteKeys,
+            label: (v) => v.label,
+            onChanged: (v) => _apply(_s.copyWith(pasteKeys: v)),
+          ),
+          keywords: 'paste clipboard ctrl+v ctrl+shift+v terminal webterm long text type keyboard',
+        ),
+      if (screenVideoSupported)
+        _Item(
           'Screen video bitrate',
           '',
           detail: 'The most the live screen video may use. Below 1 Mbit/s clicks go wrong more often.',
@@ -497,6 +536,45 @@ class _SettingsViewState extends State<SettingsView> {
             onChangeEnd: (v) => _apply(_s.copyWith(screenVideoKbps: (v * kScreenVideoKbpsStep).round())),
           ),
           keywords: 'desktop stream video quality mbps kbps bandwidth gpt-live',
+        ),
+      if (screenVideoSupported)
+        _Item(
+          'Screen video size',
+          '',
+          detail: 'Size of the live screen video. Native keeps small text sharp; smaller sizes need less bitrate.',
+          (w) => _select<int>(
+            id: 'screen-video-size',
+            options: kScreenVideoHeights,
+            value: _s.screenVideoHeight,
+            label: screenVideoHeightLabel,
+            enabled: _s.liveScreenVideo && _s.hasLiveKey,
+            onChanged: (v) => _apply(_s.copyWith(screenVideoHeight: v)),
+          ),
+          keywords: 'desktop stream video resolution size height lines 1080p 720p native sharp gpt-live',
+        ),
+      if (screenVideoSupported)
+        _Item(
+          'Screen video fps',
+          '',
+          detail:
+              'Frames a second of the live screen video, $kMinScreenVideoFps to $kMaxScreenVideoFps '
+              '(default $kDefaultScreenVideoFps). More frames need more bitrate.',
+          (w) => TextField(
+            key: const ValueKey('setting-screen-video-fps'),
+            controller: _screenVideoFps,
+            enabled: _s.liveScreenVideo && _s.hasLiveKey,
+            style: body(14),
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
+            decoration: const InputDecoration(hintText: '$kDefaultScreenVideoFps', suffixText: 'fps', isDense: true),
+            onChanged: (v) {
+              final fps = int.tryParse(v);
+              if (fps == null) return;
+              final next = _s.copyWith(screenVideoFps: fps.clamp(kMinScreenVideoFps, kMaxScreenVideoFps));
+              _apply(next, debounce: true, field: 'screenVideoFps');
+            },
+          ),
+          keywords: 'desktop stream video frame rate framerate fps frames per second gpt-live',
         ),
       _Item(
         'Confirm shell commands',
@@ -822,6 +900,28 @@ class _SettingsViewState extends State<SettingsView> {
           keywords: 'keep alive warm session assistant panel dismiss suspend latency background',
         ),
       ]),
+    _Group('prompt', 'System prompt', [
+      _Item(
+        'Extra instructions',
+        '',
+        detail: 'Your own text, added to the end of the system prompt. Saving reconnects the voice session.',
+        (w) => _extraInstructionsControl(),
+        keywords: 'system prompt instructions custom append persona rules',
+      ),
+      _Item(
+        'Full system prompt & tools',
+        '',
+        detail: 'What the models are told now: instructions and every tool with its parameters.',
+        (w) => OutlinedButton.icon(
+          key: const ValueKey('view-system-prompt'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, kTouchTarget)),
+          onPressed: _showSystemPrompt,
+          icon: const Icon(Icons.description_outlined, size: 18),
+          label: const Text('View system prompt'),
+        ),
+        keywords: 'system prompt instructions tools tool descriptions parameters schema',
+      ),
+    ]),
     _Group('diagnostics', 'Connection & usage', [
       _Item(
         'Model Click Lab',
@@ -1724,6 +1824,94 @@ class _SettingsViewState extends State<SettingsView> {
     });
   }
 
+  Widget _extraInstructionsControl() {
+    final text = _s.extraInstructions.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              text,
+              key: const ValueKey('extra-instructions-preview'),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: body(13),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            key: const ValueKey('edit-extra-instructions'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, kTouchTarget)),
+            onPressed: _editExtraInstructions,
+            icon: const Icon(Icons.edit_note_rounded, size: 18),
+            label: Text(text.isEmpty ? 'Add instructions' : 'Edit instructions'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _editExtraInstructions() async {
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (context) => _ExtraInstructionsDialog(initial: _s.extraInstructions),
+    );
+    if (saved == null || !mounted || saved == _s.extraInstructions.trim()) return;
+    _apply(_s.copyWith(extraInstructions: saved));
+  }
+
+  Future<void> _showSystemPrompt() async {
+    final controller = c;
+    final tools = controller.contextTools;
+    final textModel = controller.contextTextModelInstructions;
+    final sections = <(String, String)>[
+      ('Voice model instructions', controller.contextInstructions),
+      if (textModel != null) ('Text model instructions', textModel),
+      (
+        'Tools (${tools.length})',
+        tools.isEmpty
+            ? 'No tools in this mode.'
+            : const JsonEncoder.withIndent('  ').convert([for (final t in tools) t.toJson()]),
+      ),
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('System prompt & tools'),
+        content: SizedBox(
+          width: 720,
+          child: SingleChildScrollView(
+            key: const ValueKey('system-prompt-view'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (title, text) in sections) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 6),
+                    child: Text('$title · ${text.length} characters', style: body(13.5, weight: FontWeight.w600)),
+                  ),
+                  SelectableText(text, style: mono(12)),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Clipboard.setData(
+              ClipboardData(text: [for (final (title, text) in sections) '## $title\n\n$text'].join('\n\n')),
+            ),
+            child: const Text('Copy all'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
   Widget _modelClickLabButton() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -1877,6 +2065,51 @@ class _Item {
   final bool full;
   final bool inline;
   final String keywords;
+}
+
+/// Owns its text controller, so the field outlives the closing animation.
+class _ExtraInstructionsDialog extends StatefulWidget {
+  const _ExtraInstructionsDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_ExtraInstructionsDialog> createState() => _ExtraInstructionsDialogState();
+}
+
+class _ExtraInstructionsDialogState extends State<_ExtraInstructionsDialog> {
+  late final _ctl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Extra instructions'),
+    content: SizedBox(
+      width: 560,
+      child: TextField(
+        key: const ValueKey('extra-instructions-field'),
+        controller: _ctl,
+        autofocus: true,
+        minLines: 6,
+        maxLines: 14,
+        keyboardType: TextInputType.multiline,
+        style: body(13.5),
+        decoration: const InputDecoration(hintText: 'For example: Answer in German. Keep replies under two sentences.'),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(
+        key: const ValueKey('save-extra-instructions'),
+        onPressed: () => Navigator.pop(context, _ctl.text.trim()),
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }
 
 class _Group {

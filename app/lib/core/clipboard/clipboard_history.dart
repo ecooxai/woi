@@ -240,7 +240,11 @@ class ClipboardHistoryController extends ChangeNotifier {
 
   Future<ClipboardHistoryEntry?> _capture({required bool allowFocus}) async {
     capturing = true;
-    _notify();
+    // The automatic poll runs every few seconds: it only tells the listeners
+    // when it changed something they show.
+    if (allowFocus) _notify();
+    final errorBefore = error;
+    final entriesBefore = _entries;
     try {
       await load();
       if (_disposed) return null;
@@ -262,12 +266,14 @@ class ClipboardHistoryController extends ChangeNotifier {
       _lastObservedId = id;
       return entry;
     } catch (e) {
+      // A later passive read tries the same content again.
+      _forgetPassiveRead();
       final message = 'Clipboard unavailable: ${_message(e)}';
       if (error != message) error = message;
       return null;
     } finally {
       capturing = false;
-      _notify();
+      if (allowFocus || error != errorBefore || !identical(_entries, entriesBefore)) _notify();
     }
   }
 
@@ -276,8 +282,14 @@ class ClipboardHistoryController extends ChangeNotifier {
     await load();
     if (content.isEmpty) throw ArgumentError('The clipboard item is empty.');
     _validateSize(content);
+    _forgetPassiveRead();
     final snapshot = _snapshot(content);
     return _rememberSnapshot(snapshot, _fingerprint(snapshot));
+  }
+
+  void _forgetPassiveRead() {
+    final source = clipboard;
+    if (source is PassiveReadMemory) (source as PassiveReadMemory).forgetPassiveRead().ignore();
   }
 
   void _validateSize(ClipboardContent content) {

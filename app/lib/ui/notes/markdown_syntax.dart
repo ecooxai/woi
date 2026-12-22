@@ -226,15 +226,6 @@ class MarkdownEditingController extends TextEditingController {
     notifyListeners();
   }
 
-  /// Glow strength of the AI tint (animated by the editor).
-  double aiGlow = 1;
-
-  void setGlow(double g) {
-    if (g == aiGlow) return;
-    aiGlow = g;
-    notifyListeners();
-  }
-
   /// Per-line highlight cache, keyed by (line text, fence state before the
   /// line, has trailing newline). A keystroke re-highlights only the lines
   /// whose text or incoming fence state changed (the edited line, plus the
@@ -256,7 +247,7 @@ class MarkdownEditingController extends TextEditingController {
     final composing = withComposing && value.isComposingRangeValid ? value.composing : null;
     // Same inputs: the same span object, so RenderEditable skips relayout
     // (EditableText rebuilds on focus / selection / caret changes too).
-    final key = (t, aiOn ? ai : null, aiOn ? aiGlow : null, composing, style);
+    final key = (t, aiOn ? ai : null, composing, style);
     final cached = _spanCache;
     if (cached != null && _spanKey == key) return cached;
     final children = <InlineSpan>[];
@@ -320,7 +311,7 @@ class MarkdownEditingController extends TextEditingController {
       final a = sorted[k], b = sorted[k + 1];
       var st = style;
       if (ai != null && a >= ai.start && b <= ai.end) {
-        st = st.copyWith(backgroundColor: WoiColors.violet.withValues(alpha: 0.20 * aiGlow.clamp(0.0, 1.0)));
+        st = st.copyWith(backgroundColor: WoiColors.violet.withValues(alpha: 0.20));
       }
       if (composing != null && a >= composing.start && b <= composing.end) {
         st = st.copyWith(decoration: TextDecoration.underline);

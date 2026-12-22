@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:woi/core/settings/settings.dart';
+import 'package:woi/platform/key_chords.dart' show PasteKeys;
 import 'package:woi/core/auth/auth.dart';
 
 import 'package:woi/core/voice/backend_factory.dart';
@@ -172,6 +173,29 @@ void main() {
     expect(noVideo.copyWith(screenVideoKbps: 2000).sessionDiffers(noVideo), isFalse);
     expect(AppSettings.fromJson(sharper.toJson()).screenVideoKbps, 2000);
     expect(AppSettings.fromJson(const {'screenVideoKbps': 9}).screenVideoKbps, 250);
+    expect(AppSettings.fromJson(const {}).screenVideoHeight, 0, reason: 'old settings files send the native size');
+    expect(const AppSettings().screenVideoHeight, kDefaultScreenVideoHeight);
+    final fewerLines = keyed.copyWith(screenVideoHeight: 720);
+    expect(fewerLines.sessionDiffers(keyed), isTrue, reason: 'the size is fixed when the call opens');
+    expect(noVideo.copyWith(screenVideoHeight: 720).sessionDiffers(noVideo), isFalse);
+    for (final lines in kScreenVideoHeights) {
+      expect(AppSettings.fromJson(keyed.copyWith(screenVideoHeight: lines).toJson()).screenVideoHeight, lines);
+    }
+    for (final bad in [999, -1, '1080', null, 1080.5]) {
+      expect(AppSettings.fromJson({'screenVideoHeight': bad}).screenVideoHeight, 0, reason: '$bad');
+    }
+    expect(const AppSettings().screenVideoFps, 10);
+    expect(AppSettings.fromJson(const {}).screenVideoFps, 10, reason: 'old settings files send 10 fps');
+    final smoother = keyed.copyWith(screenVideoFps: 20);
+    expect(smoother.sessionDiffers(keyed), isTrue, reason: 'the frame rate is fixed when the call opens');
+    expect(noVideo.copyWith(screenVideoFps: 20).sessionDiffers(noVideo), isFalse);
+    expect(AppSettings.fromJson(smoother.toJson()).screenVideoFps, 20);
+    expect(AppSettings.fromJson(const {'screenVideoFps': 0}).screenVideoFps, 1);
+    expect(AppSettings.fromJson(const {'screenVideoFps': 120}).screenVideoFps, 30);
+    expect(
+      [for (final l in kScreenVideoHeights) screenVideoHeightLabel(l)],
+      ['Native (screen size)', 'Half (half the screen size)', '1440p', '1080p', '720p', '540p'],
+    );
     expect(
       [
         for (final k in [250, 1000, 1250, 1500]) bitrateLabel(k),
@@ -194,6 +218,13 @@ void main() {
     await b.close();
   });
 
+  test('paste keys default to Ctrl+Shift+V and persist', () {
+    expect(AppSettings.fromJson(const {}).pasteKeys, PasteKeys.ctrlShiftV);
+    final byWindow = const AppSettings().copyWith(pasteKeys: PasteKeys.byWindow);
+    expect(AppSettings.fromJson(byWindow.toJson()).pasteKeys, PasteKeys.byWindow);
+    expect(AppSettings.fromJson(const {'pasteKeys': 'nonsense'}).pasteKeys, PasteKeys.ctrlShiftV);
+  });
+
   test('idle standby defaults to 60 s, 0 is off, and is clamped', () {
     expect(const AppSettings().idleStandbySeconds, 60);
     expect(AppSettings.fromJson(const {}).idleStandbySeconds, 60);
@@ -209,6 +240,25 @@ void main() {
     final on = d.copyWith(thinkingEarcon: true);
     expect(AppSettings.fromJson(on.toJson()).thinkingEarcon, isTrue);
     expect(on.sessionDiffers(d), isFalse, reason: 'toggling it never reconnects');
+  });
+
+  test('the last seen screen size round-trips and never reconnects', () {
+    const d = AppSettings();
+    expect(d.screenSize, '');
+    final seen = d.copyWith(screenSize: '800x600');
+    expect(AppSettings.fromJson(seen.toJson()).screenSize, '800x600');
+    expect(AppSettings.fromJson(const {'screenSize': 3}).screenSize, '');
+    expect(seen.sessionDiffers(d), isFalse);
+  });
+
+  test('extra instructions round-trip and reconnect only when the text changes', () {
+    const d = AppSettings();
+    expect(d.extraInstructions, '');
+    final extra = d.copyWith(extraInstructions: 'Answer in German.');
+    expect(AppSettings.fromJson(extra.toJson()).extraInstructions, 'Answer in German.');
+    expect(AppSettings.fromJson(const {'extraInstructions': 3}).extraInstructions, '');
+    expect(extra.sessionDiffers(d), isTrue);
+    expect(extra.sessionDiffers(d.copyWith(extraInstructions: ' Answer in German.\n')), isFalse);
   });
 
   test('the Android audio route defaults to phone and round-trips through JSON', () {

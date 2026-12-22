@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -65,11 +66,46 @@ class HistoryStore {
     _pendingSaves.remove(c.id)?.cancel();
     if (_deleted.contains(c.id)) return Future<void>.value();
     (_knownMedia[c.id] ??= {}).addAll(_mediaPaths(c));
-    final json = jsonEncode(c.toJson());
+    final json = _encode(c);
+    // The error reaches the caller through the queued write below.
+    if (json is Future<String>) json.ignore();
     return _serialize(c.id, () async {
-      if (!_deleted.contains(c.id)) await writeSnapshot(c.id, json);
+      if (_deleted.contains(c.id)) return;
+      final snapshot = await json;
+      if (_deleted.contains(c.id)) return;
+      await writeSnapshot(c.id, snapshot);
+      _summaries.remove(_file(c.id));
     });
   }
+
+  /// Conversations and files from this size on are encoded, decoded and
+  /// written in a short-lived isolate: a 1.8 MB chat (a long day) otherwise
+  /// blocks the UI and the voice for tens of ms on every save.
+  @visibleForTesting
+  static const offloadChars = 100000;
+
+  /// The JSON of [c] as it is now, whatever happens to [c] afterwards.
+  FutureOr<String> _encode(Conversation c) {
+    var chars = 0;
+    for (final m in c.messages) {
+      chars += m.text.length + (m.tool?.argsJson.length ?? 0) + (m.tool?.resultJson?.length ?? 0) + 200;
+    }
+    final map = c.toJson();
+    if (chars < offloadChars) return jsonEncode(map);
+    // toJson hands out the live meta maps; the rest of it is new or immutable.
+    for (final m in map['messages'] as List) {
+      if (m case {'meta': final Object meta}) m['meta'] = _frozen(meta);
+    }
+    return _encodeInIsolate(map);
+  }
+
+  static Future<String> _encodeInIsolate(Object? map) => Isolate.run(() => jsonEncode(map));
+
+  static Object? _frozen(Object? v) => switch (v) {
+    Map() => {for (final e in v.entries) e.key: _frozen(e.value)},
+    List() => [for (final e in v) _frozen(e)],
+    _ => v,
+  };
 
   /// Writes one snapshot after the per-conversation queue has acquired its turn.
   /// Subclasses may provide a different storage writer while retaining ordering.
@@ -78,9 +114,16 @@ class HistoryStore {
     final f = File(_file(id));
     await f.parent.create(recursive: true);
     final tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(json, flush: true);
+    if (json.length < offloadChars) {
+      await tmp.writeAsString(json, flush: true);
+    } else {
+      await _writeInIsolate(tmp.path, json);
+    }
     await tmp.rename(f.path);
   }
+
+  static Future<void> _writeInIsolate(String path, String text) =>
+      Isolate.run(() => File(path).writeAsStringSync(text, flush: true));
 
   /// Coalesces bursts of updates (streaming deltas) into one write.
   void saveSoon(Conversation c, {Duration delay = const Duration(milliseconds: 600)}) {
@@ -108,26 +151,66 @@ class HistoryStore {
     }
   }
 
+  /// Summaries by file, valid while the file keeps its time and size.
+  final Map<String, (DateTime, int, ConversationSummary)> _summaries = {};
+
+  /// Conversation files parsed by [list] (tests).
+  @visibleForTesting
+  int summariesRead = 0;
+
   Future<List<ConversationSummary>> list() async {
     final dir = Directory(paths.conversationsDir);
     if (!await dir.exists()) return [];
     final out = <ConversationSummary>[];
+    final changed = <String, FileStat>{};
+    var bytes = 0;
+    final seen = <String>{};
     await for (final e in dir.list()) {
       if (e is! File || !e.path.endsWith('.json')) continue;
+      final stat = await e.stat();
+      if (stat.type == FileSystemEntityType.notFound) continue;
+      seen.add(e.path);
+      final known = _summaries[e.path];
+      if (known != null && known.$1 == stat.modified && known.$2 == stat.size) {
+        out.add(known.$3);
+      } else {
+        changed[e.path] = stat;
+        bytes += stat.size;
+      }
+    }
+    _summaries.removeWhere((path, _) => !seen.contains(path));
+    if (changed.isNotEmpty) {
+      summariesRead += changed.length;
+      final files = [for (final e in changed.entries) (e.key, e.value.modified)];
+      final read = bytes < offloadChars ? await _readSummaries(files) : await _readSummariesInIsolate(files);
+      read.forEach((path, summary) {
+        final stat = changed[path]!;
+        _summaries[path] = (stat.modified, stat.size, summary);
+        out.add(summary);
+      });
+    }
+    out.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return out;
+  }
+
+  static Future<Map<String, ConversationSummary>> _readSummariesInIsolate(List<(String, DateTime)> files) =>
+      Isolate.run(() => _readSummaries(files));
+
+  /// Unreadable files are left out.
+  static Future<Map<String, ConversationSummary>> _readSummaries(List<(String, DateTime)> files) async {
+    final out = <String, ConversationSummary>{};
+    for (final (path, modified) in files) {
       try {
-        final j = jsonDecode(await e.readAsString());
+        final j = jsonDecode(await File(path).readAsString());
         if (j is! Map) continue;
-        out.add(
-          ConversationSummary(
-            id: j['id'] as String,
-            title: (j['title'] as String?)?.isNotEmpty == true ? j['title'] as String : 'Untitled conversation',
-            updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '') ?? (await e.lastModified()),
-            messageCount: (j['messages'] as List?)?.length ?? 0,
-          ),
+        out[path] = ConversationSummary(
+          id: j['id'] as String,
+          title: (j['title'] as String?)?.isNotEmpty == true ? j['title'] as String : 'Untitled conversation',
+          updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '') ?? modified,
+          messageCount: (j['messages'] as List?)?.length ?? 0,
         );
       } catch (_) {}
     }
-    out.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return out;
   }
 

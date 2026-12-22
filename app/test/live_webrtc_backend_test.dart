@@ -1383,7 +1383,7 @@ void main() {
   group('compaction swap (applySummary)', () {
     String instructionsOf(_Rig r, int call) => (r.server.calls[call].$3['session']! as Map)['instructions'] as String;
 
-    test('waits for the reply to end, prepares a muted call with summary + recent turns, then swaps', () async {
+    test('prepares a muted call with summary + recent turns at once, swaps when the reply ends', () async {
       final r = _Rig(
         turns: [const DelegationModelTurn(text: 'ok', calls: [])],
       );
@@ -1395,7 +1395,9 @@ void main() {
       old.outputWords('Here is', 200);
       final res = r.backend.applySummary('Facts: user is Alice.', recentTurns: 'User: hi\nAssistant: hello');
       await _tick(150);
-      expect(r.server.calls, hasLength(1), reason: 'never while a reply is active');
+      expect(r.server.calls, hasLength(2), reason: 'the new call opens in the background at once');
+      expect(r.backend.callId, 'rtc_test1', reason: 'never swapped while a reply is active');
+      expect(oldRtc.closed, isFalse);
       old.turn('done', 'assistant', 200, 400, 'Here is.');
       old.audio(400, pcm(200));
       final result = await res.timeout(const Duration(seconds: 2));
@@ -1455,8 +1457,9 @@ void main() {
       await r.dispose();
     });
 
-    test('a turn during preparation discards the prepared call and retries', () async {
-      final r = _Rig();
+    test('a turn during preparation is given to the prepared call, which then takes over', () async {
+      var recent = 'User: hi';
+      final r = _Rig(recent: () => recent);
       await r.connect();
       final old = r.ws;
       r.server.autoStart = false;
@@ -1468,13 +1471,17 @@ void main() {
       old.turn('created', 'user', 500, 0, '');
       prepared.push({'type': 'session.started', 'session': <String, Object?>{}});
       await _tick(30);
-      expect(prepared.closed, isTrue, reason: 'it would miss this turn');
+      expect(prepared.closed, isFalse, reason: 'kept until the turn is over');
       expect(r.backend.callId, 'rtc_test1');
       old.turn('done', 'user', 500, 900, 'Hello.');
-      r.server.autoStart = true;
+      recent += '\nUser: Hello.';
       final result = await res.timeout(const Duration(seconds: 2));
       expect(result.method, ContextApplyMethod.reconnected);
-      expect(r.backend.callId, 'rtc_test3');
+      expect(r.backend.callId, 'rtc_test2');
+      expect(r.server.calls, hasLength(2), reason: 'no second preparation');
+      final told = jsonEncode(prepared.ofType('session.context.append'));
+      expect(told, contains('The conversation went on while this call started'));
+      expect(told, contains('User: Hello.'));
       expect(r.of<UserTranscriptDone>().single.text, 'Hello.');
       await r.dispose();
     });
@@ -1508,7 +1515,7 @@ void main() {
       final old = r.ws;
       final compact = r.backend.applySummary('New summary.', recentTurns: 'User: retained file.');
       await _tick(150);
-      expect(r.server.calls, hasLength(1));
+      expect(r.backend.callId, 'rtc_test1');
       expect(r.backend.busy, isTrue);
       expect(r.of<ResponseDone>(), isEmpty, reason: 'Local silence is not a completed outcome.');
       answer(old, 'I cannot read that binary format directly.');
@@ -1606,7 +1613,7 @@ void main() {
       final compact = r.backend.applySummary('Updated mission memory.');
       await _tick(160);
       expect(r.of<BackendError>(), isEmpty, reason: 'The answer timer must not expire during actual delegated work.');
-      expect(r.server.calls, hasLength(1));
+      expect(r.backend.callId, 'rtc_test1');
       await waitFor(() => old.ofType('delegation.context.append').isNotEmpty);
       await _tick(10);
       answer(old, 'The verified search result.');
@@ -1659,7 +1666,7 @@ void main() {
       final old = r.ws;
       final compact = r.backend.applySummary('Updated memory.');
       await _tick(120);
-      expect(r.server.calls, hasLength(1));
+      expect(r.backend.callId, 'rtc_test1');
       answer(old, 'Completed delegated result.');
       expect((await compact.timeout(const Duration(seconds: 2))).method, ContextApplyMethod.reconnected);
     });

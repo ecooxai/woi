@@ -284,6 +284,17 @@ void main() {
       await r.dispose();
     });
 
+    test('a new screen size becomes a system item without a response', () async {
+      final r = _Rig();
+      await r.connect();
+      r.backend.screenResized(800, 600, 'The screen resolution changed from 1000x750 to 800x600 pixels.');
+      final item = r.ws.ofType('conversation.item.create').single['item'] as Map;
+      expect(item['role'], 'system');
+      expect(jsonEncode(item), contains('from 1000x750 to 800x600'));
+      expect(r.ws.ofType('response.create'), isEmpty);
+      await r.dispose();
+    });
+
     test('sendText creates an item and a response', () async {
       final r = _Rig();
       await r.connect();

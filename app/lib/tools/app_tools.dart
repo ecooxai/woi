@@ -126,7 +126,7 @@ ToolDefinition appControlTool(AppActions actions) => ToolDefinition(
         'system), mic_mode (hands_free, push_to_talk, muted), voice, voice_model, backend (gpt_live, '
         'gpt_live_api_key, direct, api_key), delegate_model (a model name or off), compression_model, '
         'compaction_threshold (tokens), audio_route (phone, media), recording_quality (high, standard, small), stop_words, usage_guard (percent), '
-        'live_pointer_control (who clicks and types with GPT-Live: text_model, both, live_only), screen_video_bitrate (kbit/s), screenshot_quality (5-100 percent), image_model, image_quality, chat_pane (percent), workspace (folder). '
+        'live_pointer_control (who clicks and types with GPT-Live: text_model, both, live_only), screen_video_bitrate (kbit/s), screen_video_size (native, half, 1440, 1080, 720 or 540 lines), screen_video_fps (1-30), screenshot_quality (5-100 percent), image_model, image_quality, chat_pane (percent), workspace (folder). '
         'terminal_run: command, and tab (number, title or "new"). terminal_close, terminal_switch: tab. '
         'terminal_rename: tab, title. viewer_open: path. viewer_seek: seconds, relative or with to=true absolute. '
         'apply_edit, reject_edit: the edit preview on screen. undo_edit: "undo that", your last note or file '

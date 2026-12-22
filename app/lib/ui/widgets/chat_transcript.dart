@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/message.dart';
 import '../theme.dart';
 import 'contextual_find.dart';
+import 'scroll_settle.dart';
 
 /// Messages rendered when a conversation opens.
 const kTranscriptInitialWindow = 50;
@@ -100,6 +101,7 @@ class _HistoryEntry extends _Entry {
 class ChatTranscriptState extends State<ChatTranscript> {
   final _scroll = ScrollController();
   final _findScroll = ScrollController();
+  final _settle = ScrollSettle();
   final _findKeys = <String, GlobalKey>{};
   bool _watchingText = false;
   List<({int message, TextRange range})> _findMatches = const [];
@@ -170,6 +172,7 @@ class ChatTranscriptState extends State<ChatTranscript> {
     widget.find?.detach(this);
     _findTimer?.cancel();
     widget.textChanges?.removeListener(_onMessageText);
+    _settle.dispose();
     _findScroll.dispose();
     _scroll.dispose();
     super.dispose();
@@ -278,7 +281,7 @@ class ChatTranscriptState extends State<ChatTranscript> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (index == selected.message) _findSnippet(widget.messages[index].text, selected.range),
-                  widget.tileBuilder(context, widget.messages[index], index),
+                  RepaintBoundary(child: widget.tileBuilder(context, widget.messages[index], index)),
                 ],
               ),
             ),
@@ -326,6 +329,7 @@ class ChatTranscriptState extends State<ChatTranscript> {
   bool _onScroll(ScrollNotification n) {
     if (_searching) return false;
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (n is ScrollUpdateNotification) _settle.scrolled();
     final nearTop = n.metrics.extentAfter <= _topSlack;
     final pushingTop = n is OverscrollNotification && n.overscroll > 0;
     if ((nearTop || pushingTop) && (n is ScrollUpdateNotification || n is OverscrollNotification) && !_loadQueued) {
@@ -366,19 +370,22 @@ class ChatTranscriptState extends State<ChatTranscript> {
     final index = <Key, int>{for (var i = 0; i < entries.length; i++) entries[i].key: i};
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
-      child: ListView.builder(
-        // A new conversation starts at its newest message.
-        key: ValueKey('transcript-${widget.conversationId}'),
-        controller: _scroll,
-        reverse: true,
-        padding: widget.padding,
-        itemCount: entries.length,
-        findChildIndexCallback: (key) => index[key],
-        itemBuilder: (context, i) => switch (entries[i]) {
-          final _MessageEntry e => KeyedSubtree(key: e.key, child: widget.tileBuilder(context, e.message, e.index)),
-          final _DayEntry e => DayChip(key: e.key, label: dayLabel(e.day, widget.clock())),
-          final _HistoryEntry e => _HistoryFooter(key: e.key, onOpenHistory: widget.onOpenHistory),
-        },
+      child: ScrollSettleScope(
+        settle: _settle,
+        child: ListView.builder(
+          // A new conversation starts at its newest message.
+          key: ValueKey('transcript-${widget.conversationId}'),
+          controller: _scroll,
+          reverse: true,
+          padding: widget.padding,
+          itemCount: entries.length,
+          findChildIndexCallback: (key) => index[key],
+          itemBuilder: (context, i) => switch (entries[i]) {
+            final _MessageEntry e => KeyedSubtree(key: e.key, child: widget.tileBuilder(context, e.message, e.index)),
+            final _DayEntry e => DayChip(key: e.key, label: dayLabel(e.day, widget.clock())),
+            final _HistoryEntry e => _HistoryFooter(key: e.key, onOpenHistory: widget.onOpenHistory),
+          },
+        ),
       ),
     );
   }

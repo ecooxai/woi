@@ -65,9 +65,18 @@ class FakeLiveTransport implements LiveRtcTransport {
 
 /// Also offers a video line for the screen.
 class FakeVideoTransport extends FakeLiveTransport implements LiveRtcScreenVideo {
-  FakeVideoTransport({this.captures = true});
+  FakeVideoTransport({this.captures = true, this.screenFrameSize = (width: 960, height: 540)});
   final bool captures;
+  @override
+  ({int width, int height})? screenFrameSize;
   final shares = <bool>[];
+  final resizes = <(int, int)>[];
+  @override
+  Future<void> screenResized(int width, int height) async {
+    resizes.add((width, height));
+    screenFrameSize = (width: width, height: height);
+  }
+
   @override
   bool get offersScreenVideo => true;
   @override

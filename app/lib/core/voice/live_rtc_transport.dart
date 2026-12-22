@@ -62,13 +62,41 @@ abstract interface class LiveRtcScreenVideo {
 
   /// What is really sent (size, frames, bytes), for diagnostics.
   Future<Map<String, Object?>> screenVideoStats();
+
+  /// Size in pixels of the frames the video line sends, when known.
+  ({int width, int height})? get screenFrameSize;
+
+  /// The screen is now [width] x [height]: frames are measured from it, and a
+  /// running capture restarts at the new size.
+  Future<void> screenResized(int width, int height);
 }
 
-/// How the screen is streamed: GPT-Live samples and shrinks the frames itself,
-/// and 720 lines stay as readable as 1080 (measured). The most it may use is
-/// [LiveRtcOptions.screenVideoKbps].
-const kScreenVideoFps = 8;
-const kScreenVideoHeight = 720;
+/// Frame size for a screen of [width] x [height] streamed at [wantHeight]
+/// ([screenVideoScale]); even, as encoders send them.
+/// [scale] is the factor the video line already uses, when it was set.
+({int width, int height})? screenFrameSizeFor(double width, double height, int wantHeight, {double? scale}) {
+  if (width <= 0 || height <= 0) return null;
+  final by = scale ?? screenVideoScale(height, wantHeight);
+  int even(double v) => (v / by).round() ~/ 2 * 2;
+  return (width: even(width), height: even(height));
+}
+
+/// How the screen is streamed: at [LiveRtcOptions.screenVideoHeight] lines at
+/// most (by default its own size, so small text stays sharp), at most
+/// [LiveRtcOptions.screenVideoFps] frames a second, using at most
+/// [LiveRtcOptions.screenVideoKbps]. Saved screen clips use the same size and
+/// frame rate, so the chat shows what the model got.
+
+/// [AppSettings.screenVideoHeight] value for half the screen's size.
+const kScreenVideoHalf = -2;
+
+/// WebRTC's scaleResolutionDownBy for a screen [screenHeight] lines high sent
+/// at [wantHeight] lines at most (0 = its own size, [kScreenVideoHalf] = half
+/// of it). Never scales up.
+double screenVideoScale(double screenHeight, int wantHeight) {
+  if (wantHeight == kScreenVideoHalf) return screenHeight > 0 ? 2.0 : 1.0;
+  return wantHeight > 0 && screenHeight > wantHeight ? screenHeight / wantHeight : 1.0;
+}
 
 /// Device and processing options for a WebRTC transport.
 class LiveRtcOptions {
@@ -81,6 +109,8 @@ class LiveRtcOptions {
     this.autoGainControl = true,
     this.screenVideo = false,
     this.screenVideoKbps = 1000,
+    this.screenVideoHeight = 0,
+    this.screenVideoFps = 10,
     this.micKbps,
   });
 
@@ -102,6 +132,12 @@ class LiveRtcOptions {
 
   /// The most that video may use (kbit/s); a still screen needs far less.
   final int screenVideoKbps;
+
+  /// The most lines that video may have; 0 sends the screen at its own size.
+  final int screenVideoHeight;
+
+  /// The most frames a second that video may have.
+  final int screenVideoFps;
 
   /// The most the microphone's Opus audio may use (kbit/s); null leaves it to
   /// WebRTC (about 32 for speech).

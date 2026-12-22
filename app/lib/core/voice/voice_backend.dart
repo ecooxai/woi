@@ -87,6 +87,10 @@ class SessionConfig {
 abstract interface class ScreenVideoBackend {
   /// Whether the model is getting the screen right now.
   bool get sendsScreenVideo;
+
+  /// Whether the model sees the screen as video, also while the call's video
+  /// starts: a screenshot would only show it the same again.
+  bool get seesScreenVideo;
 }
 
 /// Events emitted by a [VoiceBackend].
@@ -127,8 +131,12 @@ class AssistantTranscriptDone extends BackendEvent {
 
 /// A chunk of assistant speech, PCM16 24 kHz mono.
 class AssistantAudioDelta extends BackendEvent {
-  const AssistantAudioDelta(this.pcm16);
+  const AssistantAudioDelta(this.pcm16, {this.held = false});
   final Uint8List pcm16;
+
+  /// For the message only: the backend plays it itself later (GPT-Live
+  /// holds its voice until the user is quiet).
+  final bool held;
 }
 
 /// [ToolCall.caller] of a step the app took by itself, without a model.
@@ -261,6 +269,14 @@ abstract class VoiceBackend {
   /// Reconnect, or let the next typed input prepare a fresh call.
   bool get voiceInputNeedsReconnect => false;
 
+  /// The reply's voice waits until the user is quiet (nothing heard yet):
+  /// speaking on is not a barge-in, the reply text keeps streaming.
+  bool get replyVoiceWaiting => false;
+
+  /// Full duplex (GPT-Live): talking over a reply only mutes its voice; its
+  /// text keeps streaming and the next reply's text is not held back.
+  bool get keepsReplyTextOnBargeIn => false;
+
   Future<void> connect(SessionConfig config);
 
   /// Continuous microphone audio, PCM16 24 kHz mono.
@@ -328,6 +344,10 @@ abstract class VoiceBackend {
   /// Descriptions of earlier screenshots that left the context (for
   /// backends whose model context is text only and that delegate actions).
   void updateScreenMemory(String text) {}
+
+  /// The screen is now [width] x [height] pixels: [note] tells the model so
+  /// (positions it saw before no longer hold).
+  void screenResized(int width, int height, String note) {}
 
   void sendToolResult(String callId, String jsonOutput);
 

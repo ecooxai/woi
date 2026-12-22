@@ -30,6 +30,12 @@ class _Lab implements ModelClickLab {
   }
 
   @override
+  Future<Uri> serve() async => Uri.parse('http://127.0.0.1:${ModelClickLab.defaultPort}/');
+
+  @override
+  int get port => ModelClickLab.defaultPort;
+
+  @override
   Future<void> close() async {}
 }
 

@@ -223,14 +223,21 @@ class _ClipboardPanelState extends State<ClipboardPanel> {
                       ),
                     ),
                   )
+                : query.isEmpty
+                // Only the visible items (and their thumbnails) are mounted.
+                ? ListView.builder(
+                    key: const PageStorageKey('clipboard-history-scroll'),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    itemCount: _matches.length,
+                    itemBuilder: (context, i) => _item(_matches[i], selected: false),
+                  )
+                // While finding, all matches are mounted so that each one can
+                // be scrolled to exactly.
                 : SingleChildScrollView(
                     key: const PageStorageKey('clipboard-history-scroll'),
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                     child: Column(
-                      children: [
-                        for (var i = 0; i < _matches.length; i++)
-                          _item(_matches[i], selected: query.isNotEmpty && selected == i),
-                      ],
+                      children: [for (var i = 0; i < _matches.length; i++) _item(_matches[i], selected: selected == i)],
                     ),
                   ),
           ),

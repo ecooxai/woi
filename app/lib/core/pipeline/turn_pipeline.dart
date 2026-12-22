@@ -212,6 +212,8 @@ class TurnPipeline extends ChangeNotifier {
     this.stopWordSpotter,
     ScreenClipRecorder? screenClips,
     int Function()? screenVideoKbps,
+    int Function()? screenVideoHeight,
+    int Function()? screenVideoFps,
     @visibleForTesting EchoGuard? echoGuard,
   }) : _conv = conversation,
        _guard = echoGuard ?? EchoGuard() {
@@ -221,6 +223,8 @@ class TurnPipeline extends ChangeNotifier {
         recorder: screenClips,
         store: store,
         kbps: screenVideoKbps ?? () => kDefaultScreenVideoKbps,
+        height: screenVideoHeight ?? () => kDefaultScreenVideoHeight,
+        fps: screenVideoFps ?? () => kDefaultScreenVideoFps,
         sending: () => switch (_backend) {
           final ScreenVideoBackend b => b.sendsScreenVideo,
           _ => false,
@@ -401,7 +405,7 @@ class TurnPipeline extends ChangeNotifier {
     if (at != null) deferredDecisionMs.add(DateTime.now().difference(at).inMilliseconds);
     debugPrint('deferred turn: interrupting ($why)');
     _turnDecision[m.id] = 'kept (deferred: $why)';
-    final interrupted = _bargeIn();
+    final interrupted = _bargeIn(voice: true);
     _backend?.acceptTurn();
     if (interrupted || _echoSuspects.containsKey(m.id) || (_holding && _holdMsg == null)) _beginHold(m);
     _changed();
@@ -1565,7 +1569,7 @@ class TurnPipeline extends ChangeNotifier {
     debugPrint('barge-in: $why t=${DateTime.now().millisecondsSinceEpoch}');
     if (_userSpeaking) {
       // The server already has the turn: just make sure Woi is silent.
-      _bargeIn();
+      _bargeIn(voice: true);
       _changed();
       return;
     }
@@ -1671,7 +1675,7 @@ class TurnPipeline extends ChangeNotifier {
       'barge-in: local cut ($why, no server speech start): '
       'stopped, waiting for the user t=${DateTime.now().millisecondsSinceEpoch}',
     );
-    _bargeIn();
+    _bargeIn(voice: true);
     _cutTail = null;
     _awaitingResponse = false;
     _qaReplayHeld('local cut');
@@ -2326,7 +2330,7 @@ class TurnPipeline extends ChangeNotifier {
     _managed?.setInputEnabled(_forwarding);
     if (_managed != null && _status == SessionStatus.connected) unawaited(_openMic());
     // Holding the talk button is an explicit interruption.
-    _bargeIn();
+    _bargeIn(voice: true);
     if (!(_backend?.hasServerVad ?? true)) _onSpeechStarted();
     _changed();
   }
@@ -2353,9 +2357,13 @@ class TurnPipeline extends ChangeNotifier {
   // ------------------------------------------------------------ user turns
 
   /// Stops the assistant now; returns whether anything was interrupted.
-  bool _bargeIn() {
+  /// [voice]: the user talked over it (not a button or typed message); a
+  /// full-duplex backend then only loses the reply's voice, not its text.
+  bool _bargeIn({bool voice = false}) {
     final speaking = _playing || _assistantMsg != null || _paused != null;
     if (!speaking) return false;
+    // Nothing of it was heard: it is spoken once the user is quiet.
+    if (voice && !_playing && _paused == null && (_backend?.replyVoiceWaiting ?? false)) return false;
     bargeIns++;
     final tail = _unheard().takeBytes();
     _cutTail = tail.isEmpty ? null : tail;
@@ -2371,10 +2379,18 @@ class TurnPipeline extends ChangeNotifier {
     // Also when the response already finished but its audio is still
     // playing: the backend truncates / mutes what was not heard.
     _backend?.cancelResponse();
+    if (voice && _assistantMsg != null && (_backend?.keepsReplyTextOnBargeIn ?? false)) {
+      // Only its voice stops: the text streams on into the same message.
+      _mutedMsg = _assistantMsg;
+      return true;
+    }
     if (_assistantMsg != null) _discardUntilDone = true;
     _finishAssistant(interrupted: true);
     return true;
   }
+
+  // The reply whose voice the user talked over while its text streams on.
+  Message? _mutedMsg;
 
   void _feedOnset(Uint8List chunk) {
     // The floor is the old detector's mic RMS; the guard's is the excess over
@@ -2541,6 +2557,13 @@ class TurnPipeline extends ChangeNotifier {
     });
     _backend?.dropEchoTurn(itemId: itemId, callIds: calls);
     _endHold();
+    final a = _assistantMsg;
+    if (a != null && _conv.messages.indexOf(a) > _conv.messages.indexOf(m)) {
+      // Its reply's text already showed (full duplex): it answered an echo.
+      _conv.messages.remove(a);
+      _assistantMsg = null;
+      _assistantPcm.takeBytes();
+    }
     _conv.messages.remove(m);
     _userByItem.removeWhere((_, v) => identical(v, m));
     _awaitingTranscript.remove(m);
@@ -2655,7 +2678,7 @@ class TurnPipeline extends ChangeNotifier {
     // transcript to tell echo from the user; Woi talks on meanwhile.
     final local = _paused != null || (onset != null && now.difference(onset) < const Duration(milliseconds: 1500));
     final defer = deferred && echoLikely && !local;
-    final interrupted = defer ? false : _bargeIn();
+    final interrupted = defer ? false : _bargeIn(voice: true);
     if (deferred && !defer) _backend?.acceptTurn();
     _dropUntil = null;
     _userSpeaking = true;
@@ -2718,7 +2741,9 @@ class TurnPipeline extends ChangeNotifier {
       _deferMsg = msg;
       _deferTimer?.cancel();
       _deferTimer = Timer(deferWindow, _deferTimeout);
-    } else if (interrupted || _echoSuspects.containsKey(msg.id) || (_holding && _holdMsg == null)) {
+    } else if ((interrupted && !(_backend?.keepsReplyTextOnBargeIn ?? false)) ||
+        _echoSuspects.containsKey(msg.id) ||
+        (_holding && _holdMsg == null)) {
       _beginHold(msg);
     }
     final opts = options();
@@ -2839,6 +2864,11 @@ class TurnPipeline extends ChangeNotifier {
     _changed();
   }
 
+  bool get _screenStreams => switch (_backend) {
+    final ScreenVideoBackend b => b.seesScreenVideo,
+    _ => false,
+  };
+
   Future<void> _captureFor(Message msg, {Future<Screenshot?>? shot}) async {
     _screenshotStarted.add(msg.id);
     final opts = options();
@@ -2846,6 +2876,11 @@ class TurnPipeline extends ChangeNotifier {
     final replace = cam != null && opts.cameraReplacesScreenshot;
     if (cam != null) attachContextImage(cam, to: replace ? msg : null);
     if (replace || !opts.autoScreenshot) return;
+    if (_screenStreams) {
+      // The model sees the screen as video: no screenshot is sent or shown.
+      debugPrint('screenshot: skipped, the screen streams as video');
+      return;
+    }
     if (_activationShotFresh) {
       // The assist screenshot of this activation shows the same screen.
       debugPrint(
@@ -3482,7 +3517,8 @@ class TurnPipeline extends ChangeNotifier {
         if (e is ResponseDone) _finishAssistant(interrupted: true);
         return;
       }
-      if (_holding) {
+      final textSide = e is AssistantTranscriptDelta || e is AssistantTranscriptDone;
+      if (_holding && !(textSide && (_backend?.keepsReplyTextOnBargeIn ?? false))) {
         _held.add(e);
         if (e is! ResponseDone) _checkHold(replyStarted: true);
         return;
@@ -3547,11 +3583,11 @@ class TurnPipeline extends ChangeNotifier {
         if (_discardUntilDone) return;
         if (text.isNotEmpty) _assistant().text = text;
         _changed();
-      case AssistantAudioDelta(:final pcm16):
-        if (_discardUntilDone || (_userSpeaking && !_deferPending)) return;
+      case AssistantAudioDelta(:final pcm16, :final held):
+        if (_discardUntilDone || (!held && _userSpeaking && !_deferPending)) return;
         _assistant();
         _awaitingResponse = false;
-        _play(pcm16);
+        if (!held) _play(pcm16);
         _assistantPcm.add(pcm16);
       case ToolCall(:final callId, :final name, :final argsJson, :final caller, :final request):
         if (_holding && _echoSuspects.containsKey(_holdMsg?.id)) {
@@ -3607,7 +3643,8 @@ class TurnPipeline extends ChangeNotifier {
           _discardUntilDone = false;
           return;
         }
-        _finishAssistant();
+        _finishAssistant(interrupted: _assistantMsg != null && identical(_assistantMsg, _mutedMsg));
+        _mutedMsg = null;
         if (_toolsRunning == 0) _awaitingResponse = false;
         _changed();
     }

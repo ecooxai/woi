@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import '../key_chords.dart';
-import 'exec_util.dart';
+import 'x11_client.dart';
 
 /// A top-level X11 client window.
 class X11Window {
@@ -14,7 +14,7 @@ class X11Window {
     this.special = false,
   });
 
-  /// Window id as xdotool accepts it (decimal).
+  /// X window id, in decimal.
   final String id;
   final String title;
 
@@ -94,79 +94,75 @@ class KeyTargetResolver {
   }
 }
 
-/// [X11Windows] over xdotool and xprop.
-class XpropWindows implements X11Windows {
-  XpropWindows({Map<String, String>? environment}) : env = environment ?? x11Env();
-  final Map<String, String> env;
-
-  Future<ProcessResult?> _run(String tool, List<String> args) async {
-    final exe = which(tool);
-    if (exe == null) throw MissingTool([tool]);
-    final r = await Process.run(exe, args, environment: env);
-    return r.exitCode == 0 ? r : null;
-  }
+/// [X11Windows] read straight from the X server (EWMH properties).
+class XcbWindows implements X11Windows {
+  XcbWindows([XDisplay Function()? display]) : _display = display ?? XcbDisplay.shared;
+  final XDisplay Function() _display;
 
   @override
   Future<String?> activeId() async {
-    final r = await _run('xdotool', ['getactivewindow']);
-    final id = '${r?.stdout ?? ''}'.trim();
-    return int.tryParse(id) == null ? null : id;
+    final id = activeX11Window(_display());
+    return id == null ? null : '$id';
   }
 
   @override
-  Future<List<String>> stackingTopFirst() async {
-    final r = await _run('xprop', ['-root', '_NET_CLIENT_LIST_STACKING']);
-    return parseStacking('${r?.stdout ?? ''}');
-  }
-
-  /// `_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x1, 0x2` -> decimal
-  /// ids, topmost (last in the list) first.
-  static List<String> parseStacking(String out) => [
-    for (final m in RegExp(r'0x[0-9a-fA-F]+').allMatches(out)) '${int.parse(m[0]!.substring(2), radix: 16)}',
-  ].reversed.toList();
+  Future<List<String>> stackingTopFirst() async => [for (final id in x11StackingTopFirst(_display())) '$id'];
 
   @override
   Future<X11Window?> info(String id) async {
-    final r = await _run('xprop', [
-      '-id',
-      id,
-      'WM_CLASS',
-      '_NET_WM_PID',
-      '_NET_WM_NAME',
-      'WM_NAME',
-      '_NET_WM_WINDOW_TYPE',
-      '_NET_WM_STATE',
-      'WM_STATE',
-    ]);
-    if (r == null) return null;
-    return parseXprop(id, '${r.stdout}');
-  }
-
-  static X11Window parseXprop(String id, String out) {
-    String? line(String prop) {
-      for (final l in out.split('\n')) {
-        if (l.startsWith('$prop(') || l.startsWith('$prop:')) return l;
-      }
-      return null;
+    final window = int.tryParse(id);
+    if (window == null) return null;
+    final x = _display();
+    try {
+      final types = x.property(window, '_NET_WM_WINDOW_TYPE')?.words ?? const <int>[];
+      final states = x.property(window, '_NET_WM_STATE')?.words ?? const <int>[];
+      final wmState = x.property(window, 'WM_STATE')?.words ?? const <int>[];
+      final pid = x.property(window, '_NET_WM_PID')?.words ?? const <int>[];
+      return describeWindow(
+        id,
+        wmClass: propertyText(x.property(window, 'WM_CLASS'), utf8: false),
+        netWmName: propertyText(x.property(window, '_NET_WM_NAME')),
+        wmName: propertyText(x.property(window, 'WM_NAME'), utf8: false),
+        pid: pid.firstOrNull,
+        types: {
+          for (final t in _specialTypes)
+            if (types.contains(x.atom(t))) t,
+        },
+        hidden: states.contains(x.atom('_NET_WM_STATE_HIDDEN')),
+        wmState: wmState.firstOrNull,
+      );
+    } on XRequestFailed {
+      return null; // gone meanwhile
     }
-
-    List<String> quoted(String? l) => l == null ? const [] : [for (final m in RegExp(r'"((?:[^"\\]|\\.)*)"').allMatches(l)) m[1]!];
-    final title = quoted(line('_NET_WM_NAME')).firstOrNull ?? quoted(line('WM_NAME')).firstOrNull ?? '';
-    final cls = quoted(line('WM_CLASS')).join(' ');
-    final pidLine = line('_NET_WM_PID');
-    final pid = pidLine == null ? null : int.tryParse(RegExp(r'=\s*(\d+)').firstMatch(pidLine)?[1] ?? '');
-    final type = line('_NET_WM_WINDOW_TYPE') ?? '';
-    final state = line('_NET_WM_STATE') ?? '';
-    final wmState = out.split('\n').where((l) => l.contains('window state:')).firstOrNull ?? '';
-    return X11Window(
-      id: id,
-      title: title,
-      wmClass: cls,
-      pid: pid,
-      hidden: state.contains('_NET_WM_STATE_HIDDEN') || wmState.contains('Iconic') || wmState.contains('Withdrawn'),
-      special: RegExp(r'_NET_WM_WINDOW_TYPE_(DOCK|DESKTOP|SPLASH|NOTIFICATION|TOOLTIP)').hasMatch(type),
-    );
   }
+
+  static const _specialTypes = [
+    '_NET_WM_WINDOW_TYPE_DOCK',
+    '_NET_WM_WINDOW_TYPE_DESKTOP',
+    '_NET_WM_WINDOW_TYPE_SPLASH',
+    '_NET_WM_WINDOW_TYPE_NOTIFICATION',
+    '_NET_WM_WINDOW_TYPE_TOOLTIP',
+  ];
+
+  /// [wmClass] is the raw WM_CLASS ("xterm\0XTerm\0"); [types] the special
+  /// window types it has; [wmState] WM_STATE's state (0 withdrawn, 3 iconic).
+  static X11Window describeWindow(
+    String id, {
+    String wmClass = '',
+    String netWmName = '',
+    String wmName = '',
+    int? pid,
+    Set<String> types = const {},
+    bool hidden = false,
+    int? wmState,
+  }) => X11Window(
+    id: id,
+    title: netWmName.isNotEmpty ? netWmName : wmName,
+    wmClass: wmClass.split('\x00').where((s) => s.isNotEmpty).join(' '),
+    pid: pid,
+    hidden: hidden || wmState == 0 || wmState == 3,
+    special: types.isNotEmpty,
+  );
 }
 
 const _keysyms = {
@@ -202,21 +198,33 @@ const _keysyms = {
   'super': 'Super_L',
 };
 
-/// xdotool keysym chord for [c] ("ctrl+shift+t", "Return").
-String xdotoolChord(KeyChord c) {
-  final key = _keysyms[c.key] ?? (RegExp(r'^f\d+$').hasMatch(c.key) ? c.key.toUpperCase() : c.key);
+/// Keysym names of [c] joined by "+" ("ctrl+shift+t", "Return").
+String keysymChord(KeyChord c) => [
+  if (c.modifiers.contains(KeyModifier.ctrl)) 'ctrl',
+  if (c.modifiers.contains(KeyModifier.shift)) 'shift',
+  if (c.modifiers.contains(KeyModifier.alt)) 'alt',
+  if (c.modifiers.contains(KeyModifier.superKey)) 'super',
+  keysymName(c.key),
+].join('+');
+
+/// X keysym name for a canonical [KeyChord.key].
+String keysymName(String key) => _keysyms[key] ?? (RegExp(r'^f\d+$').hasMatch(key) ? key.toUpperCase() : key);
+
+/// Keysyms [c] presses, modifiers first.
+List<int> chordKeysyms(KeyChord c) {
+  int sym(String name) => keysymNamed(name) ?? (throw FormatException('no X keysym for "$name"'));
   return [
-    if (c.modifiers.contains(KeyModifier.ctrl)) 'ctrl',
-    if (c.modifiers.contains(KeyModifier.shift)) 'shift',
-    if (c.modifiers.contains(KeyModifier.alt)) 'alt',
-    if (c.modifiers.contains(KeyModifier.superKey)) 'super',
-    key,
-  ].join('+');
+    if (c.modifiers.contains(KeyModifier.ctrl)) sym('Control_L'),
+    if (c.modifiers.contains(KeyModifier.shift)) sym('Shift_L'),
+    if (c.modifiers.contains(KeyModifier.alt)) sym('Alt_L'),
+    if (c.modifiers.contains(KeyModifier.superKey)) sym('Super_L'),
+    sym(keysymName(c.key)),
+  ];
 }
 
-/// Modifier keys released before and after the chords. Plain key-ups, not
-/// `--clearmodifiers` (which re-presses held modifiers afterwards and can
-/// leave one stuck; see LinuxInputControl.typeArgs).
+/// Modifier keys released before and after keys and text, so that a
+/// modifier still down does not change them. Plain key-ups: re-pressing the
+/// held ones afterwards (as `xdotool --clearmodifiers` did) left keys stuck.
 const kModifierReleases = [
   'Shift_L',
   'Shift_R',
@@ -227,22 +235,6 @@ const kModifierReleases = [
   'Super_L',
   'Super_R',
   'ISO_Level3_Shift',
-];
-
-/// One xdotool invocation for `send_keys`: optionally focus [activate]
-/// (and wait for it), release modifiers, press the chords, release
-/// modifiers again, optionally focus [restore] afterwards.
-List<String> sendKeysArgs(List<KeyChord> chords, {String? activate, String? restore}) => [
-  if (activate != null) ...['windowactivate', '--sync', activate, 'sleep', '0.08'],
-  'keyup',
-  ...kModifierReleases,
-  'key',
-  '--delay',
-  '40',
-  ...chords.map(xdotoolChord),
-  'keyup',
-  ...kModifierReleases,
-  if (restore != null) ...['sleep', '0.05', 'windowactivate', restore],
 ];
 
 /// Whether focus should go back to Woi after the keys: not when the keys

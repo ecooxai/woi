@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderOpacity;
 
 import '../../core/context/image_tiers.dart';
 import '../../core/models/message.dart';
@@ -27,6 +28,7 @@ import 'image_viewer.dart';
 import 'low_fps.dart';
 import 'request_timings.dart';
 import 'screen_video_thumb.dart';
+import 'scroll_settle.dart';
 import 'throttled_builder.dart';
 
 class MessageTile extends StatelessWidget {
@@ -81,13 +83,66 @@ class MessageTile extends StatelessWidget {
       animate:
           DateTime.now().difference(m.createdAt) < const Duration(seconds: 3),
       fromRight: m.kind == MessageKind.user,
-      child: AnimatedOpacity(
-        duration: WoiMotion.slow,
-        opacity: m.compacted ? 0.45 : 1,
-        child: child,
-      ),
+      child: _CompactedFade(compacted: m.compacted, child: child),
     );
   }
+}
+
+/// Fades a message when it is folded into a summary. Unlike AnimatedOpacity
+/// it has no animation controller and no compositing layer until then.
+class _CompactedFade extends StatefulWidget {
+  const _CompactedFade({required this.compacted, required this.child});
+  final bool compacted;
+  final Widget child;
+
+  @override
+  State<_CompactedFade> createState() => _CompactedFadeState();
+}
+
+class _CompactedFadeState extends State<_CompactedFade>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _fade;
+
+  @override
+  void didUpdateWidget(_CompactedFade old) {
+    super.didUpdateWidget(old);
+    if (old.compacted == widget.compacted) return;
+    final fade = _fade ??= AnimationController(
+      vsync: this,
+      duration: WoiMotion.slow,
+      value: old.compacted ? 1 : 0,
+    )..addListener(() => setState(() {}));
+    unawaited(widget.compacted ? fade.forward() : fade.reverse());
+  }
+
+  @override
+  void dispose() {
+    _fade?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _LayerFreeOpacity(
+    opacity: 1 - 0.55 * (_fade?.value ?? (widget.compacted ? 1 : 0)),
+    child: widget.child,
+  );
+}
+
+/// [Opacity] keeps a compositing layer even at 1; this one has none then.
+class _LayerFreeOpacity extends Opacity {
+  const _LayerFreeOpacity({required super.opacity, required super.child});
+
+  @override
+  RenderOpacity createRenderObject(BuildContext context) =>
+      _RenderLayerFreeOpacity(opacity: opacity);
+}
+
+class _RenderLayerFreeOpacity extends RenderOpacity {
+  _RenderLayerFreeOpacity({super.opacity});
+
+  @override
+  bool get alwaysNeedsCompositing =>
+      super.alwaysNeedsCompositing && opacity < 1;
 }
 
 /// Codex's internal citation handles are not browser links. Search messages keep
@@ -129,9 +184,9 @@ Object messageRenderSignature(Message m) {
 }
 
 /// A [MessageTile] that follows [listenable] (the pipeline) itself and
-/// rebuilds only when its own message changed ([messageRenderSignature]), in
-/// its own repaint boundary: while a reply streams, the other bubbles are
-/// neither rebuilt nor repainted.
+/// rebuilds only when its own message changed ([messageRenderSignature]).
+/// [ChatTranscript] gives every tile its own repaint boundary: while a reply
+/// streams, the other bubbles are neither rebuilt nor repainted.
 class LiveMessageTile extends StatelessWidget {
   const LiveMessageTile({
     super.key,
@@ -156,15 +211,13 @@ class LiveMessageTile extends StatelessWidget {
   Widget build(BuildContext context) => SelectorBuilder<Object>(
     listenable: listenable,
     selector: () => messageRenderSignature(message),
-    builder: (context, _) => RepaintBoundary(
-      child: MessageTile(
-        message: message,
-        audio: audio,
-        viewer: viewer,
-        maxBubbleWidth: maxBubbleWidth,
-        urlOpener: urlOpener,
-        screenshot: screenshot,
-      ),
+    builder: (context, _) => MessageTile(
+      message: message,
+      audio: audio,
+      viewer: viewer,
+      maxBubbleWidth: maxBubbleWidth,
+      urlOpener: urlOpener,
+      screenshot: screenshot,
     ),
   );
 }
@@ -296,7 +349,9 @@ class _Bubble extends StatelessWidget {
   Widget _build(BuildContext context, bool open, VoidCallback toggle) {
     final m = message;
     final accent = isUser ? _userBubbleAccent : _assistantBubbleAccent;
-    final requests = RequestTiming.listFromJson(m.meta['requests']);
+    final requests = open
+        ? RequestTiming.listFromJson(m.meta['requests'])
+        : const <RequestTiming>[];
     final imageJob = m.meta['type'] == 'image_generation';
     final imageStatus = imageJob ? m.meta['status'] as String? : null;
     final generatingImage = imageStatus == 'pending';
@@ -505,7 +560,7 @@ class _Bubble extends StatelessWidget {
 
 /// Copy and "more" (download audio, ...) controls next to a message's
 /// play button.
-class _MessageActions extends StatelessWidget {
+class _MessageActions extends StatefulWidget {
   const _MessageActions({
     required this.message,
     required this.color,
@@ -515,6 +570,26 @@ class _MessageActions extends StatelessWidget {
   final Message message;
   final Color color;
   final bool isUser;
+
+  @override
+  State<_MessageActions> createState() => _MessageActionsState();
+}
+
+class _MessageActionsState extends State<_MessageActions>
+    with DeferredChrome {
+  final _menu = GlobalKey<PopupMenuButtonState<String>>();
+
+  Message get message => widget.message;
+  Color get color => widget.color;
+  bool get isUser => widget.isUser;
+
+  /// A tap on the look-alike: the menu needs the real button.
+  void _openMenu() {
+    showChrome();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _menu.currentState?.showButtonMenu(),
+    );
+  }
 
   String get _copyText => isSpeechPlaceholder(message.text)
       ? ''
@@ -559,6 +634,28 @@ class _MessageActions extends StatelessWidget {
     final hasAudio = message.audio != null;
     if (text.isEmpty && !hasAudio) return const SizedBox.shrink();
     final iconColor = color.withValues(alpha: 0.85);
+    if (!chromeReady) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (text.isNotEmpty)
+            RestingIconButton(
+              icon: Icons.content_copy_rounded,
+              iconSize: 16,
+              color: iconColor,
+              tooltip: 'Copy text',
+              onTap: () => _copy(context),
+            ),
+          RestingIconButton(
+            icon: Icons.more_horiz_rounded,
+            iconSize: 18,
+            color: iconColor,
+            tooltip: 'More',
+            onTap: _openMenu,
+          ),
+        ],
+      );
+    }
     const box = BoxConstraints.tightFor(width: 30, height: 30);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -574,6 +671,7 @@ class _MessageActions extends StatelessWidget {
             onPressed: () => _copy(context),
           ),
         PopupMenuButton<String>(
+          key: _menu,
           tooltip: 'More',
           constraints: const BoxConstraints(minWidth: 180),
           padding: EdgeInsets.zero,
@@ -1237,6 +1335,8 @@ const _toolIcons = <String, IconData>{
   'drag_pointer': Icons.open_with,
   'scroll_screen': Icons.swap_vert,
   'type_text': Icons.keyboard,
+  'pointer': Icons.ads_click,
+  'keyboard': Icons.keyboard,
   'key_combo': Icons.keyboard_command_key,
   'send_keys': Icons.keyboard_command_key,
   'run_bash': Icons.terminal,
@@ -1260,6 +1360,8 @@ String toolTitle(String name) => switch (name) {
   'drag_pointer' => 'Drag',
   'scroll_screen' => 'Scroll',
   'type_text' => 'Type text',
+  'pointer' => 'Pointer',
+  'keyboard' => 'Keyboard',
   'key_combo' => 'Key combo',
   'send_keys' => 'Send keys',
   'run_bash' => 'Shell command',
@@ -1284,6 +1386,23 @@ Map<String, Object?> _decode(String? s) {
   } catch (_) {
     return {'raw': s};
   }
+}
+
+/// "double click (1, 2), (3, 4)", "drag (1, 2) → (3, 4)", "scroll (5, 5) -300".
+String _pointerSummary(Map<String, Object?> a) {
+  final action = '${a['action'] ?? 'click'}';
+  if (action == 'drag') return 'drag ${_dragSummary(a)}';
+  final points = [
+    for (final p in a['points'] is List ? a['points'] as List : const [])
+      if (p is Map) '(${p['x']}, ${p['y']})',
+  ];
+  final button = a['button'] ?? 'left';
+  return [
+    if (button != 'left') '$button',
+    action.replaceAll('_', ' '),
+    points.join(', '),
+    if (a['distance'] != null) '${a['distance']}',
+  ].join(' ');
 }
 
 String _dragSummary(Map<String, Object?> a) {
@@ -1336,6 +1455,15 @@ String toolArgSummary(String name, String argsJson) {
       '(${a['x']}, ${a['y']})${a['double'] == true ? ' ×2' : ''}${a['button'] != null && a['button'] != 'left' ? ' ${a['button']}' : ''}',
     'move_pointer' when a['x'] != null => '(${a['x']}, ${a['y']})',
     'drag_pointer' => _dragSummary(a),
+    'pointer' => _pointerSummary(a),
+    'keyboard' => [
+      if (a['action'] != null && a['action'] != 'click') a['action'],
+      [
+        ...?(a['modifiers'] as List?),
+        if (a['keys'] != null) a['keys'],
+      ].join('+'),
+      if (a['text'] != null) '"${a['text']}"',
+    ].where((s) => '$s'.isNotEmpty).join(' '),
     'scroll_screen' => _scrollSummary(a),
     'delegate_task' => a['task'],
     'read_note' => '',
@@ -1425,6 +1553,29 @@ class ToolCallCard extends StatefulWidget {
 class _ToolCallCardState extends State<ToolCallCard> {
   late bool _open = widget.initiallyExpanded;
 
+  // Decoding a long result is slow and the card rebuilds for other reasons;
+  // both strings can be replaced while the tool runs.
+  String? _name, _argsJson, _resultJson, _summary;
+  Map<String, Object?>? _args, _result;
+
+  void _decodeCall(ToolCallInfo t) {
+    if (_args == null || _name != t.name || _argsJson != t.argsJson) {
+      _name = t.name;
+      _argsJson = t.argsJson;
+      _args = _decode(t.argsJson);
+      _summary = toolArgSummary(t.name, t.argsJson);
+    }
+    // A closed card shows nothing of the result, except the pointer's model.
+    if (!_open && t.name != 'control_pointer') {
+      _result = null;
+      return;
+    }
+    if (_result == null || _resultJson != t.resultJson) {
+      _resultJson = t.resultJson;
+      _result = _decode(t.resultJson);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.message.tool!;
@@ -1440,12 +1591,13 @@ class _ToolCallCardState extends State<ToolCallCard> {
       ToolStatus.error => (WoiColors.red, 'failed', Icons.error_outline),
       ToolStatus.denied => (WoiColors.amber, 'rejected', Icons.block),
     };
-    final summary = toolArgSummary(t.name, t.argsJson);
+    _decodeCall(t);
+    final summary = _summary!;
     final elapsed = t.finishedAt?.difference(t.startedAt);
     final busy =
         t.status == ToolStatus.running || t.status == ToolStatus.pending;
-    final args = _decode(t.argsJson);
-    final result = _decode(t.resultJson);
+    final args = _args!;
+    final result = _result ?? const <String, Object?>{};
     final click = _executedClickPoint(t, args, result);
     // The pointer agent picks the point itself and names its own model.
     final pointer = t.name == 'control_pointer' ? result['model'] : null;

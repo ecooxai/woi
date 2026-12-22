@@ -70,10 +70,14 @@ typedef ToolDispatchInterceptor = Future<ToolOutcome> Function(
 );
 
 class ToolDefinition {
-  const ToolDefinition({required this.spec, required this.handler, this.isEnabled});
+  const ToolDefinition({required this.spec, required this.handler, this.isEnabled, this.offered = true});
   final ToolSpec spec;
   final ToolHandler handler;
   final bool Function()? isEnabled;
+
+  /// In the tool list models get; false: only the app calls it (the commands
+  /// GPT-Live writes into its reply).
+  final bool offered;
   bool get enabled => isEnabled?.call() ?? true;
   String get name => spec.name;
 }
@@ -112,7 +116,7 @@ class ToolRegistry {
   Iterable<String> get names => _tools.values.where((t) => t.enabled).map((t) => t.name);
   List<ToolSpec> get specs => [
     for (final t in _tools.values)
-      if (t.enabled) t.spec,
+      if (t.enabled && t.offered) t.spec,
   ];
 
   Future<ToolOutcome> dispatch(

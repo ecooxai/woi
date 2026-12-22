@@ -200,7 +200,7 @@ class NoteEditor extends StatefulWidget {
   State<NoteEditor> createState() => NoteEditorState();
 }
 
-class NoteEditorState extends State<NoteEditor> with SingleTickerProviderStateMixin {
+class NoteEditorState extends State<NoteEditor> {
   static NoteViewMode _lastMode = NoteViewMode.edit;
 
   late final _ctrl = _FindMarkdownController(text: widget.notes.text)
@@ -233,8 +233,6 @@ class NoteEditorState extends State<NoteEditor> with SingleTickerProviderStateMi
   /// "Copied …" confirmation, cleared by [_copyTimer].
   String? _copyLabel;
   Timer? _copyTimer;
-  late final AnimationController _glow = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
-    ..addListener(_onGlow);
   bool _syncing = false;
   int _aiSeq = -1;
 
@@ -290,7 +288,6 @@ class NoteEditorState extends State<NoteEditor> with SingleTickerProviderStateMi
     _previewFocus.dispose();
     _editScroll.dispose();
     _previewScroll.dispose();
-    _glow.dispose();
     super.dispose();
   }
 
@@ -446,13 +443,7 @@ class NoteEditorState extends State<NoteEditor> with SingleTickerProviderStateMi
     _ctrl.aiRange = TextRange(start: ai.start, end: ai.end);
     if (ai.seq != _aiSeq) {
       _aiSeq = ai.seq;
-      _glow.forward(from: 0);
     }
-  }
-
-  void _onGlow() {
-    // Bright flash that settles to a steady tint.
-    _ctrl.setGlow(1.8 - 0.8 * Curves.easeOut.transform(_glow.value));
   }
 
   // --------------------------------------------------------------- editing
@@ -862,6 +853,18 @@ class NoteEditorState extends State<NoteEditor> with SingleTickerProviderStateMi
     },
   );
 
+  // The image links of the last text: a caret move does not scan it again.
+  String? _imageText;
+  List<String> _imageTargets = const [];
+
+  List<String> _imageTargetsOf(String text) {
+    if (_imageText != text) {
+      _imageTargets = noteImageTargets(text);
+      _imageText = text;
+    }
+    return _imageTargets;
+  }
+
   /// Below [kNoteFooterMinHeight] the footer goes, below
   /// [kNoteToolbarMinHeight] the toolbar too, so the text keeps the room
   /// (a short freeform window with the keyboard up).
@@ -878,7 +881,7 @@ class NoteEditorState extends State<NoteEditor> with SingleTickerProviderStateMi
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _ctrl,
                   builder: (context, value, _) {
-                    final allTargets = noteImageTargets(value.text);
+                    final allTargets = _imageTargetsOf(value.text);
                     if (allTargets.isEmpty) return const SizedBox.shrink();
                     final at = value.selection.isValid ? value.selection.extentOffset.clamp(0, value.text.length) : 0;
                     final lineStart = at == 0 ? 0 : value.text.lastIndexOf('\n', at - 1) + 1;
@@ -1517,8 +1520,20 @@ class _FindMarkdownController extends MarkdownEditingController {
     final source = super.buildTextSpan(context: context, style: style, withComposing: withComposing);
     final range = _findRange;
     if (range == null || range.end > text.length) return source;
+    // The same source span and range give the same span object back, so a
+    // caret move while finding does not lay the note out again.
+    final color = WoiColors.cyan.withValues(alpha: 0.3);
+    final cached = _highlighted;
+    if (cached != null && identical(source, _highlightSource) && _highlightKey == (range, color)) return cached;
     var offset = 0;
     InlineSpan highlight(InlineSpan span) {
+      if (span is TextSpan && span.children == null) {
+        final end = offset + (span.text?.length ?? 0);
+        if (end <= range.start || offset >= range.end) {
+          offset = end;
+          return span;
+        }
+      }
       if (span is! TextSpan) {
         offset += span.toPlainText().length;
         return span;
@@ -1537,7 +1552,7 @@ class _FindMarkdownController extends MarkdownEditingController {
           children.add(
             TextSpan(
               text: content.substring(from, to),
-              style: TextStyle(backgroundColor: WoiColors.cyan.withValues(alpha: 0.3)),
+              style: TextStyle(backgroundColor: color),
             ),
           );
           if (to < content.length) children.add(TextSpan(text: content.substring(to)));
@@ -1549,6 +1564,12 @@ class _FindMarkdownController extends MarkdownEditingController {
       return TextSpan(style: span.style, children: children);
     }
 
-    return highlight(source) as TextSpan;
+    _highlightSource = source;
+    _highlightKey = (range, color);
+    return _highlighted = highlight(source) as TextSpan;
   }
+
+  TextSpan? _highlightSource;
+  Object? _highlightKey;
+  TextSpan? _highlighted;
 }

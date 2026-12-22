@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import '../../platform/audio_io.dart';
 import '../../platform/live_audio_replay.dart';
 import '../auth/auth.dart';
@@ -19,6 +21,8 @@ void registerGptLive() {
           androidAudioRoute: ctx.settings.androidAudioRoute.name,
           screenVideo: ctx.settings.liveSeesScreenVideo,
           screenVideoKbps: ctx.settings.screenVideoKbps,
+          screenVideoHeight: ctx.settings.screenVideoHeight,
+          screenVideoFps: ctx.settings.screenVideoFps,
           micKbps: ctx.settings.liveMicKbps,
         ),
         captureDeviceProvider: ctx.settings.echoCancellation && ctx.audio is ExternalEchoCapture
@@ -38,6 +42,11 @@ void registerGptLive() {
       delegationReasoningEffort: ctx.settings.textReasoningEffort,
       delegationReasoningEffortProvider: ctx.textReasoningEffort,
       recentConversation: ctx.recentConversation,
+      // Linux cancels all speaker output from the mic (system-monitor AEC),
+      // so a reply held while the user talks can play later on its own
+      // player. Untested with the Android route: replies play at once there.
+      speakAfterQuietMs: ctx.speakAfterQuietMs,
+      quietReplyPlayer: Platform.isLinux ? ctx.audio?.openPlayer : null,
     );
   });
 }

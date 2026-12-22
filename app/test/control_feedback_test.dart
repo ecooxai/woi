@@ -35,6 +35,9 @@ class _Native {
   });
 }
 
+/// Tests below pin the earlier three-second tail; the default is checked first.
+const _tail = Duration(seconds: 3);
+
 void main() {
   for (final kind in ['pointer', 'keyboard']) {
     test(
@@ -69,7 +72,7 @@ void main() {
   test('takeover during the short lead-in stops input and latches retries', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       final errors = <Object>[];
       var actions = 0;
       guard
@@ -111,7 +114,7 @@ void main() {
   test('takeover signals an in-flight action and stops further input', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       var stopped = false;
       Object? failure;
       guard
@@ -139,7 +142,7 @@ void main() {
   test('takeover in the third visual second blocks subsequent input', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       var actions = 0;
       var returned = false;
       Object? failure;
@@ -173,7 +176,7 @@ void main() {
   test('sequential actions do not wait for the visual tail or hide a newer indicator', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       guard.run('pointer', (_) async {
         native.events.add('click');
       });
@@ -181,18 +184,19 @@ void main() {
         native.events.add('type');
       });
       clock.elapse(const Duration(milliseconds: 120));
-      expect(native.events, ['show:pointer', 'click', 'hide', 'show:keyboard']);
+      // The newer action takes the indicator over: it never flashes off.
+      expect(native.events, ['show:pointer', 'click', 'show:keyboard']);
       clock.elapse(const Duration(milliseconds: 120));
       expect(native.events.last, 'type');
       clock.elapse(const Duration(milliseconds: 2880));
       expect(
-        native.events.where((e) => e == 'hide'),
-        hasLength(1),
+        native.events,
+        isNot(contains('hide')),
         reason: 'the older fade deadline cannot hide the new indicator',
       );
       clock.elapse(const Duration(milliseconds: 120));
       expect(native.events.last, 'hide');
-      expect(native.events.where((e) => e == 'hide'), hasLength(2));
+      expect(native.events.where((e) => e == 'hide'), hasLength(1));
       expect(clock.periodicTimerCount, 0);
     });
   });
@@ -202,7 +206,7 @@ void main() {
     () {
       fakeAsync((clock) {
         final native = _Native();
-        final guard = ControlGuard(native.feedback);
+        final guard = ControlGuard(native.feedback, cooldown: _tail);
         guard.run('pointer', (_) async {
           native.events.add('click');
         });
@@ -212,7 +216,7 @@ void main() {
           native.events.add('type');
         });
         clock.elapse(const Duration(seconds: 3));
-        expect(native.events.where((e) => e == 'hide'), hasLength(1));
+        expect(native.events, isNot(contains('hide')));
         expect(native.events, isNot(contains('type')));
         clock.elapse(const Duration(milliseconds: 1120));
         expect(native.events.last, 'type');
@@ -226,7 +230,7 @@ void main() {
   test('reset retires a visible tail and does not cancel the new request', () {
     fakeAsync((clock) {
       final native = _Native();
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       guard.run('pointer', (_) async {
         native.events.add('first');
       });
@@ -256,7 +260,7 @@ void main() {
       () {
         fakeAsync((clock) {
           final native = _Native();
-          final guard = ControlGuard(native.feedback);
+          final guard = ControlGuard(native.feedback, cooldown: _tail);
           guard.run(
             'pointer',
             (lease) async {
@@ -307,16 +311,20 @@ void main() {
     'reset while retiring a visual tail cancels the stale queued action',
     () {
       fakeAsync((clock) {
+        // The next action takes the indicator over in `begin`: hold the
+        // stale action's begin open while the reset arrives.
         final endGate = Completer<void>();
         final events = <String>[];
-        var ends = 0;
+        var begins = 0;
         final feedback = ControlFeedback((method, args) async {
-          if (method == 'begin') return true;
+          if (method == 'begin') {
+            if (++begins == 2) await endGate.future;
+            return true;
+          }
           if (method == 'interrupted') return false;
-          if (method == 'end' && ends++ == 0) await endGate.future;
           return null;
         });
-        final guard = ControlGuard(feedback);
+        final guard = ControlGuard(feedback, cooldown: _tail);
         Object? staleFailure;
         guard.run('pointer', (_) async {
           events.add('first');
@@ -330,7 +338,7 @@ void main() {
               staleFailure = e;
             });
         clock.flushMicrotasks();
-        expect(ends, 1);
+        expect(begins, 2);
         guard.reset();
         guard.run('keyboard', (_) async {
           events.add('approved');
@@ -348,7 +356,7 @@ void main() {
   test('missing native monitoring fails closed immediately without timers', () {
     fakeAsync((clock) {
       final native = _Native()..available = false;
-      final guard = ControlGuard(native.feedback);
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
       var acted = false;
       Object? failure;
       guard
@@ -363,6 +371,54 @@ void main() {
       expect(failure, isA<StateError>());
       expect(clock.periodicTimerCount, 0);
       expect(clock.nonPeriodicTimerCount, 0);
+    });
+  });
+
+  test(
+    'Linux settles after each action; a failing settle never blocks input',
+    () {
+      fakeAsync((clock) {
+        final events = <String>[];
+        var failSettle = false;
+        final feedback = ControlFeedback((method, args) async {
+          if (method == 'interrupted') return false;
+          if (method == 'settle' && failSettle) throw StateError('gone');
+          events.add(method == 'begin' ? 'begin:${args!['kind']}' : method);
+          return method == 'begin' ? true : null;
+        }, settles: true);
+        final guard = ControlGuard(feedback, cooldown: _tail);
+        guard.run('keyboard', (_) async => events.add('keys'));
+        clock.elapse(const Duration(milliseconds: 120));
+        expect(events, ['begin:keyboard', 'keys', 'settle']);
+        failSettle = true;
+        var done = false;
+        guard
+            .run('pointer', (_) async => events.add('click'))
+            .then((_) => done = true);
+        clock.elapse(const Duration(milliseconds: 120));
+        expect(done, isTrue);
+        expect(events, [
+          'begin:keyboard',
+          'keys',
+          'settle',
+          'begin:pointer',
+          'click',
+        ]);
+        clock.elapse(_tail);
+        expect(events.last, 'end');
+        expect(clock.periodicTimerCount, 0);
+      });
+    },
+  );
+
+  test('other platforms are not sent settle', () {
+    fakeAsync((clock) {
+      final native = _Native();
+      final guard = ControlGuard(native.feedback, cooldown: _tail);
+      guard.run('keyboard', (_) async => native.events.add('keys'));
+      clock.elapse(const Duration(milliseconds: 120));
+      clock.elapse(_tail);
+      expect(native.events, ['show:keyboard', 'keys', 'hide']);
     });
   });
 }

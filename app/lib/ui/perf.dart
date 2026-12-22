@@ -61,17 +61,53 @@ void registerVideoPlayer({(int, int)? video}) {
 
 /// Coded size of the first video stream (ffprobe), or null when unknown.
 Future<(int, int)?> probeVideoSize(String path, {String ffprobe = 'ffprobe'}) async {
+  final info = await probeVideoInfo(path, ffprobe: ffprobe);
+  return info == null ? null : (info.width, info.height);
+}
+
+/// What a video file really holds: size, frame rate and average bitrate.
+typedef VideoFileInfo = ({int width, int height, double? fps, int? kbps});
+
+/// [VideoFileInfo] of the first video stream (ffprobe), or null when unknown.
+Future<VideoFileInfo?> probeVideoInfo(String path, {String ffprobe = 'ffprobe'}) async {
   try {
     final r = await Process.run(ffprobe, [
-      '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path, //
+      ...['-v', 'error', '-select_streams', 'v:0'],
+      ...['-show_entries', 'stream=width,height,avg_frame_rate,bit_rate:format=bit_rate', '-of', 'default=nw=1', path],
     ]).timeout(const Duration(seconds: 3));
-    final parts = '${r.stdout}'.trim().split(',');
-    if (parts.length < 2) return null;
-    final w = int.tryParse(parts[0].trim()), h = int.tryParse(parts[1].trim());
-    return w == null || h == null ? null : (w, h);
+    return parseVideoInfo('${r.stdout}');
   } catch (_) {
     return null;
   }
+}
+
+/// Parses ffprobe's `key=value` lines (see [probeVideoInfo]).
+VideoFileInfo? parseVideoInfo(String out) {
+  final v = <String, String>{};
+  for (final line in out.split('\n')) {
+    final i = line.indexOf('=');
+    // The stream's bit_rate comes first and wins over the container's.
+    if (i > 0) v.putIfAbsent(line.substring(0, i).trim(), () => line.substring(i + 1).trim());
+  }
+  final w = int.tryParse(v['width'] ?? ''), h = int.tryParse(v['height'] ?? '');
+  if (w == null || h == null) return null;
+  double? fps;
+  final rate = (v['avg_frame_rate'] ?? '').split('/');
+  final num = double.tryParse(rate.first), den = rate.length > 1 ? double.tryParse(rate[1]) : 1.0;
+  if (num != null && den != null && den > 0 && num > 0) fps = num / den;
+  final bps = int.tryParse(v['bit_rate'] ?? '');
+  return (width: w, height: h, fps: fps, kbps: bps == null ? null : (bps / 1000).round());
+}
+
+/// "600×450 · 10 fps · 182 kbit/s" for the video player.
+String videoInfoLabel(VideoFileInfo info) {
+  final fps = info.fps;
+  final kbps = info.kbps;
+  return [
+    '${info.width}×${info.height}',
+    if (fps != null) '${fps == fps.roundToDouble() ? fps.round() : fps.toStringAsFixed(1)} fps',
+    if (kbps != null) kbps < 1000 ? '$kbps kbit/s' : '${(kbps / 1000).toStringAsFixed(1)} Mbit/s',
+  ].join(' · ');
 }
 
 /// libmdk video decoders for this session, or null for fvp's default

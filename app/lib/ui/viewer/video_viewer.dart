@@ -27,13 +27,17 @@ Future<void> setViewerWindowFullscreen(bool on) async {
 /// seek, volume, fullscreen and keys (Space, ←/→ seek 5 s, ↑/↓ volume,
 /// F fullscreen, M mute, Esc leaves fullscreen).
 class VideoViewerBody extends StatefulWidget {
-  const VideoViewerBody({super.key, required this.path, this.autoplay = true, this.controllerFactory});
+  const VideoViewerBody({super.key, required this.path, this.autoplay = true, this.controllerFactory, this.infoProbe});
 
   final String path;
   final bool autoplay;
 
   /// Test seam; defaults to [VideoPlayerController.file].
   final VideoPlayerController Function(String path)? controllerFactory;
+
+  /// Reads the file's size, frame rate and bitrate; defaults to
+  /// [probeVideoInfo] with the real player.
+  final Future<VideoFileInfo?> Function(String path)? infoProbe;
 
   @override
   State<VideoViewerBody> createState() => VideoViewerBodyState();
@@ -49,6 +53,9 @@ class VideoViewerBodyState extends State<VideoViewerBody> implements PlaybackPro
   Timer? _hideTimer;
   double _volumeBeforeMute = 1;
   double? _dragFraction;
+
+  /// What the file holds, shown next to the time.
+  VideoFileInfo? _info;
 
   VideoPlayerController get controller => _c;
   StreamSubscription<(ViewerCommand, double)>? _commands;
@@ -85,12 +92,16 @@ class VideoViewerBodyState extends State<VideoViewerBody> implements PlaybackPro
     // Real player: cap the texture at the video's own size first (no
     // upscaling, see videoTextureCap); fvp reads the cap when it creates the
     // texture in initialize().
-    final ready = widget.controllerFactory == null
-        ? probeVideoSize(widget.path).then((size) => registerVideoPlayer(video: size))
-        : Future<void>.value();
+    final real = widget.controllerFactory == null;
+    final probe = widget.infoProbe ?? (real ? probeVideoInfo : null);
+    final ready = (probe?.call(widget.path) ?? Future<VideoFileInfo?>.value()).then((info) {
+      _info = info;
+      if (real) registerVideoPlayer(video: info == null ? null : (info.width, info.height));
+    });
     ready
         .then((_) => _c.initialize())
-        .then((_) {
+        .then((_) async {
+          if (real) _info ??= await _infoFromPlayer();
           if (!mounted) return;
           setState(() {});
           if (widget.autoplay) {
@@ -101,6 +112,20 @@ class VideoViewerBodyState extends State<VideoViewerBody> implements PlaybackPro
         .catchError((Object e) {
           if (mounted) setState(() => _error = '$e');
         });
+  }
+
+  /// Without ffprobe (Android): the decoded size and size / length.
+  Future<VideoFileInfo?> _infoFromPlayer() async {
+    final v = _c.value;
+    if (v.size.width <= 0 || v.size.height <= 0) return null;
+    int? kbps;
+    try {
+      final ms = v.duration.inMilliseconds;
+      if (ms > 0) kbps = (await File(widget.path).length() * 8 / ms).round();
+    } on FileSystemException {
+      // Not a local file.
+    }
+    return (width: v.size.width.round(), height: v.size.height.round(), fps: null, kbps: kbps);
   }
 
   String? _sig;
@@ -391,7 +416,20 @@ class VideoViewerBodyState extends State<VideoViewerBody> implements PlaybackPro
                 key: const ValueKey('video-time'),
                 style: mono(12.5, color: WoiColors.text).copyWith(fontFeatures: kTabular),
               ),
-              const Spacer(),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 14, right: 8),
+                  child: _info == null
+                      ? const SizedBox.shrink()
+                      : Text(
+                          videoInfoLabel(_info!),
+                          key: const ValueKey('video-file-info'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: mono(12, color: Colors.white70).copyWith(fontFeatures: kTabular),
+                        ),
+                ),
+              ),
               _iconButton(
                 vol <= 0 ? Icons.volume_off_rounded : (vol < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
                 vol <= 0 ? 'Unmute (M)' : 'Mute (M)',

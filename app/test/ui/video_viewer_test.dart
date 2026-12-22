@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
+import 'package:woi/ui/perf.dart' show VideoFileInfo;
 import 'package:woi/ui/viewer/video_viewer.dart';
 
 /// In-memory controller: no platform player, just the value transitions.
@@ -37,7 +38,11 @@ class _FakeController extends VideoPlayerController {
   Future<void> setVolume(double volume) async => value = value.copyWith(volume: volume);
 }
 
-Future<(VideoViewerBodyState, _FakeController)> _pumpViewer(WidgetTester t, {bool autoplay = true}) async {
+Future<(VideoViewerBodyState, _FakeController)> _pumpViewer(
+  WidgetTester t, {
+  bool autoplay = true,
+  Future<VideoFileInfo?> Function(String path)? infoProbe,
+}) async {
   late _FakeController c;
   await t.pumpWidget(
     MaterialApp(
@@ -49,6 +54,7 @@ Future<(VideoViewerBodyState, _FakeController)> _pumpViewer(WidgetTester t, {boo
             path: '/tmp/demo.mp4',
             autoplay: autoplay,
             controllerFactory: (_) => c = _FakeController(),
+            infoProbe: infoProbe,
           ),
         ),
       ),
@@ -72,6 +78,12 @@ void main() {
     expect(find.text('0:00 / 1:20'), findsOneWidget);
     expect(t.getSize(find.byKey(const ValueKey('video-seek'))).width, greaterThan(700), reason: 'was 0 before the fix');
     expect(VideoViewerBodyState.fmt(const Duration(hours: 1, minutes: 2, seconds: 3)), '1:02:03');
+    await _teardown(t);
+  });
+
+  testWidgets('shows the file resolution, frame rate and bitrate', (t) async {
+    await _pumpViewer(t, infoProbe: (_) async => (width: 600, height: 450, fps: 10.0, kbps: 182));
+    expect(find.text('600×450 · 10 fps · 182 kbit/s'), findsOneWidget);
     await _teardown(t);
   });
 

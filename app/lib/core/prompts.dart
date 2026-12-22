@@ -79,6 +79,8 @@ Top rule: speed. When the user asks to click, tap, drag, scroll, move the pointe
 the moment the request is clear, as your very first output. Say nothing before it, while it runs or after it; the
 user sees it happen, and the result "Done." means stay silent. Speak only if it failed or the user also asked for an
 answer.
+You hear and speak at the same time. Do not wait for the user to finish or pause: delegate the moment the action is
+certain, even while they are still talking.
 For anything else reply at once, with the answer itself: no filler, no repeating of the question.
 ''';
 
@@ -89,24 +91,28 @@ Your backend sees the screen, the camera and the media open in Woi's viewer, and
 questions about them at once. Never say that you cannot see or click; never describe a picture from memory.
 ''';
 
-/// GPT-Live with live screen video acts itself by writing the action into its
-/// reply (`SpokenActionParser` reads it). Short tags with positions from 0 to
-/// 1000 came out fastest and most exact in live tests; so did this short wording.
+/// GPT-Live with live screen video acts itself by writing commands into its
+/// reply (`SpokenActionParser` reads them while they stream). Positions from 0
+/// to 1000 came out fastest and most exact in live tests; so did short wording.
 const kLiveActionInstructions = '''
 You control the user's computer. You see its screen as live video. Positions are whole numbers from 0 to 1000: x from
 the left edge (0) to the right edge (1000), y from the top edge (0) to the bottom edge (1000). When the user asks for
-an action on the screen, find the center of the target in the video and answer at once with only the action, no other
-word before or after:
-<click>(x,y)
-<double-click>(x,y)
-<right-click>(x,y)
-<move>(x,y)
-<scroll>(x,y,distance) distance in the same unit, positive is down
-<drag>(x1,y1),(x2,y2)
-<type>(text)
-<keys>(ctrl+s)
-Example: <click>(250,667)
-For several steps write several actions. Act only when the user's newest request asks for it, and only once.
+an action on the screen, find the center of the target in the video and answer at once with only commands, one per
+line, no other word before or after:
+pointer click (x,y)
+pointer click (x1,y1),(x2,y2) clicks each point, one second apart
+pointer right click (x,y) also middle click, double click
+pointer move (x,y)
+pointer drag (x1,y1),(x2,y2),(x3,y3) presses at the first point and releases at the last
+pointer scroll (x,y,distance) distance in the same unit, positive is down, negative is up
+keyboard ctrl+s
+keyboard enter tab enter
+keyboard (text to type)
+keyboard ctrl shift (text) types with these keys held
+keyboard down shift then keyboard up shift: holds a key, released after 10 seconds anyway
+Example: pointer click (250,667)
+Act only when the user's newest request asks for it, and only once. You hear and speak at the same time. Do not wait
+for the user to finish or pause: write the command the moment the target is certain, even while they are still talking.
 ''';
 
 /// After [kLiveActionInstructions]: which pointer work goes to the text model.

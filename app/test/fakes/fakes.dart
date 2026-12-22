@@ -233,7 +233,12 @@ class FakeScreen implements ScreenCapture {
 
 // ------------------------------------------------------------------ input
 
-class FakeInput implements InputControl, DragInput {
+class FakeInput implements InputControl, DragInput, KeyHoldInput {
+  @override
+  Future<void> keyDown(KeyChord chord) async => log.add('keydown $chord');
+  @override
+  Future<void> keyUp(KeyChord chord) async => log.add('keyup $chord');
+
   final log = <String>[];
   Point<int> location = const Point(10, 20);
 
@@ -366,8 +371,13 @@ class FakePlatform {
 
 /// Backend whose events are driven by the test.
 class ScriptedBackend extends VoiceBackend {
-  ScriptedBackend({this.serverVad = true});
+  ScriptedBackend({this.serverVad = true, this.fullDuplex = false});
   final bool serverVad;
+
+  /// What [keepsReplyTextOnBargeIn] reports (GPT-Live).
+  final bool fullDuplex;
+  @override
+  bool get keepsReplyTextOnBargeIn => fullDuplex;
   final _events = StreamController<BackendEvent>.broadcast(sync: true);
 
   SessionConfig? config;
@@ -377,6 +387,10 @@ class ScriptedBackend extends VoiceBackend {
   final toolResults = <(String, String)>[];
   int cancels = 0;
   bool closed = false;
+  final resizes = <(int, int, String)>[];
+
+  @override
+  void screenResized(int width, int height, String note) => resizes.add((width, height, note));
 
   void emit(BackendEvent e) => _events.add(e);
 

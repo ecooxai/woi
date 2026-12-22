@@ -53,6 +53,25 @@ class _EventClipboard extends _Clipboard implements ClipboardChangeEvents {
   bool get supportsBackgroundCapture => true;
 }
 
+/// Like the Linux runner: a passive read returns null for what it already
+/// delivered.
+class _RememberingClipboard extends _Clipboard implements PassiveReadMemory {
+  ClipboardContent? delivered;
+  @override
+  Future<ClipboardContent?> readContent({bool allowFocus = true}) async {
+    final content = await super.readContent(allowFocus: allowFocus);
+    if (allowFocus) {
+      delivered = null;
+      return content;
+    }
+    if (identical(content, delivered)) return null;
+    return delivered = content;
+  }
+
+  @override
+  Future<void> forgetPassiveRead() async => delivered = null;
+}
+
 class _DelayedLoadHistory extends ClipboardHistoryController {
   _DelayedLoadHistory({required super.clipboard, required super.directory});
   final loaded = Completer<void>();
@@ -69,6 +88,27 @@ Future<void> _until(bool Function() ready) async {
 }
 
 void main() {
+  test('content whose store failed is read again by the next passive capture', () async {
+    final base = await Directory.systemTemp.createTemp('woi-clipboard-memory-');
+    addTearDown(() => base.delete(recursive: true));
+    final clipboard = _RememberingClipboard()..value = const ClipboardContent(text: 'copied');
+    final history = ClipboardHistoryController(clipboard: clipboard, directory: Directory('${base.path}/history'));
+    addTearDown(history.dispose);
+    await history.load();
+    // A directory in the place of the temporary index makes the store fail.
+    final blocker = await Directory('${base.path}/history/history.json.tmp').create();
+    expect(await history.capture(allowFocus: false), isNull);
+    expect(history.error, isNotNull);
+    await blocker.delete();
+    expect((await history.capture(allowFocus: false))?.content.text, 'copied');
+    // Something else was taken in: the same clipboard is again news.
+    await history.remember(const ClipboardContent(text: 'other'));
+    expect((await history.capture(allowFocus: false))?.content.text, 'copied');
+    expect(history.entries.first.content.text, 'copied');
+    expect(await history.capture(allowFocus: false), isNull);
+    expect(history.entries, hasLength(2));
+  });
+
   late Directory root;
   late _Clipboard clipboard;
   final controllers = <ClipboardHistoryController>[];
@@ -455,6 +495,29 @@ void main() {
       },
     );
   }
+
+  test('an automatic poll notifies only when it changed something', () async {
+    final source = _EventClipboard()..value = const ClipboardContent(text: 'one');
+    clipboard = source;
+    final h = history(pollInterval: const Duration(milliseconds: 25));
+    h.setActive(true);
+    await _until(() => h.entries.length == 1 && !h.capturing);
+    var notified = 0;
+    h.addListener(() => notified++);
+    final reads = source.reads;
+    await _until(() => source.reads >= reads + 4 && !h.capturing);
+    expect(notified, 0);
+    source.value = const ClipboardContent(text: 'two');
+    await _until(() => h.entries.length == 2 && !h.capturing);
+    expect(notified, greaterThan(0));
+    // A failure and the recovery from it both show.
+    source.error = StateError('gone');
+    await _until(() => h.error != null && !h.capturing);
+    final failed = notified;
+    source.error = null;
+    await _until(() => h.error == null && !h.capturing);
+    expect(notified, greaterThan(failed));
+  });
 
   test('notification stream errors retain the polling backstop', () async {
     final source = _EventClipboard();
