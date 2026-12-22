@@ -966,8 +966,13 @@ class _SettingsViewState extends State<SettingsView> {
       final current = widget.find?.currentMatch ?? -1;
       _selectedFind = current < 0 ? null : _findMatches[current];
       final open = q.isNotEmpty || _advancedOpen;
+      // Built when it scrolls into view, not all of them on every change.
+      Widget section(_Group g, {bool advanced = false}) => Builder(
+        key: ValueKey('settings-section-${g.id}'),
+        builder: (_) => _section(g, wide, advanced: advanced),
+      );
       final children = <Widget>[
-        for (final g in main) _section(g, wide),
+        for (final g in main) section(g),
         if (advanced.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.only(top: 20),
@@ -985,7 +990,7 @@ class _SettingsViewState extends State<SettingsView> {
             ),
           ),
           if (open)
-            for (final g in advanced) _section(g, wide, advanced: true),
+            for (final g in advanced) section(g, advanced: true),
         ],
       ];
       if (children.isEmpty) {
