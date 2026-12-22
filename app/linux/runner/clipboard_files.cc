@@ -26,7 +26,40 @@ struct ClipboardState {
   guint64 passive_revision = 0;
   bool notifications = false;
   GtkWidget* observed_top = nullptr;
+  // What the last passive read delivered (0: nothing yet). A focus change
+  // makes the next poll read again; the same picture is then not encoded,
+  // sent and hashed again (0.5 s of the UI thread for a 1080p screenshot).
+  guint64 passive_image = 0;
+  guint64 passive_text = 0;
 };
+
+constexpr guint64 kHashSeed = 14695981039346656037ULL;
+guint64 hash_bytes(guint64 hash, const guint8* data, gsize length) {
+  constexpr guint64 kPrime = 1099511628211ULL;
+  for (; length >= 8; data += 8, length -= 8) {
+    guint64 word;
+    memcpy(&word, data, 8);
+    hash = (hash ^ word) * kPrime;
+    hash ^= hash >> 32;
+  }
+  for (; length > 0; data++, length--) hash = (hash ^ *data) * kPrime;
+  return hash;
+}
+guint64 hash_image(GdkPixbuf* image) {
+  if (image == nullptr) return 1;
+  const int width = gdk_pixbuf_get_width(image), height = gdk_pixbuf_get_height(image);
+  const int channels = gdk_pixbuf_get_n_channels(image), stride = gdk_pixbuf_get_rowstride(image);
+  const guint8* pixels = gdk_pixbuf_read_pixels(image);
+  const int shape[] = {width, height, channels};
+  guint64 hash = hash_bytes(kHashSeed, reinterpret_cast<const guint8*>(shape), sizeof(shape));
+  for (int y = 0; y < height; y++) hash = hash_bytes(hash, pixels + static_cast<gsize>(y) * stride, static_cast<gsize>(width) * channels);
+  return hash > 1 ? hash : 2;
+}
+guint64 hash_text(const gchar* text) {
+  if (text == nullptr) return 1;
+  const guint64 hash = hash_bytes(kHashSeed, reinterpret_cast<const guint8*>(text), strlen(text));
+  return hash > 1 ? hash : 2;
+}
 ClipboardState* clipboard_state(GtkWidget* view) {
   return static_cast<ClipboardState*>(g_object_get_data(G_OBJECT(view), "woi-clipboard-state"));
 }
@@ -71,7 +104,10 @@ struct ReadRequest {
   guint64 revision;
   bool passive;
   int retries = 0;
+  guint64 image_hash = 0;
+  GdkPixbuf* same_image = nullptr;  // not encoded yet: as delivered before
 };
+void encode_image(ReadRequest* request, GdkPixbuf* image);
 void read_image(GtkClipboard* clipboard, GdkPixbuf* image, gpointer user_data);
 void read_text(GtkClipboard* clipboard, const gchar* text, gpointer user_data) {
   auto* request = static_cast<ReadRequest*>(user_data);
@@ -82,6 +118,7 @@ void read_text(GtkClipboard* clipboard, const gchar* text, gpointer user_data) {
     if (request->retries++ == 0) {
       request->revision = state->revision;
       request->error.clear();
+      g_clear_object(&request->same_image);
       fl_value_unref(request->content);
       request->content = fl_value_new_map();
       gtk_clipboard_request_image(clipboard, read_image, request);
@@ -90,7 +127,19 @@ void read_text(GtkClipboard* clipboard, const gchar* text, gpointer user_data) {
     request->error = "The clipboard changed during the read. Try Paste again";
   }
   if (text != nullptr && g_utf8_strlen(text, -1) > 100000) request->error = "Clipboard text exceeds the 100000 character limit";
-  if (request->error.empty()) {
+  const guint64 text_hash = request->passive ? hash_text(text) : 0;
+  const bool unchanged = request->passive && request->error.empty() && request->image_hash == state->passive_image && text_hash == state->passive_text;
+  // The text next to the same picture is new: the item is new.
+  if (!unchanged && request->same_image != nullptr && request->error.empty()) encode_image(request, request->same_image);
+  g_clear_object(&request->same_image);
+  if (unchanged) {
+    if (state->notifications) state->passive_revision = request->revision;
+    success(request->call, nullptr);
+  } else if (request->error.empty()) {
+    if (request->passive) {
+      state->passive_image = request->image_hash;
+      state->passive_text = text_hash;
+    }
     if (text != nullptr) fl_value_set_string_take(request->content, "text", fl_value_new_string(text));
     if (request->passive && state->notifications) state->passive_revision = request->revision;
     success(request->call, request->content);
@@ -102,8 +151,7 @@ void read_text(GtkClipboard* clipboard, const gchar* text, gpointer user_data) {
   g_object_unref(request->view);
   delete request;
 }
-void read_image(GtkClipboard* clipboard, GdkPixbuf* image, gpointer user_data) {
-  auto* request = static_cast<ReadRequest*>(user_data);
+void encode_image(ReadRequest* request, GdkPixbuf* image) {
   if (image != nullptr) {
     const gint64 pixels = static_cast<gint64>(gdk_pixbuf_get_width(image)) * gdk_pixbuf_get_height(image);
     gchar* bytes = nullptr;
@@ -123,6 +171,15 @@ void read_image(GtkClipboard* clipboard, GdkPixbuf* image, gpointer user_data) {
       fl_value_set_string_take(request->content, "image", fl_value_ref(value));
     }
     g_free(bytes);
+  }
+}
+void read_image(GtkClipboard* clipboard, GdkPixbuf* image, gpointer user_data) {
+  auto* request = static_cast<ReadRequest*>(user_data);
+  if (request->passive) request->image_hash = hash_image(image);
+  if (image != nullptr && request->passive && request->image_hash == clipboard_state(request->view)->passive_image) {
+    request->same_image = GDK_PIXBUF(g_object_ref(image));
+  } else {
+    encode_image(request, image);
   }
   gtk_clipboard_request_text(clipboard, read_text, request);
 }
@@ -266,8 +323,14 @@ void method(FlMethodChannel*, FlMethodCall* call, gpointer user_data) {
       success(call, nullptr);
       return;
     }
+    // The history may take in something else now: deliver in full next time.
+    if (!passive) state->passive_image = state->passive_text = 0;
     auto* request = new ReadRequest{FL_METHOD_CALL(g_object_ref(call)), fl_value_new_map(), {}, GTK_WIDGET(g_object_ref(view)), state->revision, passive};
     gtk_clipboard_request_image(clipboard, read_image, request);
+  } else if (g_strcmp0(name, "forgetPassive") == 0) {
+    auto* state = clipboard_state(GTK_WIDGET(user_data));
+    state->passive_image = state->passive_text = 0;
+    success(call, nullptr);
   } else if (g_strcmp0(name, "write") == 0) {
     write_image(call, clipboard);
   } else if (g_strcmp0(name, "pickFiles") == 0) {

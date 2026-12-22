@@ -53,6 +53,25 @@ class _EventClipboard extends _Clipboard implements ClipboardChangeEvents {
   bool get supportsBackgroundCapture => true;
 }
 
+/// Like the Linux runner: a passive read returns null for what it already
+/// delivered.
+class _RememberingClipboard extends _Clipboard implements PassiveReadMemory {
+  ClipboardContent? delivered;
+  @override
+  Future<ClipboardContent?> readContent({bool allowFocus = true}) async {
+    final content = await super.readContent(allowFocus: allowFocus);
+    if (allowFocus) {
+      delivered = null;
+      return content;
+    }
+    if (identical(content, delivered)) return null;
+    return delivered = content;
+  }
+
+  @override
+  Future<void> forgetPassiveRead() async => delivered = null;
+}
+
 class _DelayedLoadHistory extends ClipboardHistoryController {
   _DelayedLoadHistory({required super.clipboard, required super.directory});
   final loaded = Completer<void>();
@@ -69,6 +88,27 @@ Future<void> _until(bool Function() ready) async {
 }
 
 void main() {
+  test('content whose store failed is read again by the next passive capture', () async {
+    final base = await Directory.systemTemp.createTemp('woi-clipboard-memory-');
+    addTearDown(() => base.delete(recursive: true));
+    final clipboard = _RememberingClipboard()..value = const ClipboardContent(text: 'copied');
+    final history = ClipboardHistoryController(clipboard: clipboard, directory: Directory('${base.path}/history'));
+    addTearDown(history.dispose);
+    await history.load();
+    // A directory in the place of the temporary index makes the store fail.
+    final blocker = await Directory('${base.path}/history/history.json.tmp').create();
+    expect(await history.capture(allowFocus: false), isNull);
+    expect(history.error, isNotNull);
+    await blocker.delete();
+    expect((await history.capture(allowFocus: false))?.content.text, 'copied');
+    // Something else was taken in: the same clipboard is again news.
+    await history.remember(const ClipboardContent(text: 'other'));
+    expect((await history.capture(allowFocus: false))?.content.text, 'copied');
+    expect(history.entries.first.content.text, 'copied');
+    expect(await history.capture(allowFocus: false), isNull);
+    expect(history.entries, hasLength(2));
+  });
+
   late Directory root;
   late _Clipboard clipboard;
   final controllers = <ClipboardHistoryController>[];

@@ -65,6 +65,13 @@ abstract interface class ClipboardChangeEvents {
   bool get supportsBackgroundCapture;
 }
 
+/// Optional: the adapter remembers what its last passive read delivered and
+/// returns null while the clipboard holds the same.
+abstract interface class PassiveReadMemory {
+  /// Forgets it: the content was not kept, or the consumer has since moved on.
+  Future<void> forgetPassiveRead();
+}
+
 extension ClipboardContentAccess on ClipboardAccess {
   Future<ClipboardContent?> readContent({bool allowFocus = true}) async {
     final source = this;

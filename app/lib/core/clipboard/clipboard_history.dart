@@ -262,6 +262,8 @@ class ClipboardHistoryController extends ChangeNotifier {
       _lastObservedId = id;
       return entry;
     } catch (e) {
+      // A later passive read tries the same content again.
+      _forgetPassiveRead();
       final message = 'Clipboard unavailable: ${_message(e)}';
       if (error != message) error = message;
       return null;
@@ -276,8 +278,14 @@ class ClipboardHistoryController extends ChangeNotifier {
     await load();
     if (content.isEmpty) throw ArgumentError('The clipboard item is empty.');
     _validateSize(content);
+    _forgetPassiveRead();
     final snapshot = _snapshot(content);
     return _rememberSnapshot(snapshot, _fingerprint(snapshot));
+  }
+
+  void _forgetPassiveRead() {
+    final source = clipboard;
+    if (source is PassiveReadMemory) (source as PassiveReadMemory).forgetPassiveRead().ignore();
   }
 
   void _validateSize(ClipboardContent content) {
