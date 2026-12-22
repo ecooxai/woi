@@ -240,7 +240,11 @@ class ClipboardHistoryController extends ChangeNotifier {
 
   Future<ClipboardHistoryEntry?> _capture({required bool allowFocus}) async {
     capturing = true;
-    _notify();
+    // The automatic poll runs every few seconds: it only tells the listeners
+    // when it changed something they show.
+    if (allowFocus) _notify();
+    final errorBefore = error;
+    final entriesBefore = _entries;
     try {
       await load();
       if (_disposed) return null;
@@ -269,7 +273,7 @@ class ClipboardHistoryController extends ChangeNotifier {
       return null;
     } finally {
       capturing = false;
-      _notify();
+      if (allowFocus || error != errorBefore || !identical(_entries, entriesBefore)) _notify();
     }
   }
 

@@ -853,9 +853,6 @@ class NoteEditorState extends State<NoteEditor> {
     },
   );
 
-  /// Below [kNoteFooterMinHeight] the footer goes, below
-  /// [kNoteToolbarMinHeight] the toolbar too, so the text keeps the room
-  /// (a short freeform window with the keyboard up).
   // The image links of the last text: a caret move does not scan it again.
   String? _imageText;
   List<String> _imageTargets = const [];
@@ -868,6 +865,9 @@ class NoteEditorState extends State<NoteEditor> {
     return _imageTargets;
   }
 
+  /// Below [kNoteFooterMinHeight] the footer goes, below
+  /// [kNoteToolbarMinHeight] the toolbar too, so the text keeps the room
+  /// (a short freeform window with the keyboard up).
   Widget _build(double height) {
     final footer = height >= kNoteFooterMinHeight;
     final toolbar = height >= kNoteToolbarMinHeight;

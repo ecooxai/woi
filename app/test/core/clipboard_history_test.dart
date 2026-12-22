@@ -496,6 +496,29 @@ void main() {
     );
   }
 
+  test('an automatic poll notifies only when it changed something', () async {
+    final source = _EventClipboard()..value = const ClipboardContent(text: 'one');
+    clipboard = source;
+    final h = history(pollInterval: const Duration(milliseconds: 25));
+    h.setActive(true);
+    await _until(() => h.entries.length == 1 && !h.capturing);
+    var notified = 0;
+    h.addListener(() => notified++);
+    final reads = source.reads;
+    await _until(() => source.reads >= reads + 4 && !h.capturing);
+    expect(notified, 0);
+    source.value = const ClipboardContent(text: 'two');
+    await _until(() => h.entries.length == 2 && !h.capturing);
+    expect(notified, greaterThan(0));
+    // A failure and the recovery from it both show.
+    source.error = StateError('gone');
+    await _until(() => h.error != null && !h.capturing);
+    final failed = notified;
+    source.error = null;
+    await _until(() => h.error == null && !h.capturing);
+    expect(notified, greaterThan(failed));
+  });
+
   test('notification stream errors retain the polling backstop', () async {
     final source = _EventClipboard();
     clipboard = source;
