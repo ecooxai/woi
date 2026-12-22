@@ -1,28 +1,37 @@
-# WOI continuation: 0.22.20, GPT-Live clicks and types by itself (2026-12-20)
+# WOI continuation: 0.22.21, faster scrolling and panels (2026-12-22)
 
-Previous state: `agent/archive/continue-realtime-earlier-talk-20261220.md` (0.22.19: gpt-realtime keeps earlier talk).
-Built source revision of the APK and the Linux app: 4cb0525.
+Previous state: `agent/archive/continue-live-clicks-20261220.md` (0.22.20: GPT-Live clicks and types by itself).
+Built source revision of the APK and the Linux app: 7606bca.
 
 ## Done
-- GPT-Live 1.2 has no own tools in the API. With live screen video (API key, Linux) it writes `<click>(x,y)`, also
-  double-click, right-click, move, scroll, drag, type and keys, positions 0 to 1000. `SpokenActionParser` reads it from
-  the transcript, the app runs it, hides it from the chat and mutes it.
-- Preferences, "Clicks and typing with GPT-Live": Text model / GPT-Live first (default) / GPT-Live only. The last one
-  takes the pointer and keyboard tools away from the text model.
-- Pauses in the middle of a number no longer cut an action off.
-- The screen video starts in full size (1152x720 from 2 s on in the test; before, 576x360 at first).
-- Shorter action rules: the old ones mixed up labels more often.
+- Merged `root-live-native-video-20261220` (X11 client, native pointer and keyboard, screen video settings) and
+  `live-fast-catchup-20261219` (recorded speech sent faster after a wake).
+- Chat: tiles that scroll into view start with look-alike buttons; the real ones come 150 ms after the last scroll
+  (`ui/widgets/scroll_settle.dart`). No opacity layer or controller per tile, one repaint boundary instead of two.
+- Panels: terminal find, lazy clipboard list, preview parsed only on text changes, invisible AI edit glow removed.
+- Chats over about 100 KB are saved in an isolate; the history list parses only changed files.
+- A clipboard picture is not encoded again after each focus change; an idle clipboard poll does not rebuild the panel.
 
-## Observed
-- In the app, made-up 1280x800 card with 12 px labels, commands by speech synthesis, final action rules:
-  1000 kbit/s: GPT-Live 24 of 24 right (the 18 timed ones: median 1.8 s after the end of speech), text model
-  (gpt-6.1-terra, no thinking) 24 of 24 (18 timed: 3.4 s). 250 kbit/s: GPT-Live 9 of 12, text model 4 of 6.
-- Full Dart suite in 4 shards: 1748 passed, 16 skipped, none failed. One shard crashed at start (parallel runs share
-  `build/native_assets`) and was run again alone; start shards some seconds apart and check each exit code.
-  243 s and 98 s, CPU average 91 %, least free RAM 19 GB. Analyze clean. No Kotlin changes; Kotlin tests not repeated.
-- Builds: Linux 69 s, APK 133 s (103.0 MB, versionCode 2043). Secret scan: only the known public hits.
-- Linux app installed and restarted on the desktop. APK not tried on a phone.
-- Quality score: 8/10. Right and fast on one made-up screen; no real desktop tried, small icons can go wrong.
+## Observed (release builds, Xvfb, software GL)
+- Chat scrolling, 2 pairs: 72 -> 52 % and 54 -> 48 % CPU; raster 9.0 -> 6.2 ms and 6.8 -> 5.9 ms per frame.
+- Idle 1.45 -> 1.20 % (within noise). 5 focus changes with a 1080p picture copied: 650 -> 220 ms main thread CPU.
+- RAM is NOT lower (about 180 to 195 MB PSS while scrolling, both builds).
+- Full Dart suite in 4 shards (-j 2): 1844 passed, 27 skipped, 1 failed; 622 s, CPU 93 %, least free RAM 23 GB. Slower
+  than last time (243 s), cause not looked into. The failure (`terminal_panel_test`, rename dialog, both clicks before a
+  frame) depends on two clicks within 400 ms of real time; alone 3 of 3 pass on the new and the old code.
+- Builds, both at once: Linux 154 s, APK 378 s (103.2 MB, versionCode 2044); CPU 81 %. Kotlin replay tests 16 of 16,
+  C++ replay test passes. Secret scan of the source, APK and Linux bundle: no hits outside the known codex binary.
+- Linux app installed (`~/.local/bin/woi`), but NOT restarted: the running 0.22.20 (pid 323303) is not the pid in
+  `/tmp/woi-live.pid`. It must be closed and opened again. APK not tried on a phone.
+- Quality score: 7/10. Scrolling is measurably cheaper; no RAM gain, not measured on the GPU or a phone.
+
+## Open performance leads
+- RAM after a day: the 0.22.20 app had 225 MB PSS + 180 MB swap after 13.8 h, much of it in many 5 to 7 MB malloc arenas.
+  MALLOC_ARENA_MAX=2 or 4 changed nothing in a 20 s test; a leak is neither shown nor ruled out.
+- Typing in very long notes: the whole note is laid out as one paragraph per keystroke.
+- Terminal floods (MBs at once) block the UI: output is parsed without flow control.
+- Benchmarks: `WOI_PERF=1 flutter test test/ui/chat_scroll_benchmark_test.dart`,
+  `WOI_BENCH=1 flutter test test/ui/panels_perf_bench_test.dart`, `qa/perf_scenarios.sh`.
 
 ## Outstanding
 - Below 1 Mbit/s of screen video both ways mix up targets; the bitrate setting says so.
@@ -41,8 +50,8 @@ Built source revision of the APK and the Linux app: 4cb0525.
 - Not tested: a real phone; upload time of image generation and through a proxy (not measured by the app).
 - A debug bundle started by hand on Xvfb uses the real microphone and login. Start test instances only through
   `qa/live_command_latency.sh` or with `qa/private_pw.sh`.
-- No known failing tests: a failure in the full suite is new. No GitHub release.
+- No GitHub release.
 - Do not run a build and the full tests together.
 - Live trials use the user's quota or key: keep them few.
-- `../woi-live` is the worktree for Linux builds and `qa/live_restart.sh`; keep it. `../woi-pointer` is merged.
-  `claude-opus-5-5/live-still-video-wip` stays unmerged on purpose.
+- `../woi-live` is the worktree for Linux builds and `qa/live_restart.sh`; keep it. `../woi-pointer`, `../woi-catchup` and
+  `../woi-perf-*` are merged. `claude-opus-5-5/live-still-video-wip` stays unmerged on purpose (replaced by native video).
