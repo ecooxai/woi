@@ -7,6 +7,8 @@ import '../widgets/thumbnail_image_provider.dart';
 
 final _markdownImageLink = RegExp(r'(!?)\[[^\]\n]*\]\(([^)\s]+)\)');
 final _bareImageLink = RegExp(r'(?:https?://|file:///)[^\s<>()]+');
+final _fenceLine = RegExp(r'^\s*(```|~~~)');
+final _trailingPunctuation = RegExp(r'[,.;]+$');
 final _imageSuffix = RegExp(r'\.(?:png|jpe?g|gif|webp|bmp)$', caseSensitive: false);
 
 /// Image extensions are checked against the URI path, so query strings and
@@ -22,18 +24,27 @@ List<String> noteImageTargets(String text) {
 
   var inFence = false;
   for (final line in text.split('\n')) {
-    if (RegExp(r'^\s*(```|~~~)').hasMatch(line)) {
+    // Plain substring checks first: the patterns only run on lines that can
+    // match (this scans the whole note after every keystroke).
+    if ((line.contains('```') || line.contains('~~~')) && _fenceLine.hasMatch(line)) {
       inFence = !inFence;
       continue;
     }
     if (inFence) continue;
-    for (final match in _markdownImageLink.allMatches(line)) {
-      add(match.group(2)!, explicit: match.group(1) == '!');
+    if (line.contains('](')) {
+      for (final match in _markdownImageLink.allMatches(line)) {
+        add(match.group(2)!, explicit: match.group(1) == '!');
+      }
     }
-    for (final match in _bareImageLink.allMatches(line)) {
-      add(match.group(0)!.replaceFirst(RegExp(r'[,.;]+$'), ''));
+    if (line.contains('://')) {
+      for (final match in _bareImageLink.allMatches(line)) {
+        add(match.group(0)!.replaceFirst(_trailingPunctuation, ''));
+      }
     }
-    if (line.trim().startsWith('/')) add(line.trim());
+    if (line.contains('/')) {
+      final path = line.trim();
+      if (path.startsWith('/')) add(path);
+    }
   }
   return found;
 }

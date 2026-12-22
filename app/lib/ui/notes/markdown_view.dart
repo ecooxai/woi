@@ -284,27 +284,21 @@ class MarkdownView extends StatefulWidget {
 }
 
 class _MarkdownViewState extends State<MarkdownView> {
-  final List<GestureRecognizer> _recognizers = [];
+  /// The recognizer list of the block being built (see [_BlockHost]).
+  List<GestureRecognizer> _recognizers = [];
 
-  void _clear() {
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    _recognizers.clear();
-  }
-
-  @override
-  void dispose() {
-    _clear();
-    super.dispose();
-  }
+  String? _parsed;
+  List<MdBlock> _blocks = const [];
 
   List<InlineSpan> _spans(String t, TextStyle s) => parseInline(t, s, onLink: widget.onLink, recognizers: _recognizers);
 
   @override
   Widget build(BuildContext context) {
-    _clear();
-    final blocks = parseMarkdown(widget.markdown);
+    if (_parsed != widget.markdown) {
+      _blocks = parseMarkdown(widget.markdown);
+      _parsed = widget.markdown;
+    }
+    final blocks = _blocks;
     if (blocks.isEmpty && widget.emptyHint != null) return widget.emptyHint!;
     final hl = widget.highlightLines;
     return ClipboardSelectionArea(
@@ -315,7 +309,12 @@ class _MarkdownViewState extends State<MarkdownView> {
         itemCount: blocks.length,
         itemBuilder: (context, i) {
           final b = blocks[i];
-          final w = _block(b, i == 0);
+          final w = _BlockHost(
+            build: (recognizers) {
+              _recognizers = recognizers;
+              return _block(b, i == 0);
+            },
+          );
           final lit = hl != null && b.kind != MdBlockKind.blank && b.line >= hl.$1 && b.line <= hl.$2;
           if (!lit) return w;
           return Container(
@@ -559,5 +558,38 @@ class _MarkdownViewState extends State<MarkdownView> {
         ),
       ),
     );
+  }
+}
+
+/// Builds one block and owns the link recognizers of its text, so they go
+/// when the block scrolls away and not only when the whole view rebuilds.
+class _BlockHost extends StatefulWidget {
+  const _BlockHost({required this.build});
+  final Widget Function(List<GestureRecognizer> recognizers) build;
+
+  @override
+  State<_BlockHost> createState() => _BlockHostState();
+}
+
+class _BlockHostState extends State<_BlockHost> {
+  final List<GestureRecognizer> _recognizers = [];
+
+  void _clear() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _clear();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _clear();
+    return widget.build(_recognizers);
   }
 }

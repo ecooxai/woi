@@ -383,10 +383,37 @@ class _TerminalPanelState extends State<TerminalPanel> {
     if (choice != 'rename' && choice != 'close') _focus[s.id]?.requestFocus();
   }
 
+  // xterm compares its theme and text style by identity and drops its glyph
+  // cache when either changes, so a rebuild (a new tab title) must hand it the
+  // same objects while the colours and the font size are the same.
+  (Brightness, ColorScheme)? _termThemeKey;
+  late TerminalTheme _termTheme;
+  TerminalStyle? _termStyle;
+
+  TerminalTheme _themeFor(ThemeData theme) {
+    final key = (theme.brightness, theme.colorScheme);
+    if (_termThemeKey != key) {
+      _termThemeKey = key;
+      _termTheme = terminalThemeFor(theme);
+    }
+    return _termTheme;
+  }
+
+  TerminalStyle _styleFor(double fontSize) {
+    final style = _termStyle;
+    if (style != null && style.fontSize == fontSize) return style;
+    return _termStyle = TerminalStyle(
+      fontSize: fontSize,
+      height: 1.25,
+      fontFamily: 'JetBrainsMono',
+      fontFamilyFallback: const ['DejaVu Sans Mono', 'Noto Sans Mono', 'monospace', 'Noto Color Emoji'],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final termTheme = terminalThemeFor(theme);
+    final termTheme = _themeFor(theme);
     return ListenableBuilder(
       listenable: hub,
       builder: (context, _) {
@@ -444,17 +471,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                           autofocus: true,
                           hardwareKeyboardOnly: widget.hardwareKeyboardOnly ?? _desktop,
                           theme: termTheme,
-                          textStyle: TerminalStyle(
-                            fontSize: widget.fontSize,
-                            height: 1.25,
-                            fontFamily: 'JetBrainsMono',
-                            fontFamilyFallback: const [
-                              'DejaVu Sans Mono',
-                              'Noto Sans Mono',
-                              'monospace',
-                              'Noto Color Emoji',
-                            ],
-                          ),
+                          textStyle: _styleFor(widget.fontSize),
                           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
                           shortcuts: _shortcuts,
                           keyboardAppearance: theme.brightness,
@@ -479,30 +496,52 @@ class _TerminalPanelState extends State<TerminalPanel> {
 List<({CellOffset start, CellOffset end})> findTerminalMatches(Terminal terminal, String query) {
   if (query.trim().isEmpty) return const [];
   final text = StringBuffer();
-  final starts = <CellOffset>[];
-  final ends = <CellOffset>[];
   final lines = terminal.buffer.lines;
+  // Where each row starts in [text] (its line break first, if it has one).
+  // Cells are worked out for the matches only, not for the whole scrollback.
+  final rows = Int32List(lines.length);
   for (var y = 0; y < lines.length; y++) {
     final line = lines[y];
-    if (y > 0 && !line.isWrapped) {
-      text.write('\n');
-      starts.add(CellOffset(0, y));
-      ends.add(CellOffset(0, y));
-    }
+    rows[y] = text.length;
+    if (y > 0 && !line.isWrapped) text.write('\n');
     for (var x = 0; x < line.length;) {
       final code = line.getCodePoint(x);
-      final width = line.getWidth(x) > 0 ? line.getWidth(x) : 1;
-      final character = code == 0 ? ' ' : String.fromCharCode(code);
-      text.write(character);
-      for (var unit = 0; unit < character.length; unit++) {
-        starts.add(CellOffset(x, y));
-        ends.add(CellOffset(x + width, y));
-      }
-      x += width;
+      final width = line.getWidth(x);
+      text.writeCharCode(code == 0 ? 0x20 : code);
+      x += width > 0 ? width : 1;
     }
   }
+
+  // The cell of the UTF-16 unit at [offset]: its left or right edge.
+  CellOffset cell(int offset, {required bool end}) {
+    var low = 0, high = rows.length - 1;
+    while (low < high) {
+      final middle = (low + high + 1) >> 1;
+      if (rows[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    final line = lines[low];
+    var at = rows[low];
+    if (low > 0 && !line.isWrapped) {
+      if (at == offset) return CellOffset(0, low);
+      at++;
+    }
+    for (var x = 0; x < line.length;) {
+      final cellWidth = line.getWidth(x);
+      final width = cellWidth > 0 ? cellWidth : 1;
+      at += line.getCodePoint(x) > 0xFFFF ? 2 : 1;
+      if (offset < at) return CellOffset(end ? x + width : x, low);
+      x += width;
+    }
+    return CellOffset(line.length, low);
+  }
+
   return [
-    for (final range in findTextRanges(text.toString(), query)) (start: starts[range.start], end: ends[range.end - 1]),
+    for (final range in findTextRanges(text.toString(), query))
+      (start: cell(range.start, end: false), end: cell(range.end - 1, end: true)),
   ];
 }
 
