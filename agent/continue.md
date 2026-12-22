@@ -21,8 +21,8 @@ Built source revision of the APK and the Linux app: 7606bca.
   frame) depends on two clicks within 400 ms of real time; alone 3 of 3 pass on the new and the old code.
 - Builds, both at once: Linux 154 s, APK 378 s (103.2 MB, versionCode 2044); CPU 81 %. Kotlin replay tests 16 of 16,
   C++ replay test passes. Secret scan of the source, APK and Linux bundle: no hits outside the known codex binary.
-- Linux app installed (`~/.local/bin/woi`), but NOT restarted: the running 0.22.20 (pid 323303) is not the pid in
-  `/tmp/woi-live.pid`. It must be closed and opened again. APK not tried on a phone.
+- Linux app installed (`~/.local/bin/woi`) and restarted on display :102 (pid in `/tmp/woi-live.pid`).
+  APK not tried on a phone.
 - Quality score: 7/10. Scrolling is measurably cheaper; no RAM gain, not measured on the GPU or a phone.
 
 ## Open performance leads
